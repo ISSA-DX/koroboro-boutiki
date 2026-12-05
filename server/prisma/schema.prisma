@@ -1,0 +1,323 @@
+// ---------------------------------------------------------------------------
+// Schéma Prisma — Koroboro Boutiki (serveur MVP, socle phase 1)
+// ---------------------------------------------------------------------------
+// Inspiré du prototype corrigé d'Issa, pas de Yobou. SQLite en développement ;
+// PostgreSQL prévu en production (hébergement à décider, CDC §7.5).
+// Tous les montants sont en FCFA (entiers). Les prix sont toujours rattachés
+// à une liste datée (Prix.listeId) : jamais un prix sans sa liste de référence.
+// ---------------------------------------------------------------------------
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  BOUTIQUIER
+  ADMIN
+  LIVREUR
+  ANIMATEUR
+}
+
+enum StatutBoutique {
+  ACTIVE
+  EN_ATTENTE
+}
+
+enum StatutCommande {
+  CONFIRMEE
+  PREPAREE
+  EN_ROUTE
+  LIVREE
+}
+
+enum MoyenPaiement {
+  ESPECES
+  ORANGE_MONEY
+  MOOV_MONEY
+  WAVE
+}
+
+enum StatutLivraison {
+  A_LIVRER
+  LIVREE
+  PROBLEME
+}
+
+enum TypeMouvementStock {
+  RECEPTION
+  VENTE
+  PERIME
+  ACHAT_AILLEURS
+  COMPTAGE
+}
+
+enum StatutVisite {
+  A_FAIRE
+  FAITE
+}
+
+enum StatutPaiement {
+  EN_ATTENTE
+  SIMULATION_PAYE
+  PAYE
+  ECHEC
+}
+
+enum StatutSignalement {
+  OUVERT
+  TRAITE
+}
+
+/// Paiement d'une commande. Le mobile money est une SIMULATION tant que
+/// l'intégration opérateur n'est pas branchée (voir docs/PAIEMENTS.md) :
+/// `simulation = true` et le statut SIMULATION_PAYE l'indiquent partout.
+/// Règle de cohérence : une commande dont le paiement est PAYE ou
+/// SIMULATION_PAYE ne doit JAMAIS apparaître « À encaisser » chez le
+/// livreur — le montant à encaisser se calcule depuis ce statut.
+/// Les espèces restent EN_ATTENTE jusqu'à la confirmation de livraison.
+model Paiement {
+  id              String         @id @default(cuid())
+  commandeId      String         @unique
+  commande        Commande       @relation(fields: [commandeId], references: [id])
+  moyen           MoyenPaiement
+  montant         Int
+  statut          StatutPaiement @default(EN_ATTENTE)
+  /// Vrai tant que le paiement n'est pas un vrai débit opérateur.
+  simulation      Boolean        @default(true)
+  reference       String?
+  idempotenceKey  String?        @unique
+  creeLe          DateTime       @default(now())
+  majLe           DateTime       @updatedAt
+}
+
+/// Reçu d'une action synchronisée depuis le mobile (idempotence côté
+/// serveur, docs/SYNC.md). Un même `idempotenceKey` ne s'exécute qu'une
+/// seule fois : le second envoi renvoie le résultat stocké.
+model ActionSync {
+  idempotenceKey String   @id
+  type           String
+  statut         String
+  /// Résultat JSON stocké (renvoyé tel quel en cas de nouvel envoi).
+  resultat       String
+  creeLe         DateTime @default(now())
+}
+
+/// Notification simple, ciblée par rôle et/ou boutique (B16/A13).
+model Notification {
+  id         String   @id @default(cuid())
+  role       Role?
+  boutiqueId String?
+  titre      String
+  message    String
+  lue        Boolean  @default(false)
+  creeLe     DateTime @default(now())
+}
+
+/// Diagnostic de l'animateur (N04/B02) : produits manquants constatés
+/// dans une boutique, en JSON [{produitId, motif}] — quantités et motifs
+/// seulement, jamais de prix de vente au détail ni de marge.
+model Diagnostic {
+  id               String   @id @default(cuid())
+  boutiqueId       String
+  boutique         Boutique @relation(fields: [boutiqueId], references: [id])
+  animateur        String
+  produitsManquants String
+  note             String?
+  creeLe           DateTime @default(now())
+}
+
+/// Signalement du livreur (problème de livraison : client absent,
+/// produit manquant, retard, autre).
+model Signalement {
+  id         String            @id @default(cuid())
+  commandeId String?
+  livreur    String
+  type       String
+  message    String
+  statut     StatutSignalement @default(OUVERT)
+  creeLe     DateTime          @default(now())
+}
+
+model User {
+  id           String   @id @default(cuid())
+  telephone    String   @unique
+  codeHash     String
+  role         Role
+  nom          String
+  boutiqueId   String?
+  boutique     Boutique? @relation(fields: [boutiqueId], references: [id])
+  quartier     String?
+  creeLe       DateTime @default(now())
+  // Un compte = une personne = un rôle (CDC §7.3). Pas d'adresse e-mail exigée.
+}
+
+model Boutique {
+  id          String          @id
+  nom         String
+  gerant      String
+  telephone   String
+  quartier    String
+  rccm        String?
+  statut      StatutBoutique  @default(EN_ATTENTE)
+  capacite    String?
+  creeLe      DateTime        @default(now())
+  users       User[]
+  commandes   Commande[]
+  comptes     CompteClient[]
+  stocks      MouvementStock[]
+  visites     VisiteAnimateur[]
+  diagnostics Diagnostic[]
+}
+
+model Produit {
+  id               String   @id
+  nom              String
+  categorie        String
+  formatLivraison  String
+  formatVente      String
+  image            String?
+  actif            Boolean  @default(true)
+  prix             Prix[]
+  lignes           LigneCommande[]
+  mouvements       MouvementStock[]
+}
+
+/// Liste de prix hebdomadaire datée, publiée par l'admin (CDC §5, règle n° 6).
+model ListePrix {
+  id        String   @id @default(cuid())
+  label     String
+  valideDu  DateTime
+  valideAu  DateTime
+  publieLe  DateTime @default(now())
+  publiePar String
+  prix      Prix[]
+}
+
+/// Prix d'une référence dans une liste datée. Le prix d'achat n'est servi
+/// qu'au rôle admin (règle de confidentialité, CDC §7.4).
+model Prix {
+  id         String    @id @default(cuid())
+  produitId  String
+  produit    Produit   @relation(fields: [produitId], references: [id])
+  listeId    String
+  liste      ListePrix @relation(fields: [listeId], references: [id])
+  prixVente  Int
+  prixAchat  Int
+  enStock    Boolean   @default(true)
+
+  @@unique([produitId, listeId])
+}
+
+model Commande {
+  id          String         @id
+  boutiqueId  String
+  boutique    Boutique       @relation(fields: [boutiqueId], references: [id])
+  quartier    String
+  total       Int
+  paiement    MoyenPaiement
+  statut      StatutCommande @default(CONFIRMEE)
+  grossiste   String?
+  livreur     String?
+  /// Montant réellement encaissé en espèces à la livraison (null si
+  /// payé par mobile money — jamais « À encaisser » dans ce cas).
+  montantEncaisse Int?
+  /// Motif de l'écart attendu − encaissé (Remise accordée / Produit
+  /// manquant / Autre) — signalé à l'admin, jamais bloquant.
+  motifEcart  String?
+  /// Clé d'idempotence fournie par le mobile (synchro hors ligne) :
+  /// un second envoi avec la même clé renvoie la commande existante.
+  idempotenceKey String?    @unique
+  paiementDetail Paiement?
+  creeLe      DateTime       @default(now())
+  lignes      LigneCommande[]
+  livraison   Livraison?
+}
+
+model LigneCommande {
+  id         String   @id @default(cuid())
+  commandeId String
+  commande   Commande @relation(fields: [commandeId], references: [id])
+  produitId  String
+  produit    Produit  @relation(fields: [produitId], references: [id])
+  quantite   Int
+  /// Prix unitaire figé au moment de la commande (liste datée en vigueur).
+  prix       Int
+}
+
+model Livraison {
+  id          String          @id @default(cuid())
+  commandeId  String          @unique
+  commande    Commande        @relation(fields: [commandeId], references: [id])
+  tourneeId   String?
+  tournee     Tournee?        @relation(fields: [tourneeId], references: [id])
+  statut      StatutLivraison @default(A_LIVRER)
+  montantEncaisse Int?
+  moyenEncaissement MoyenPaiement?
+  probleme    String?
+  livreeLe    DateTime?
+}
+
+model Tournee {
+  id         String      @id @default(cuid())
+  jour       DateTime
+  quartier   String
+  livreur    String
+  grossiste  String
+  livraisons Livraison[]
+}
+
+/// Mouvement de stock déclaré par le boutiquier (quantités seulement,
+/// jamais de montants de vente — pas une caisse déguisée, CDC §5 / Q9).
+model MouvementStock {
+  id         String             @id @default(cuid())
+  boutiqueId String
+  boutique   Boutique           @relation(fields: [boutiqueId], references: [id])
+  produitId  String
+  produit    Produit            @relation(fields: [produitId], references: [id])
+  type       TypeMouvementStock
+  quantite   Int
+  motif      String?
+  creeLe     DateTime           @default(now())
+}
+
+/// Cahier de crédit : appartient au boutiquier (CDC §7.2). Jamais partagé,
+/// jamais exploité par le réseau, jamais recouvré par le réseau.
+model CompteClient {
+  id         String             @id @default(cuid())
+  boutiqueId String
+  boutique   Boutique           @relation(fields: [boutiqueId], references: [id])
+  client     String
+  telephone  String?
+  transactions TransactionCredit[]
+  creeLe     DateTime           @default(now())
+
+  @@unique([boutiqueId, client])
+}
+
+model TransactionCredit {
+  id        String      @id @default(cuid())
+  compteId  String
+  compte    CompteClient @relation(fields: [compteId], references: [id])
+  /// Montant positif = nouveau crédit (le client doit plus) ;
+  /// montant négatif = remboursement (le client doit moins).
+  montant   Int
+  note      String?
+  creeLe    DateTime    @default(now())
+}
+
+model VisiteAnimateur {
+  id         String      @id @default(cuid())
+  boutiqueId String
+  boutique   Boutique    @relation(fields: [boutiqueId], references: [id])
+  animateur  String
+  motif      String
+  statut     StatutVisite @default(A_FAIRE)
+  compteRendu String?
+  creeLe     DateTime    @default(now())
+  faiteLe    DateTime?
+}
