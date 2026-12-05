@@ -1,0 +1,29 @@
+# Dépendances et sorties de build
+node_modules/
+dist/
+build/
+*.log
+
+# Secrets et données locales — JAMAIS commités
+.env
+*.db
+*.db-journal
+
+# Android (Capacitor) — généré par le build / propre à la machine
+**/local.properties
+**/.gradle/
+**/app/build/
+# Sortie de `npx cap sync` — régénérée par le workflow CI
+apps/mobile/android/app/src/main/assets/
+
+# iOS (Capacitor) — sorties de sync / build local
+apps/mobile/ios/App/App/public/
+**/Pods/
+**/DerivedData/
+**/*.xcuserdata/
+
+# macOS / éditeurs
+.DS_Store
+
+# Travail local de la phase finale (logs, captures, scripts de build)
+.final-build/
