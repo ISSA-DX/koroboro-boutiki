@@ -23,6 +23,22 @@
   --blanc: #ffffff;
   --rayon: 20px;
   --marge: 16px;
+  --ombre: 0 2px 10px rgba(20, 83, 45, 0.10);
+  --ombre-forte: 0 6px 20px rgba(20, 83, 45, 0.16);
+}
+
+/* --- Micro-interactions (CSS seulement, sans dépendance) ------------------ */
+@keyframes apparition {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes confirmation {
+  0% { transform: scale(0.97); }
+  60% { transform: scale(1.01); }
+  100% { transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
 }
 
 * { box-sizing: border-box; }
@@ -60,6 +76,13 @@ img { display: block; max-width: 100%; }
   align-items: center;
   justify-content: center;
   gap: 8px;
+  transition: transform 0.12s ease, box-shadow 0.15s ease, background 0.15s ease;
+  box-shadow: var(--ombre);
+}
+.btn:active { transform: scale(0.98); }
+.btn:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, .chip:focus-visible {
+  outline: 3px solid var(--ambre);
+  outline-offset: 2px;
 }
 .btn-primaire { background: var(--vert-profond); color: var(--blanc); }
 .btn-ambre { background: var(--ambre); color: #1c1917; }
@@ -75,12 +98,14 @@ img { display: block; max-width: 100%; }
 
 /* --- Mise en page -------------------------------------------------------- */
 .page { padding: 16px 16px 120px; max-width: 640px; margin: 0 auto; }
+.page > .carte, .page > h1, .page > h2 { animation: apparition 0.3s ease; }
 .carte {
   background: var(--fond);
   border: 1px solid var(--bordure);
   border-radius: var(--rayon);
   padding: 16px;
   margin-bottom: 12px;
+  box-shadow: var(--ombre);
 }
 .carte-verte { background: var(--vert-profond); color: var(--blanc); border: none; }
 .carte-verte small { color: #bbf7d0; }
@@ -101,7 +126,68 @@ img { display: block; max-width: 100%; }
   padding: 10px 12px;
   font-size: 14px;
   margin-bottom: 12px;
+  animation: confirmation 0.3s ease;
 }
+
+/* --- En-tête de l'app : fixe, avec ombre ---------------------------------- */
+header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.20);
+}
+
+/* --- Galerie photos des produits en alerte (tableau de bord, performances) */
+.galerie-alertes {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding: 6px 2px;
+  margin-bottom: 8px;
+}
+.galerie-alertes figure {
+  margin: 0;
+  width: 76px;
+  flex-shrink: 0;
+  text-align: center;
+}
+.galerie-alertes img {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 14px;
+  margin: 0 auto 4px;
+  border: 2px solid var(--ambre);
+  background: var(--fond-doux);
+}
+.galerie-alertes figcaption { font-size: 11px; font-weight: 700; line-height: 1.25; }
+
+/* --- Ligne de stock avec photo -------------------------------------------- */
+.ligne-stock {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  column-gap: 10px;
+  row-gap: 4px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--bordure);
+  align-items: center;
+}
+.ligne-stock:last-child { border-bottom: none; }
+.ligne-stock img {
+  grid-row: span 2;
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 10px;
+  background: var(--fond-doux);
+}
+.ligne-stock .nom { font-weight: 600; }
+.ligne-stock .pastille { justify-self: start; }
+
+/* --- Graphiques (barres + anneau, CSS/SVG seulement) ----------------------- */
+.barre-vente { height: 14px; background: #e5e7eb; border-radius: 7px; overflow: hidden; }
+.remplissage-vente { height: 100%; background: linear-gradient(90deg, var(--vert-profond), var(--vert-moyen)); border-radius: 7px; transition: width 0.5s ease; }
+.donut-legende { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; font-size: 14px; font-weight: 700; }
 
 /* --- Barre de synchronisation / hors ligne -------------------------------- */
 .barre-synchro {
@@ -231,3 +317,11 @@ textarea, input[type="text"], input[type="number"], select {
   color: var(--texte);
 }
 label { display: block; font-weight: 700; font-size: 14px; margin-bottom: 4px; }
+
+/* --- Grille KPI : 2 colonnes, qui peuvent rétrécir sans élargir la page --- */
+.grille-kpi { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+.grille-kpi > * { min-width: 0; }
+/* Sur téléphone, une seule colonne : les grands chiffres ne se coupent plus. */
+@media (max-width: 480px) {
+  .grille-kpi { grid-template-columns: 1fr; }
+}

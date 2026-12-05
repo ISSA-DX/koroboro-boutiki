@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { ROLES } from './data/seed';
 import type { Role } from './data/seed';
 import { useMagasin } from './lib/store';
 import {
@@ -17,7 +16,14 @@ import {
   NotificationsBoutiquier,
   Reception,
 } from './screens/BoutiquierMetier';
-import { EcranConnexion } from './screens/Connexion';
+import {
+  EcranConnexionAdmin,
+  EcranConnexionBoutique,
+  EcranConnexionTerrain,
+  EcranEntree,
+  type ChoixEntree,
+} from './screens/Connexion';
+import { GuideRole, guideVu, marquerGuideVu, oublierGuideVu } from './screens/Guide';
 import {
   AccueilAdmin,
   BoutiquesAdmin,
@@ -72,14 +78,54 @@ const ONGLETS: Record<Role, Onglet[]> = {
 export default function App() {
   const magasin = useMagasin();
   const [onglet, setOnglet] = useState('accueil');
+  // Écran de connexion choisi sur l'écran d'entrée (v0.3.0).
+  const [choix, setChoix] = useState<ChoixEntree | null>(null);
+  // Guide revu à la demande (bouton « Revoir le guide »).
+  const [revoirGuide, setRevoirGuide] = useState(false);
+  // Le guide vient d'être terminé : localStorage seul ne déclenche pas de
+  // re-rendu, il faut un état React.
+  const [guideTermine, setGuideTermine] = useState(false);
   // Vue de détail du boutiquier (hors onglets) : B09, B14, B16, B20–B26.
   const [detail, setDetail] = useState<VueBoutiquier | null>(null);
   const role = magasin.etat.role;
 
-  // Connexion réelle par téléphone + code (B01/T01) — remplace le sélecteur
-  // de rôle du socle. Un compte = une personne = un rôle (CDC §7.3).
+  // Connexion par espace (v0.3.0) : écran d'entrée, puis l'écran de
+  // connexion propre à chaque rôle. Un compte = une personne = un rôle
+  // (CDC §7.3).
   if (!role) {
-    return <EcranConnexion magasin={magasin} />;
+    if (choix === 'admin') {
+      return <EcranConnexionAdmin magasin={magasin} onRetour={() => setChoix(null)} />;
+    }
+    if (choix === 'boutique') {
+      return <EcranConnexionBoutique magasin={magasin} onRetour={() => setChoix(null)} />;
+    }
+    if (choix === 'livreur' || choix === 'animateur') {
+      return <EcranConnexionTerrain magasin={magasin} role={choix} onRetour={() => setChoix(null)} />;
+    }
+    return <EcranEntree magasin={magasin} onChoisir={setChoix} />;
+  }
+
+  // Guide de première ouverture (v0.3.0) : une fois par rôle, re-voyable.
+  const guideAFaire =
+    (role === 'admin' || role === 'boutiquier') && !guideTermine && (revoirGuide || !guideVu(role));
+  if (guideAFaire) {
+    return (
+      <GuideRole
+        role={role}
+        onTerminer={() => {
+          marquerGuideVu(role);
+          setRevoirGuide(false);
+          setGuideTermine(true);
+        }}
+      />
+    );
+  }
+
+  function revoirLeGuide() {
+    if (!role) return;
+    oublierGuideVu(role);
+    setGuideTermine(false);
+    setRevoirGuide(true);
   }
 
   const nav: NavigationBoutiquier = {
@@ -107,6 +153,9 @@ export default function App() {
     magasin.deconnecter();
     setDetail(null);
     setOnglet('accueil');
+    setChoix(null);
+    setRevoirGuide(false);
+    setGuideTermine(false);
   }
 
   return (
@@ -128,18 +177,21 @@ export default function App() {
         <button
           type="button"
           onClick={seDeconnecter}
+          aria-label="Se déconnecter"
           style={{
-            background: 'transparent',
-            border: '1px solid #fff',
+            background: '#b91c1c',
+            border: 'none',
             color: '#fff',
-            borderRadius: 999,
-            padding: '6px 12px',
-            fontSize: 13,
-            fontWeight: 700,
-            minHeight: 36,
+            borderRadius: 12,
+            padding: '6px 16px',
+            fontSize: 18,
+            fontWeight: 800,
+            minHeight: 56,
+            whiteSpace: 'nowrap',
+            flexShrink: 0,
           }}
         >
-          {ROLES.find((r) => r.id === role)?.label} · Se déconnecter
+          Se déconnecter
         </button>
       </header>
 
@@ -159,13 +211,13 @@ export default function App() {
 
       {(!detail || role !== 'boutiquier') && (
         <>
-          {role === 'boutiquier' && ongletActif === 'accueil' && <AccueilBoutiquier magasin={magasin} nav={nav} />}
+          {role === 'boutiquier' && ongletActif === 'accueil' && <AccueilBoutiquier magasin={magasin} nav={nav} onDeconnecter={seDeconnecter} onRevoirGuide={revoirLeGuide} />}
           {role === 'boutiquier' && ongletActif === 'catalogue' && <CatalogueBoutiquier magasin={magasin} nav={nav} />}
           {role === 'boutiquier' && ongletActif === 'cahier' && <CahierBoutiquier magasin={magasin} nav={nav} />}
           {role === 'boutiquier' && ongletActif === 'commandes' && <CommandesBoutiquier magasin={magasin} nav={nav} />}
           {role === 'boutiquier' && ongletActif === 'boutique' && <MaBoutique magasin={magasin} />}
 
-          {role === 'admin' && ongletActif === 'accueil' && <AccueilAdmin magasin={magasin} onNaviguer={setOnglet} />}
+          {role === 'admin' && ongletActif === 'accueil' && <AccueilAdmin magasin={magasin} onNaviguer={setOnglet} onDeconnecter={seDeconnecter} />}
           {role === 'admin' && ongletActif === 'commandes' && <CommandesAdmin magasin={magasin} />}
           {role === 'admin' && ongletActif === 'prix' && <PrixAdmin magasin={magasin} />}
           {role === 'admin' && ongletActif === 'tournees' && <TourneesAdmin magasin={magasin} />}
@@ -173,14 +225,14 @@ export default function App() {
           {role === 'admin' && ongletActif === 'finances' && <FinancesAdmin magasin={magasin} />}
           {role === 'admin' && ongletActif === 'fournisseurs' && <FournisseursAdmin magasin={magasin} />}
           {role === 'admin' && ongletActif === 'notifications' && <NotificationsAdmin magasin={magasin} />}
-          {role === 'admin' && ongletActif === 'menu' && <MenuAdmin magasin={magasin} onNaviguer={setOnglet} />}
+          {role === 'admin' && ongletActif === 'menu' && <MenuAdmin magasin={magasin} onNaviguer={setOnglet} onRevoirGuide={revoirLeGuide} />}
 
-          {role === 'livreur' && ongletActif === 'tournee' && <TourneeLivreur magasin={magasin} />}
+          {role === 'livreur' && ongletActif === 'tournee' && <TourneeLivreur magasin={magasin} onDeconnecter={seDeconnecter} />}
           {role === 'livreur' && ongletActif === 'caisse' && <CaisseLivreur magasin={magasin} />}
           {role === 'livreur' && ongletActif === 'historique' && <HistoriqueLivreur magasin={magasin} />}
           {role === 'livreur' && ongletActif === 'file' && <FileLivreur magasin={magasin} />}
 
-          {role === 'animateur' && ongletActif === 'visites' && <VisitesAnimateur magasin={magasin} />}
+          {role === 'animateur' && ongletActif === 'visites' && <VisitesAnimateur magasin={magasin} onDeconnecter={seDeconnecter} />}
           {role === 'animateur' && ongletActif === 'quartier' && <QuartierAnimateur magasin={magasin} />}
           {role === 'animateur' && ongletActif === 'file' && <FileAnimateur magasin={magasin} />}
         </>
