@@ -241,6 +241,9 @@ export function MonStock({ magasin, nav }: { magasin: Magasin; nav: NavigationBo
         Quantités seules — aucun prix de vente n’est envoyé à l’Admin. Le stock n’augmente que par réception
         de livraison confirmée ou par une entrée « réception » saisie ici.
       </p>
+      <button type="button" className="btn btn-ambre" onClick={() => nav.aller({ vue: 'inventaire' })} style={{ marginBottom: 12 }}>
+        Mon inventaire — stock, ventes du jour, comptage
+      </button>
 
       <div className="carte">
         <div className="ligne"><span>Produits en stock</span><strong>{enStock}</strong></div>

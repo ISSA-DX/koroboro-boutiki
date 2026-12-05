@@ -13,7 +13,7 @@
 // aucune clé, aucune URL d'API : tout est local et étiqueté EXEMPLE.
 // ---------------------------------------------------------------------------
 
-import { useState } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import {
   CODE_DEV,
   COMPTES_TEST,
@@ -95,6 +95,84 @@ function EnTete() {
   );
 }
 
+/** Message d'erreur lisible sous un champ (rouge, pastille « ! », role="alert"). */
+function MessageErreur({ message, id }: { message: string; id?: string }) {
+  return (
+    <p className="message-erreur" role="alert" id={id}>
+      <span className="message-erreur-icone" aria-hidden="true">!</span>
+      <span>{message}</span>
+    </p>
+  );
+}
+
+interface ChampSaisieProps {
+  id: string;
+  label: string;
+  aide?: string;
+  erreur?: string;
+  valeur: string;
+  onChanger: (valeur: string) => void;
+  onBlur?: () => void;
+  type?: 'text' | 'email' | 'tel' | 'password';
+  inputMode?: 'email' | 'tel' | 'text' | 'numeric';
+  placeholder?: string;
+  autoComplete?: string;
+  maxLength?: number;
+  /** Élément affiché devant la saisie (ex. pastille « +223 »). */
+  prefixe?: ReactNode;
+  styleEntree?: CSSProperties;
+  /** Vrai pour les très courtes saisies (code) : pas de bouton d'effacement. */
+  sansEffacer?: boolean;
+}
+
+/** Champ de saisie professionnel (v0.4.0) : libellé clair, texte d'aide,
+ *  bouton d'effacement, état d'erreur lisible avec message en toutes
+ *  lettres (mot + couleur, jamais la couleur seule). Utilisé par les
+ *  écrans de connexion : e-mail admin, identifiant boutique, téléphone
+ *  terrain, code personnel. */
+function ChampSaisie(props: ChampSaisieProps) {
+  const erreurId = `${props.id}-erreur`;
+  const aideId = `${props.id}-aide`;
+  const decritPar = [props.aide ? aideId : '', props.erreur ? erreurId : ''].filter(Boolean).join(' ') || undefined;
+  const avecEffacer = !props.sansEffacer && props.valeur !== '';
+  return (
+    <div className={`champ${props.erreur ? ' champ-erreur' : ''}`}>
+      <label htmlFor={props.id}>{props.label}</label>
+      <div className={`champ-saisie${avecEffacer ? ' champ-saisie-avec-effacer' : ''}`}>
+        {props.prefixe}
+        <input
+          id={props.id}
+          type={props.type ?? 'text'}
+          inputMode={props.inputMode}
+          value={props.valeur}
+          onChange={(e) => props.onChanger(e.target.value)}
+          onBlur={props.onBlur}
+          placeholder={props.placeholder}
+          autoComplete={props.autoComplete}
+          maxLength={props.maxLength}
+          aria-invalid={props.erreur ? true : undefined}
+          aria-describedby={decritPar}
+          style={props.styleEntree}
+        />
+        {avecEffacer && (
+          <button
+            type="button"
+            className="champ-effacer"
+            aria-label="Effacer la saisie"
+            onClick={() => props.onChanger('')}
+          >
+            ×
+          </button>
+        )}
+      </div>
+      {props.aide && !props.erreur && (
+        <p className="champ-aide" id={aideId}>{props.aide}</p>
+      )}
+      {props.erreur && <MessageErreur message={props.erreur} id={erreurId} />}
+    </div>
+  );
+}
+
 function PiedConnexion({ magasin }: { magasin: Magasin }) {
   return (
     <>
@@ -116,7 +194,7 @@ function PiedConnexion({ magasin }: { magasin: Magasin }) {
         </label>
       </div>
       <p className="etiquette centre">
-        Version 0.3.0 — écrans métier boutiquier · Français simple · Prix en FCFA, toujours datés ·
+        Version 0.4.0 — écrans métier boutiquier · Français simple · Prix en FCFA, toujours datés ·
         Aucune carte bancaire · Loi malienne n° 2013-015 (APDP)
       </p>
     </>
@@ -187,21 +265,23 @@ function EtapeCode({
         {description} · Code à 4 chiffres. En ligne, le code est vérifié par le
         serveur ; hors ligne, le code de démonstration est {CODE_DEV}.
       </p>
-      <label htmlFor="code">Code à 4 chiffres</label>
-      <input
+      <ChampSaisie
         id="code"
+        label="Code à 4 chiffres"
+        erreur={erreur}
+        valeur={code}
+        onChanger={(v) => {
+          setCode(v.replace(/\D/g, '').slice(0, 4));
+          if (erreur) setErreur('');
+        }}
         type="password"
         inputMode="numeric"
         maxLength={4}
-        value={code}
-        onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
         placeholder="••••"
         autoComplete="one-time-code"
-        style={{ textAlign: 'center', fontSize: 24, letterSpacing: 8 }}
+        styleEntree={{ textAlign: 'center', fontSize: 24, letterSpacing: 8 }}
+        sansEffacer
       />
-      {erreur && (
-        <div className="bandeau-exemple" role="alert">{erreur}</div>
-      )}
       <button type="button" className="btn btn-primaire" onClick={valider} disabled={code.length !== 4 || enCours}>
         Se connecter
       </button>
@@ -275,15 +355,24 @@ export function EcranConnexionAdmin({
   const [email, setEmail] = useState('');
   const [erreur, setErreur] = useState('');
 
-  function verifierEmail() {
-    const saisie = email.trim();
+  /** Validation du format de l'e-mail admin : message lisible, ou null si OK. */
+  function validerEmailAdmin(saisie: string): string | null {
+    const s = saisie.trim();
+    if (s === '') return 'Écrivez votre e-mail professionnel.';
     // Un numéro de téléphone est refusé ici : l'admin se connecte par
     // e-mail professionnel uniquement.
-    if (!estEmail(saisie) || /^\d+$/.test(saisie.replace(/[\s+]/g, ''))) {
-      setErreur(ERREUR_ADMIN_TELEPHONE);
+    if (/^\d+$/.test(s.replace(/[\s+]/g, ''))) return ERREUR_ADMIN_TELEPHONE;
+    if (!estEmail(s)) return 'Cet e-mail ne ressemble pas à un e-mail complet. Exemple : admin@koroboro.example.';
+    return null;
+  }
+
+  function verifierEmail() {
+    const message = validerEmailAdmin(email);
+    if (message) {
+      setErreur(message);
       return;
     }
-    if (normaliserEmail(saisie) !== 'admin@koroboro.example') {
+    if (normaliserEmail(email) !== 'admin@koroboro.example') {
       // En démonstration, seul le compte de test admin existe ; en ligne,
       // le serveur vérifiera l'e-mail. On laisse passer vers le code pour
       // que le serveur puisse répondre (401 si inconnu).
@@ -321,20 +410,26 @@ export function EcranConnexionAdmin({
         <>
           <h1>Espace Admin</h1>
           <p className="etiquette">Koroboro Boutiki — Administration · Connexion par e-mail professionnel uniquement.</p>
-          <label htmlFor="email-admin">E-mail professionnel</label>
-          <input
+          <ChampSaisie
             id="email-admin"
+            label="E-mail professionnel"
+            aide="L'e-mail professionnel de l'entreprise. Seul l'e-mail donne accès à l'Espace Admin."
+            erreur={erreur}
+            valeur={email}
+            onChanger={(v) => {
+              setEmail(v);
+              if (erreur) setErreur('');
+            }}
+            onBlur={() => {
+              const message = validerEmailAdmin(email);
+              if (message) setErreur(message);
+            }}
             type="email"
             inputMode="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
             placeholder="admin@koroboro.example"
             autoComplete="email"
           />
-          {erreur && (
-            <div className="bandeau-exemple" role="alert">{erreur}</div>
-          )}
-          <button type="button" className="btn btn-primaire" onClick={verifierEmail}>
+          <button type="button" className="btn btn-primaire" onClick={verifierEmail} disabled={email.trim() === ''}>
             Continuer
           </button>
           <button type="button" className="btn btn-secondaire espacement-haut" onClick={onRetour}>
@@ -450,20 +545,25 @@ export function EcranConnexionBoutique({
         <>
           <h1>Ma boutique</h1>
           <p className="etiquette">Koroboro Boutiki — Espace boutique · Connectez-vous avec votre numéro de téléphone ou votre e-mail personnel.</p>
-          <label htmlFor="identifiant-boutique">Numéro de téléphone ou e-mail</label>
-          <input
+          <ChampSaisie
             id="identifiant-boutique"
+            label="Numéro de téléphone ou e-mail"
+            aide="Votre numéro de téléphone (+223) ou votre e-mail personnel."
+            erreur={erreur}
+            valeur={identifiant}
+            onChanger={(v) => {
+              setIdentifiant(v);
+              if (erreur) setErreur('');
+            }}
+            onBlur={() => {
+              if (identifiant.trim() === '') setErreur('Écrivez votre numéro de téléphone ou votre e-mail.');
+            }}
             type="text"
             inputMode="text"
-            value={identifiant}
-            onChange={(e) => setIdentifiant(e.target.value)}
             placeholder="+223 00 00 00 01 ou boutiquier@koroboro.example"
             autoComplete="username"
           />
-          {erreur && (
-            <div className="bandeau-exemple" role="alert">{erreur}</div>
-          )}
-          <button type="button" className="btn btn-primaire" onClick={verifierIdentifiant}>
+          <button type="button" className="btn btn-primaire" onClick={verifierIdentifiant} disabled={identifiant.trim() === ''}>
             Continuer
           </button>
           <button type="button" className="btn btn-secondaire espacement-haut" onClick={onRetour}>
@@ -624,37 +724,28 @@ export function EcranConnexionTerrain({
         <>
           <h1>{titre}</h1>
           <p className="etiquette">Koroboro Boutiki — {titre} · Connexion par numéro de téléphone.</p>
-          <label htmlFor="telephone-terrain">Numéro de téléphone</label>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'stretch' }}>
-            <span
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                minHeight: 56,
-                padding: '0 12px',
-                border: '1px solid #d9d9d9',
-                borderRadius: 12,
-                fontWeight: 700,
-                marginBottom: 12,
-              }}
-            >
-              +223
-            </span>
-            <input
-              id="telephone-terrain"
-              type="tel"
-              inputMode="tel"
-              value={telephone}
-              onChange={(e) => setTelephone(e.target.value)}
-              placeholder="00 00 00 03"
-              autoComplete="tel"
-              style={{ flex: 1 }}
-            />
-          </div>
-          {erreur && (
-            <div className="bandeau-exemple" role="alert">{erreur}</div>
-          )}
-          <button type="button" className="btn btn-primaire" onClick={verifierTelephone}>
+          <ChampSaisie
+            id="telephone-terrain"
+            label="Numéro de téléphone"
+            aide="Votre numéro de téléphone à 8 chiffres (sans le +223)."
+            erreur={erreur}
+            valeur={telephone}
+            onChanger={(v) => {
+              setTelephone(v);
+              if (erreur) setErreur('');
+            }}
+            onBlur={() => {
+              const saisie = telephone.trim();
+              if (saisie === '') setErreur('Écrivez votre numéro de téléphone.');
+              else if (estEmail(saisie)) setErreur(ERREUR_TERRAIN_EMAIL);
+            }}
+            type="tel"
+            inputMode="tel"
+            placeholder="00 00 00 03"
+            autoComplete="tel"
+            prefixe={<span className="champ-prefixe">+223</span>}
+          />
+          <button type="button" className="btn btn-primaire" onClick={verifierTelephone} disabled={telephone.trim() === ''}>
             Continuer
           </button>
           <button type="button" className="btn btn-secondaire espacement-haut" onClick={onRetour}>

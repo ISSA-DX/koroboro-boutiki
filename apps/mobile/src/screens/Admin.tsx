@@ -39,6 +39,7 @@ import {
   achatCommande,
   alertesRuptureParQuartier,
   encaisseCommande,
+  inventaireBoutique,
   joursRestants,
   margeCommande,
   pastilleStockBoutique,
@@ -550,6 +551,88 @@ function DonutSanteStock({ boutiques, commandes, magasin }: { boutiques: Boutiqu
   );
 }
 
+/* --- Stock en temps réel (v0.4.0) -------------------------------------------
+   Même helper partagé (inventaireBoutique) que « Mon inventaire » du
+   boutiquier : une vente, un comptage ou un ajustement fait par le
+   boutiquier se reflète ici automatiquement, avec les mêmes chiffres.
+   Source préférée : l'inventaire tiré du serveur (GET /api/sync/pull) ;
+   sinon les données locales — stock vivant pour B104, stocks déclarés
+   EXEMPLE pour les autres boutiques. Quantités seules, jamais de prix
+   de vente au détail ni de marge (règle D8). */
+function StockTempsReelAdmin({ magasin }: { magasin: Magasin }) {
+  const [ouvert, setOuvert] = useState<Record<string, boolean>>({});
+  const inventaireServeur = magasin.etat.donneesServeur?.inventaire ?? [];
+
+  return (
+    <div className="carte">
+      <h3 style={{ marginTop: 0 }}>Stock en temps réel</h3>
+      <p className="etiquette">
+        Quantités par produit, ventes du jour et alertes — mêmes chiffres que « Mon inventaire » du boutiquier.
+        L’admin décide des livraisons (bouton « Allouer ») à partir de cette vue.
+      </p>
+      {magasin.boutiques.map((b) => {
+        const tire = inventaireServeur.find((i) => i.boutiqueId === b.id);
+        const stocks = tire ? tire.stock : b.id === 'B104' ? magasin.etat.stocks : undefined;
+        const ventes = tire ? tire.ventesJour : b.id === 'B104' ? magasin.etat.ventesJour : [];
+        const inv = inventaireBoutique(b.id, stocks, ventes);
+        const estOuvert = ouvert[b.id] ?? false;
+        const enAlerte = inv.lignes.filter((l) => l.alerte !== 'ok');
+        const vendus = inv.lignes.filter((l) => l.ventesJour > 0);
+        return (
+          <div key={b.id} style={{ borderTop: '1px solid #d9d9d9', paddingTop: 12, marginTop: 12 }}>
+            <div className="ligne">
+              <strong>{b.nom}</strong>
+              <span className={`pastille ${inv.nbAlertes === 0 ? 'pastille-ok' : 'pastille-ambre'}`}>
+                {inv.nbAlertes === 0 ? 'Stock en ordre' : `${inv.nbAlertes} en alerte`}
+              </span>
+            </div>
+            <p className="etiquette">{b.quartier} · {tire ? 'Données tirées du serveur' : b.id === 'B104' ? 'Stock vivant de la boutique' : 'Stocks déclarés (EXEMPLE)'}</p>
+            <div className="ligne"><span>Ventes du jour</span><strong>{inv.ventesJourTotal} produit(s) vendu(s)</strong></div>
+            {vendus.length > 0 && (
+              <p className="etiquette">
+                Vendu aujourd’hui : {vendus.map((l) => `${l.ventesJour} × ${l.produit.nom}`).join(', ')}
+              </p>
+            )}
+            {vendus.length === 0 && <p className="etiquette">Aucune vente du jour enregistrée pour cette boutique.</p>}
+            {enAlerte.length > 0 && (
+              <p className="etiquette" style={{ color: '#b91c1c', fontWeight: 700 }}>
+                À surveiller : {enAlerte.map((l) => `${l.produit.nom} (${l.pastilleLabel})`).join(', ')}
+              </p>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondaire"
+              onClick={() => setOuvert((o) => ({ ...o, [b.id]: !estOuvert }))}
+              aria-expanded={estOuvert}
+            >
+              {estOuvert ? 'Masquer l’inventaire' : 'Voir l’inventaire'}
+            </button>
+            {estOuvert && (
+              <div className="espacement-haut">
+                {inv.lignes.map((l) => (
+                  <div className="ligne-stock" key={l.produitId}>
+                    <img src={l.produit.image} alt={l.produit.nom} loading="lazy" />
+                    <span className="nom">{l.produit.nom} — {l.quantite}</span>
+                    <span className={`pastille ${l.alerte === 'ok' ? 'pastille-ok' : l.alerte === 'ambre' ? 'pastille-ambre' : 'pastille-rouge'}`}>
+                      {l.pastilleLabel}
+                    </span>
+                  </div>
+                ))}
+                <p className="etiquette">
+                  {inv.lignes.filter((l) => l.ventesJour > 0).map((l) => `${l.produit.nom} : ${l.ventesJour} vendu(s) aujourd’hui`).join(' · ') || 'Aucune vente du jour.'}
+                  {inv.lignes.some((l) => l.quantiteSuggeree > 0) && (
+                    <> · À commander : {inv.lignes.filter((l) => l.quantiteSuggeree > 0).map((l) => `${l.quantiteSuggeree} × ${l.produit.nom}`).join(', ')}</>
+                  )}
+                </p>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function AccueilAdmin({
   magasin,
   onNaviguer,
@@ -628,6 +711,8 @@ export function AccueilAdmin({
         ))}
         <p className="etiquette">Seuils (EXEMPLE — à confirmer) : alerte à {REGLES.seuilAmbreJours} jours de stock, rupture à {REGLES.seuilRougeJours} jour.</p>
       </div>
+
+      <StockTempsReelAdmin magasin={magasin} />
 
       <h2>Boutiques — une carte par boutique</h2>
       {magasin.boutiques.map((b) => (

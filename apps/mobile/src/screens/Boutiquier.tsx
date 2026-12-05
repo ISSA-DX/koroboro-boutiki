@@ -26,6 +26,7 @@ export type VueBoutiquier =
   | { vue: 'confirmation'; commandeId: string }
   | { vue: 'reception'; commandeId: string }
   | { vue: 'stock' }
+  | { vue: 'inventaire' }
   | { vue: 'notifications' }
   | { vue: 'fiche-client'; creditId: string };
 
@@ -147,6 +148,10 @@ export function AccueilBoutiquier({
 
       <button type="button" className="btn btn-primaire" onClick={() => nav.allerOnglet('catalogue')}>
         Commander au catalogue
+      </button>
+
+      <button type="button" className="btn btn-ambre" onClick={() => nav.aller({ vue: 'inventaire' })}>
+        Mon inventaire — stock, ventes du jour, comptage
       </button>
 
       {aReceptionner.length > 0 && (
