@@ -1,0 +1,34 @@
+{
+  "dependencies": {
+    "@capacitor/core": "^7.4.0",
+    "@capacitor/splash-screen": "^7.0.5",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "description": "Koroboro Boutiki — application d'approvisionnement des boutiques de quartier du Mali (MVP, phase 2 : écrans métier boutiquier)",
+  "devDependencies": {
+    "@capacitor/android": "^7.4.0",
+    "@capacitor/cli": "^7.4.0",
+    "@capacitor/ios": "^7.4.0",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.0",
+    "jsdom": "^26.1.0",
+    "typescript": "^5.7.0",
+    "vite": "^6.0.0",
+    "vitest": "^3.2.7"
+  },
+  "name": "koroboro-boutiki-mobile",
+  "private": true,
+  "scripts": {
+    "build": "tsc -b && vite build",
+    "cap:sync": "npx cap sync",
+    "dev": "vite",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "type": "module",
+  "version": "0.2.0"
+}
