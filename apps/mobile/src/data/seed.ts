@@ -1,0 +1,563 @@
+// ---------------------------------------------------------------------------
+// Données de démonstration EXEMPLE — Koroboro Boutiki (socle MVP, phase 1)
+// ---------------------------------------------------------------------------
+// AUCUNE donnée réelle : tous les prix sont fictifs et datés, tous les noms,
+// numéros et adresses sont fictifs. Repris du prototype corrigé d'Issa
+// (prototype-issa-v2-corrige.html, logique validée 243/243 tests) et du
+// cahier des charges MVP v1.0 (16 références du cœur d'assortiment, §6).
+// Les valeurs par défaut (couverture 7 jours, fenêtre 14 jours, seuils
+// 3 jours ambre / 1 jour rouge, vendredi 18h, samedi, 20 000 FCFA) sont
+// affichées « EXEMPLE — à confirmer » (voir DECISIONS.md, D2).
+// ---------------------------------------------------------------------------
+
+export type Role = 'boutiquier' | 'admin' | 'livreur' | 'animateur';
+
+export interface Produit {
+  id: string;
+  nom: string;
+  categorie: string;
+  /** Prix de vente au boutiquier, liste hebdomadaire — EXEMPLE, FCFA. */
+  prixVente: number;
+  /** Prix d'achat chez le grossiste — EXEMPLE, visible par l'admin seul. */
+  prixAchat: number;
+  /** Format commandé par le boutiquier (sac, carton, bidon…). */
+  formatLivraison: string;
+  /** Format vendu au détail dans la boutique. */
+  formatVente: string;
+  image: string;
+  enStock: boolean;
+  /** Quantité en stock chez la boutique exemple B104. */
+  stockB104: number;
+  /** Date de péremption du lot en cours (EXEMPLE) — absente = pas de date saisie. */
+  peremption?: string;
+  /** Ventes des 14 derniers jours (EXEMPLE) — base du calcul des jours restants. */
+  ventes14j: number;
+}
+
+export interface Boutique {
+  id: string;
+  nom: string;
+  gerant: string;
+  telephone: string;
+  quartier: string;
+  rccm: string;
+  statut: 'active' | 'en_attente';
+  capacite: string;
+}
+
+export type StatutCommande =
+  | 'en_attente'
+  | 'confirmee'
+  | 'preparee'
+  | 'en_route'
+  | 'livree'
+  | 'refusee'
+  | 'receptionnee';
+
+export interface LigneCommande {
+  produitId: string;
+  nom: string;
+  quantite: number;
+  /** Prix unitaire au moment de la commande (liste datée), FCFA. */
+  prix: number;
+}
+
+export type MoyenPaiement = 'especes' | 'orange_money' | 'moov_money' | 'wave';
+
+export interface Commande {
+  id: string;
+  boutiqueId: string;
+  boutiqueNom: string;
+  quartier: string;
+  lignes: LigneCommande[];
+  total: number;
+  paiement: MoyenPaiement;
+  statut: StatutCommande;
+  grossiste: string;
+  livreur: string;
+  creeLe: string;
+  /** Montant réellement encaissé à la livraison (EXEMPLE) — sert au
+   *  rapprochement admin (A11). Absent = montant attendu = total. */
+  montantEncaisse?: number;
+  /** Motif de l'écart entre attendu et encaissé (EXEMPLE). */
+  motifEcart?: string;
+}
+
+export interface CreditClient {
+  id: string;
+  client: string;
+  montant: number;
+  date: string;
+  telephone: string;
+}
+
+export interface Visite {
+  id: string;
+  boutiqueId: string;
+  boutiqueNom: string;
+  quartier: string;
+  motif: string;
+  statut: 'a_faire' | 'faite';
+  /** Jour prévu de la visite (N02 — planning). */
+  jour?: string;
+}
+
+export interface Tournee {
+  id: string;
+  jour: string;
+  quartier: string;
+  livreur: string;
+  grossiste: string;
+  arrets: { commandeId: string; boutiqueNom: string; quartier: string; montant: number }[];
+}
+
+/* --- Écrans métier livreur / animateur (phase 2) ---------------------------
+   Types repris du prototype corrigé d'Issa (logique 243/243) et de la spec v2.
+   Règle d'or (prototype, action driver-deliver) : une commande payée par
+   mobile money (Orange Money / Moov Money / Wave) est déjà payée — le
+   livreur n'encaisse rien et rien ne finit en espèces dans la caisse.
+   Seules les espèces à la livraison sont à encaisser. ---------------------- */
+
+/** Motifs de signalement du livreur (L03 — spec §4.3 étape 6 + tâche). */
+export const MOTIFS_SIGNALEMENT = [
+  'Boutique fermée',
+  'Client absent',
+  'Retard',
+  'Colis abîmé',
+  'Produit manquant',
+  'Refus partiel',
+  'Route impraticable',
+  'Autre',
+] as const;
+export type MotifSignalement = (typeof MOTIFS_SIGNALEMENT)[number];
+
+/** Signalement de problème du livreur (L03) — visible par l'admin (A07/A13).
+ *  Photo : impossible dans cette maquette — la prise de photo avec
+ *  l'appareil sera ajoutée en phase suivante (le problème est décrit en texte). */
+export interface SignalementLivreur {
+  id: string;
+  commandeId: string;
+  boutiqueNom: string;
+  motif: MotifSignalement;
+  note: string;
+  creeLe: string;
+}
+
+/** Motifs d'écart entre le montant attendu et le montant réellement encaissé
+ *  en espèces (spec §4.3 étape 5 — l'écart est signalé à l'admin, jamais bloquant). */
+export const MOTIFS_ECART = ['Remise accordée', 'Produit manquant', 'Autre'] as const;
+export type MotifEcart = (typeof MOTIFS_ECART)[number];
+
+/** Livraison confirmée par le livreur (L02) : confirmation par produit +
+ *  réception par le boutiquier (code de réception ou nom de la personne) +
+ *  encaissement. `montantEncaisse` n'existe que pour les espèces : une
+ *  livraison payée par mobile money a `montantEncaisse: null` et ne figure
+ *  jamais dans la caisse espèces. */
+export interface LivraisonConfirmee {
+  id: string;
+  commandeId: string;
+  boutiqueNom: string;
+  montantAttendu: number;
+  /** Montant réellement encaissé en espèces ; null si payé par mobile money. */
+  montantEncaisse: number | null;
+  moyen: MoyenPaiement;
+  /** Écart = attendu − encaissé (espèces seulement), 0 si aucun écart. */
+  ecart: number;
+  motifEcart: MotifEcart | null;
+  /** Code de réception (4 chiffres) donné par le boutiquier, ou vide. */
+  codeReception: string;
+  /** Nom de la personne qui a reçu les produits. */
+  recuPar: string;
+  creeLe: string;
+}
+
+/** Les 5 manques du diagnostic animateur (N04/B02 — tels que demandés pour
+ *  cette phase : stock, prix, crédit, local, autre). Écart noté avec le
+ *  prototype corrigé, qui listait stock / équipement / présentation /
+ *  formation / trésorerie — à confirmer par Issa (voir DECISIONS.md D12). */
+export const MANQUES_DIAGNOSTIC = [
+  { id: 'stock', label: 'Stock' },
+  { id: 'prix', label: 'Prix' },
+  { id: 'credit', label: 'Crédit' },
+  { id: 'local', label: 'Local' },
+  { id: 'autre', label: 'Autre' },
+] as const;
+export type ManqueDiagnosticId = (typeof MANQUES_DIAGNOSTIC)[number]['id'];
+
+/** Diagnostic des manques (N04) — enregistré par l'animateur, visible par
+ *  l'admin dans la fiche boutique (A09). */
+export interface DiagnosticAnimateur {
+  id: string;
+  visiteId: string;
+  boutiqueId: string;
+  boutiqueNom: string;
+  quartier: string;
+  manques: ManqueDiagnosticId[];
+  /** Remarque courte par manque coché : « manque → remarque ». */
+  remarques: { manque: ManqueDiagnosticId; texte: string }[];
+  /** Ce qui a été convenu avec le boutiquier. */
+  actionsConvenues: string;
+  /** Compte rendu de la visite (N03). */
+  compteRendu: string;
+  creeLe: string;
+}
+
+/** Contrôle des standards du pilote, coché pendant la visite (N03, spec §4.6). */
+export const CONTROLE_STANDARDS = [
+  'Produits disponibles',
+  'Prix affichés conformes à la liste',
+  'Cahier de crédit tenu',
+] as const;
+
+/** Tournée passée (L04) — résumé EXEMPLE, montants séparés espèces / mobile money. */
+export interface TourneePassee {
+  id: string;
+  jour: string;
+  quartier: string;
+  arretsLivres: number;
+  arretsTotal: number;
+  especesEncaissees: number;
+  mobileMoney: number;
+  problemes: string[];
+}
+
+/** Mouvement de stock (B23) : quantités seules, jamais de montant (CDC §7.4). */
+export type TypeMouvement = 'entree' | 'sortie' | 'compte';
+export type MotifMouvement = 'réception' | 'vente' | 'casse' | 'périmé' | 'compte';
+
+export interface MouvementStock {
+  id: string;
+  produitId: string;
+  nom: string;
+  type: TypeMouvement;
+  /** Quantité du mouvement (entrée/sortie) ou nouveau stock constaté (compte). */
+  quantite: number;
+  motif: MotifMouvement;
+  date: string;
+  auteur: string;
+}
+
+/** Écart de réception (B26) : seul le conforme entre en stock. */
+export interface EcartReception {
+  id: string;
+  commandeId: string;
+  produit: string;
+  attendu: number;
+  recuConforme: number;
+  abime: number;
+  manquant: number;
+  date: string;
+}
+
+/** Notification simple (B16) : prix publiés, livraison, alertes stock. */
+export type TypeNotification = 'prix' | 'livraison' | 'stock' | 'credit' | 'systeme';
+
+export interface NotificationBoutiquier {
+  id: string;
+  type: TypeNotification;
+  titre: string;
+  texte: string;
+  date: string;
+  lue: boolean;
+}
+
+/** Ligne du journal du cahier de crédit (B14) : ajout, remboursement, solde. */
+export type TypeJournalCredit = 'ajout' | 'remboursement' | 'solde';
+
+export interface JournalCredit {
+  id: string;
+  creditId: string;
+  client: string;
+  type: TypeJournalCredit;
+  montant: number;
+  date: string;
+}
+
+// --- Liste de prix hebdomadaire (EXEMPLE, datée — règle CDC n° 6) -----------
+export const LISTE_PRIX = {
+  id: 'LP-2026-49',
+  label: 'Liste de prix de la semaine',
+  valideDu: '05 déc. 2026',
+  valideAu: '12 déc. 2026',
+  mention: 'EXEMPLE — prix fictifs, à confirmer par Issa',
+};
+
+// --- Règles de fonctionnement (EXEMPLE — à confirmer, DECISIONS.md D2) ------
+export const REGLES = {
+  couvertureJours: 7,
+  fenetreConsommationJours: 14,
+  seuilAmbreJours: 3,
+  seuilRougeJours: 1,
+  fermetureCommandeJour: 'Vendredi',
+  fermetureCommandeHeure: '18:00',
+  jourLivraison: 'Samedi',
+  commandeMinimaleFcfa: 20000,
+};
+
+/** Plafond du carnet de crédit d'un boutiquier (EXEMPLE — prototype corrigé). */
+export const PLAFOND_CREDIT_FCFA = 350000;
+
+/** Seuil du signal de réachat du pilote à J+90 (EXEMPLE — prototype corrigé). */
+export const SEUIL_REACHAT_J90 = 3;
+
+/** Code personnel de démonstration (dev seulement) : 1234 pour tous les comptes de test. */
+export const CODE_DEV = '1234';
+
+/** Comptes de test (développement seulement) — téléphone local (8 chiffres, Mali). */
+export const COMPTES_TEST: { telephoneLocal: string; role: Role; label: string }[] = [
+  { telephoneLocal: '00000001', role: 'boutiquier', label: 'Boutiquier — Boutique Exemple #104 (Kalaban Coura)' },
+  { telephoneLocal: '00000002', role: 'admin', label: 'Admin central — tout le réseau du pilote' },
+  { telephoneLocal: '00000003', role: 'livreur', label: 'Livreur — tournée Kalaban Coura' },
+  { telephoneLocal: '00000004', role: 'animateur', label: 'Animateur — quartier Kalaban Coura' },
+];
+
+// --- Catalogue : 16 références du cœur d'assortiment (CDC §6) ---------------
+export const PRODUITS: Produit[] = [
+  { id: 'P01', nom: 'Riz Gambiaka 50 kg', categorie: 'Céréales', prixVente: 22500, prixAchat: 20000, formatLivraison: 'Sac', formatVente: 'Au kilo et au bol de mesure', image: '/images/produit-01-riz-gambiaka.png', enStock: true, stockB104: 4, ventes14j: 14 },
+  { id: 'P02', nom: 'Huile Dinor 20 L', categorie: 'Huiles', prixVente: 18500, prixAchat: 16500, formatLivraison: 'Bidon', formatVente: 'Au litre, au demi-litre et au verre de mesure', image: '/images/produit-05-huile.png', enStock: true, stockB104: 2, ventes14j: 14 },
+  { id: 'P03', nom: 'Sucre Sukala 50 kg', categorie: 'Sucre', prixVente: 26000, prixAchat: 23500, formatLivraison: 'Sac et carton de morceaux', formatVente: 'Au kilo, au sachet et à la pièce', image: '/images/produit-04-sucre.png', enStock: true, stockB104: 6, ventes14j: 7 },
+  { id: 'P04', nom: 'Lait Nido 2,5 kg', categorie: 'Laitiers', prixVente: 11200, prixAchat: 10000, formatLivraison: 'Carton de boîtes et de sachets', formatVente: 'Boîte, sachet et mesure', image: '/images/produit-06-lait-poudre.png', enStock: true, stockB104: 3, ventes14j: 14, peremption: '15 janv. 2027' },
+  { id: 'P05', nom: 'Concentré Tomate 2,2 kg', categorie: 'Conserves', prixVente: 3400, prixAchat: 3000, formatLivraison: 'Carton de boîtes', formatVente: 'Boîte et petite boîte', image: '/images/produit-07-tomate.png', enStock: true, stockB104: 8, ventes14j: 7, peremption: 'févr. 2027' },
+  { id: 'P06', nom: 'Thé Achoura (carton 20)', categorie: 'Boissons', prixVente: 4800, prixAchat: 4200, formatLivraison: 'Carton de paquets', formatVente: 'Paquet et petit paquet', image: '/images/produit-10-the-vert.png', enStock: false, stockB104: 1, ventes14j: 14, peremption: '28 déc. 2026' },
+  { id: 'P07', nom: 'Riz brisure importé 50 kg', categorie: 'Céréales', prixVente: 21000, prixAchat: 19000, formatLivraison: 'Sac', formatVente: 'Au kilo et au bol de mesure', image: '/images/produit-02-riz-brisure.png', enStock: true, stockB104: 6, ventes14j: 14 },
+  { id: 'P08', nom: 'Riz parfumé 25 kg', categorie: 'Céréales', prixVente: 16500, prixAchat: 14800, formatLivraison: 'Sac', formatVente: 'Au kilo et au paquet', image: '/images/produit-03-riz-parfume.png', enStock: true, stockB104: 5, ventes14j: 7 },
+  { id: 'P09', nom: 'Sardines (carton 50 boîtes)', categorie: 'Conserves', prixVente: 12500, prixAchat: 11200, formatLivraison: 'Carton de boîtes', formatVente: 'À la boîte', image: '/images/produit-08-sardines.png', enStock: true, stockB104: 4, ventes14j: 7 },
+  { id: 'P10', nom: 'Cubes de bouillon (carton 24)', categorie: 'Conserves', prixVente: 4800, prixAchat: 4300, formatLivraison: 'Carton et boîte de cubes', formatVente: 'À la pièce et au sachet', image: '/images/produit-09-cubes-bouillon.png', enStock: true, stockB104: 10, ventes14j: 28 },
+  { id: 'P11', nom: 'Café soluble (carton 6)', categorie: 'Boissons', prixVente: 5400, prixAchat: 4800, formatLivraison: 'Carton de sachets et de bocaux', formatVente: 'Sachet individuel et bocal', image: '/images/produit-11-cafe-soluble.png', enStock: true, stockB104: 6, ventes14j: 7 },
+  { id: 'P12', nom: 'Farine de blé 25 kg', categorie: 'Céréales', prixVente: 11500, prixAchat: 10300, formatLivraison: 'Sac', formatVente: 'Au kilo et au sachet', image: '/images/produit-12-farine.png', enStock: true, stockB104: 5, ventes14j: 7 },
+  { id: 'P13', nom: 'Pâtes alimentaires (carton 20)', categorie: 'Céréales', prixVente: 6200, prixAchat: 5500, formatLivraison: 'Carton de paquets', formatVente: 'Paquet', image: '/images/produit-13-pates.png', enStock: true, stockB104: 8, ventes14j: 14 },
+  { id: 'P14', nom: 'Savon de ménage (carton 48)', categorie: 'Hygiène', prixVente: 5800, prixAchat: 5200, formatLivraison: 'Carton de pains et de morceaux', formatVente: 'À la pièce', image: '/images/produit-14-savon.png', enStock: true, stockB104: 12, ventes14j: 14 },
+  { id: 'P15', nom: 'Lessive en poudre (carton 30)', categorie: 'Hygiène', prixVente: 4500, prixAchat: 4000, formatLivraison: 'Carton de sachets', formatVente: 'Sachet et mesure', image: '/images/produit-15-lessive.png', enStock: true, stockB104: 7, ventes14j: 7 },
+  { id: 'P16', nom: 'Couches pour bébé (carton 4 paquets)', categorie: 'Hygiène', prixVente: 9600, prixAchat: 8600, formatLivraison: 'Carton de paquets par taille', formatVente: 'Paquet et à la pièce selon les boutiques', image: '/images/produit-16-couches.png', enStock: true, stockB104: 4, ventes14j: 14, peremption: 'mars 2027' },
+];
+
+// --- Boutiques affiliées (EXEMPLE) -------------------------------------------
+export const BOUTIQUES: Boutique[] = [
+  { id: 'B104', nom: 'Boutique Exemple #104', gerant: 'Gérant Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Kalaban Coura', rccm: 'RCCM-EXEMPLE-104', statut: 'active', capacite: '18 m² · Stock sec' },
+  { id: 'B105', nom: 'Boutique Exemple #105', gerant: 'Gérante Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Kalaban Coura', rccm: 'RCCM-EXEMPLE-105', statut: 'active', capacite: '15 m² · Stock sec' },
+  { id: 'B106', nom: 'Boutique Exemple #106', gerant: 'Gérant Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Kalaban Coura', rccm: 'RCCM-EXEMPLE-106', statut: 'active', capacite: '20 m² · Stock sec' },
+  { id: 'B109', nom: 'Boutique Exemple #109', gerant: 'Gérante Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Sébénikoro', rccm: 'RCCM-EXEMPLE-109', statut: 'active', capacite: '14 m² · Stock sec' },
+  { id: 'B112', nom: 'Boutique Exemple #112', gerant: 'Gérant Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Badalabougou', rccm: 'RCCM-EXEMPLE-112', statut: 'en_attente', capacite: '22 m² · Zone Sud' },
+];
+
+// --- Commande graine (EXEMPLE) ------------------------------------------------
+export const COMMANDES_GRAINE: Commande[] = [
+  {
+    id: 'KB-2026-0147',
+    boutiqueId: 'B104',
+    boutiqueNom: 'Boutique Exemple #104',
+    quartier: 'Kalaban Coura',
+    lignes: [{ produitId: 'P03', nom: 'Sucre Sukala 50 kg', quantite: 2, prix: 26000 }],
+    total: 52000,
+    paiement: 'especes',
+    statut: 'en_route',
+    grossiste: 'Grossiste Exemple',
+    livreur: 'Livreur Exemple',
+    creeLe: '05 déc. 2026, 09:15',
+  },
+  {
+    // Commande livrée : sert à essayer la réception détaillée (B26).
+    id: 'KB-2026-0146',
+    boutiqueId: 'B104',
+    boutiqueNom: 'Boutique Exemple #104',
+    quartier: 'Kalaban Coura',
+    lignes: [
+      { produitId: 'P01', nom: 'Riz Gambiaka 50 kg', quantite: 1, prix: 22500 },
+      { produitId: 'P05', nom: 'Concentré Tomate 2,2 kg', quantite: 2, prix: 3400 },
+    ],
+    total: 29300,
+    paiement: 'orange_money',
+    statut: 'livree',
+    grossiste: 'Grossiste Exemple',
+    livreur: 'Livreur Exemple',
+    creeLe: '28 nov. 2026, 10:40',
+  },
+  {
+    id: 'KB-2026-0148',
+    boutiqueId: 'B105',
+    boutiqueNom: 'Boutique Exemple #105',
+    quartier: 'Kalaban Coura',
+    lignes: [
+      { produitId: 'P01', nom: 'Riz Gambiaka 50 kg', quantite: 1, prix: 22500 },
+      { produitId: 'P02', nom: 'Huile Dinor 20 L', quantite: 1, prix: 18500 },
+    ],
+    total: 41000,
+    paiement: 'orange_money',
+    statut: 'en_route',
+    grossiste: 'Grossiste Exemple',
+    livreur: 'Livreur Exemple',
+    creeLe: '05 déc. 2026, 09:40',
+  },
+  {
+    id: 'KB-2026-0149',
+    boutiqueId: 'B104',
+    boutiqueNom: 'Boutique Exemple #104',
+    quartier: 'Kalaban Coura',
+    lignes: [
+      { produitId: 'P04', nom: 'Lait Nido 2,5 kg', quantite: 1, prix: 11200 },
+      { produitId: 'P10', nom: 'Cubes de bouillon (carton 24)', quantite: 2, prix: 4800 },
+      { produitId: 'P14', nom: 'Savon de ménage (carton 48)', quantite: 1, prix: 5800 },
+    ],
+    total: 26600,
+    paiement: 'wave',
+    statut: 'en_route',
+    grossiste: 'Grossiste Exemple',
+    livreur: 'Livreur Exemple',
+    creeLe: '05 déc. 2026, 10:05',
+  },
+];
+
+// --- Tournée du jour (EXEMPLE) -------------------------------------------------
+export const TOURNEE: Tournee = {
+  id: 'T-2026-12-05',
+  jour: 'Samedi 12 déc. 2026',
+  quartier: 'Kalaban Coura',
+  livreur: 'Livreur Exemple',
+  grossiste: 'Grossiste Exemple',
+  arrets: [
+    { commandeId: 'KB-2026-0147', boutiqueNom: 'Boutique Exemple #104', quartier: 'Kalaban Coura', montant: 52000 },
+    { commandeId: 'KB-2026-0148', boutiqueNom: 'Boutique Exemple #105', quartier: 'Kalaban Coura', montant: 41000 },
+    { commandeId: 'KB-2026-0149', boutiqueNom: 'Boutique Exemple #104', quartier: 'Kalaban Coura', montant: 26600 },
+  ],
+};
+
+// --- Tournées passées (EXEMPLE — L04) ------------------------------------------
+export const TOURNEES_PASSEES: TourneePassee[] = [
+  {
+    id: 'T-2026-12-05',
+    jour: 'Samedi 05 déc. 2026',
+    quartier: 'Kalaban Coura',
+    arretsLivres: 2,
+    arretsTotal: 2,
+    especesEncaissees: 48500,
+    mobileMoney: 22500,
+    problemes: [],
+  },
+  {
+    id: 'T-2026-11-28',
+    jour: 'Samedi 28 nov. 2026',
+    quartier: 'Sébénikoro',
+    arretsLivres: 1,
+    arretsTotal: 2,
+    especesEncaissees: 31000,
+    mobileMoney: 0,
+    problemes: ['Boutique fermée — KB-2026-0139'],
+  },
+];
+
+// --- Cahier de crédit (EXEMPLE — données du boutiquier, 100 % privées) ---------
+export const CREDITS_GRAINE: CreditClient[] = [
+  { id: 'C1', client: 'Cliente Exemple A', montant: 7500, date: '03 déc.', telephone: '00 00 00 00 (exemple)' },
+  { id: 'C2', client: 'Client Exemple B', montant: 12000, date: '04 déc.', telephone: '00 00 00 00 (exemple)' },
+];
+
+// --- Journal du cahier de crédit (EXEMPLE) -------------------------------------
+export const JOURNAL_CREDIT_GRAINE: JournalCredit[] = [
+  { id: 'J1', creditId: 'C1', client: 'Cliente Exemple A', type: 'ajout', montant: 7500, date: '03 déc.' },
+  { id: 'J2', creditId: 'C2', client: 'Client Exemple B', type: 'ajout', montant: 12000, date: '04 déc.' },
+];
+
+// --- Mouvements de stock (EXEMPLE — quantités seules, B23) ----------------------
+export const MOUVEMENTS_GRAINE: MouvementStock[] = [
+  { id: 'M1', produitId: 'P02', nom: 'Huile Dinor 20 L', type: 'sortie', quantite: 1, motif: 'vente', date: '05 déc., 08:10', auteur: 'Moi' },
+  { id: 'M2', produitId: 'P05', nom: 'Concentré Tomate 2,2 kg', type: 'sortie', quantite: 1, motif: 'casse', date: '03 déc., 14:00', auteur: 'Moi' },
+  { id: 'M3', produitId: 'P01', nom: 'Riz Gambiaka 50 kg', type: 'entree', quantite: 2, motif: 'réception', date: '29 nov., 10:30', auteur: 'Moi' },
+];
+
+// --- Notifications (EXEMPLE — B16) ---------------------------------------------
+export const NOTIFICATIONS_GRAINE: NotificationBoutiquier[] = [
+  { id: 'N1', type: 'prix', titre: 'Nouvelle liste de prix de la semaine', texte: 'Liste valable du 05 au 12 déc. 2026 (EXEMPLE). Vérifiez les prix avant de commander.', date: '05 déc., 08:00', lue: false },
+  { id: 'N2', type: 'livraison', titre: 'Commande KB-2026-0147 en route', texte: 'Livraison prévue samedi. Paiement : espèces à la livraison.', date: '05 déc., 09:20', lue: false },
+  { id: 'N3', type: 'stock', titre: 'Huile Dinor 20 L : bientôt en rupture', texte: 'Il reste environ 2 jours de stock. Pensez à commander.', date: '05 déc., 08:05', lue: true },
+  { id: 'N4', type: 'systeme', titre: 'Bienvenue sur Koroboro Boutiki', texte: 'Une seule source pour approvisionner votre boutique.', date: '04 déc., 18:00', lue: true },
+];
+
+// --- Visites de l'animateur (EXEMPLE) ------------------------------------------
+export const VISITES_GRAINE: Visite[] = [
+  { id: 'V1', boutiqueId: 'B104', boutiqueNom: 'Boutique Exemple #104', quartier: 'Kalaban Coura', motif: 'Alerte stock bas (Huile Dinor)', statut: 'a_faire', jour: 'Samedi 12 déc. 2026' },
+  { id: 'V2', boutiqueId: 'B109', boutiqueNom: 'Boutique Exemple #109', quartier: 'Sébénikoro', motif: 'Suivi formation 3-taps', statut: 'faite', jour: 'Vendredi 04 déc. 2026' },
+  { id: 'V3', boutiqueId: 'B105', boutiqueNom: 'Boutique Exemple #105', quartier: 'Kalaban Coura', motif: 'Diagnostic des manques — nouvelle boutique', statut: 'a_faire', jour: 'Samedi 12 déc. 2026' },
+  { id: 'V4', boutiqueId: 'B106', boutiqueNom: 'Boutique Exemple #106', quartier: 'Kalaban Coura', motif: 'Suivi — première commande', statut: 'a_faire', jour: 'Lundi 14 déc. 2026' },
+];
+
+// --- Libellés ------------------------------------------------------------------
+export const MOYENS_PAIEMENT: { id: MoyenPaiement; label: string }[] = [
+  { id: 'especes', label: 'Espèces à la livraison' },
+  { id: 'orange_money', label: 'Orange Money' },
+  { id: 'moov_money', label: 'Moov Money' },
+  { id: 'wave', label: 'Wave' },
+];
+
+export const STATUTS_COMMANDE: { id: StatutCommande; label: string }[] = [
+  { id: 'en_attente', label: 'En attente de validation' },
+  { id: 'confirmee', label: 'Confirmée' },
+  { id: 'preparee', label: 'Préparée' },
+  { id: 'en_route', label: 'En route' },
+  { id: 'livree', label: 'Livrée' },
+  { id: 'refusee', label: 'Refusée' },
+  { id: 'receptionnee', label: 'Réceptionnée' },
+];
+
+export const ROLES: { id: Role; label: string; description: string }[] = [
+  { id: 'boutiquier', label: 'Boutiquier', description: 'Je commande pour ma boutique, je suis ma livraison, je tiens mon cahier de crédit.' },
+  { id: 'admin', label: 'Admin central', description: 'Je pilote le réseau : prix, commandes, tournées, boutiques.' },
+  { id: 'livreur', label: 'Livreur', description: 'Je livre la tournée du jour et j’encaisse à la livraison.' },
+  { id: 'animateur', label: 'Animateur', description: 'Je visite les boutiques de mon quartier et je les aide.' },
+];
+
+/** Jours de stock restants estimés (logique du prototype corrigé) :
+ *  consommation moyenne = ventes 14 jours / 14 ; jours restants = stock / consommation. */
+export function joursDeStock(p: Produit, stock?: number): number {
+  const conso = p.ventes14j / REGLES.fenetreConsommationJours;
+  if (conso <= 0) return Infinity;
+  return (stock ?? p.stockB104) / conso;
+}
+
+/** Pastille de stock : mot écrit + couleur, jamais la couleur seule (spec v2). */
+export function pastilleStock(p: Produit, stock?: number): { label: string; niveau: 'ok' | 'ambre' | 'rouge' } {
+  const quantite = stock ?? p.stockB104;
+  if (!p.enStock || quantite <= 0) return { label: 'En rupture', niveau: 'rouge' };
+  const jours = joursDeStock(p, quantite);
+  if (jours <= REGLES.seuilRougeJours) return { label: 'Rupture bientôt · 1 jour', niveau: 'rouge' };
+  if (jours <= REGLES.seuilAmbreJours) return { label: 'Bientôt en rupture · ' + Math.floor(jours) + ' jours', niveau: 'ambre' };
+  return { label: 'En stock · ' + Math.floor(jours) + ' jours', niveau: 'ok' };
+}
+
+/** Recherche insensible aux accents et à la casse (prototype corrigé). */
+export function normaliserRecherche(s: string): string {
+  return (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+}
+
+/** Quantité à commander pour retrouver la couverture cible de 7 jours (EXEMPLE).
+ *  0 = le stock suffit déjà. Sert au bouton « Tout commander (le nécessaire) ». */
+export function quantiteSuggeree(p: Produit, stock: number): number {
+  const conso = p.ventes14j / REGLES.fenetreConsommationJours;
+  if (conso <= 0 || !p.enStock) return 0;
+  return Math.max(0, Math.ceil(conso * REGLES.couvertureJours - stock));
+}
+
+/** Phrase de consommation en langage simple (B21) : « Vous vendez environ… ». */
+export function phraseConsommation(p: Produit): string {
+  const parJour = p.ventes14j / REGLES.fenetreConsommationJours;
+  if (parJour <= 0) return 'Pas de vente enregistrée pour ce produit.';
+  const unite = p.formatLivraison.toLowerCase();
+  return `Vous vendez environ ${parJour % 1 === 0 ? parJour : parJour.toFixed(1)} ${unite}${parJour > 1 ? 's' : ''} par jour.`;
+}
+
+/** Libellé du moyen de paiement d'une commande. */
+export function libellePaiement(paiement: MoyenPaiement): string {
+  return MOYENS_PAIEMENT.find((m) => m.id === paiement)?.label ?? paiement;
+}
+
+/** Règle de paiement (prototype corrigé) : seuls les espèces sont « à encaisser ».
+ *  Une commande Orange Money / Moov Money / Wave ne doit jamais apparaître
+ *  « À encaisser » : elle se paie par mobile money à la livraison. */
+export function aEncaisserEspeces(paiement: MoyenPaiement): boolean {
+  return paiement === 'especes';
+}
+
+/** Normalise un numéro saisi : ne garde que les chiffres, retire l'indicatif +223. */
+export function normaliserTelephone(saisi: string): string {
+  const chiffres = (saisi || '').replace(/\D/g, '');
+  return chiffres.startsWith('223') ? chiffres.slice(3) : chiffres;
+}
