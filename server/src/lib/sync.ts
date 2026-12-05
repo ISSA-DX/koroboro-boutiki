@@ -11,6 +11,7 @@
 
 import type { PrismaClient } from '@prisma/client';
 import { confirmerReception, creerCommande, erreurMetier, type ErreurMetier } from './commandes.js';
+import { calculerStock, calculerStocks, jourCourant } from './stock.js';
 
 export type TypeActionSync =
   | 'commande'
@@ -22,7 +23,10 @@ export type TypeActionSync =
   | 'diagnostic'
   | 'livraison'
   | 'visite'
-  | 'allocation';
+  | 'allocation'
+  | 'daily_sale'
+  | 'stock_count'
+  | 'stock_adjust';
 
 export interface ActionSyncRecue {
   /** Clé unique générée par le mobile (ex. `A-xxxx` + horodatage). */
@@ -57,6 +61,30 @@ function validerCharge(payload: Record<string, unknown>, champs: string[]): void
       throw erreurMetier(400, `Champ requis manquant dans l'action : ${c}.`);
     }
   }
+}
+
+/**
+ * Accès à une boutique pour les actions d'inventaire (v0.4.0) :
+ * l'admin peut agir sur n'importe quelle boutique ; le boutiquier
+ * uniquement sur la sienne ; les autres rôles ne modifient jamais le
+ * stock d'une boutique (livreur, animateur → 403).
+ */
+function verifierAccesBoutique(ctx: ContexteSync, boutiqueId: string): void {
+  if (ctx.role === 'ADMIN') return;
+  if (ctx.role === 'BOUTIQUIER') {
+    if (ctx.boutiqueId && ctx.boutiqueId === boutiqueId) return;
+    throw erreurMetier(403, 'Vous ne pouvez modifier le stock que de votre propre boutique.');
+  }
+  throw erreurMetier(403, 'Ce rôle ne peut pas modifier le stock d’une boutique.');
+}
+
+/** Jour « YYYY-MM-DD » (400 sinon). */
+function validerJour(jour: unknown): string {
+  const j = String(jour ?? '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(j)) {
+    throw erreurMetier(400, 'Jour invalide (format attendu : AAAA-MM-JJ).');
+  }
+  return j;
 }
 
 async function executer(
@@ -120,13 +148,13 @@ async function executer(
       if (!boutiqueId) throw erreurMetier(400, 'Boutique manquante pour le mouvement de stock.');
       const quantite = Number(p.quantite);
       if (!Number.isInteger(quantite) || quantite <= 0) throw erreurMetier(400, 'Quantité invalide.');
-      const types = ['RECEPTION', 'VENTE', 'PERIME', 'ACHAT_AILLEURS', 'COMPTAGE'];
+      const types = ['RECEPTION', 'VENTE', 'PERIME', 'CASSE', 'ACHAT_AILLEURS', 'COMPTAGE'];
       if (!types.includes(String(p.type))) throw erreurMetier(400, `Type de mouvement invalide : ${p.type}.`);
       const m = await prisma.mouvementStock.create({
         data: {
           boutiqueId,
           produitId: String(p.produitId),
-          type: String(p.type) as 'RECEPTION' | 'VENTE' | 'PERIME' | 'ACHAT_AILLEURS' | 'COMPTAGE',
+          type: String(p.type) as 'RECEPTION' | 'VENTE' | 'PERIME' | 'CASSE' | 'ACHAT_AILLEURS' | 'COMPTAGE',
           quantite,
           motif: typeof p.motif === 'string' ? p.motif : null,
         },
@@ -304,6 +332,168 @@ async function executer(
         data: { statut: 'FAITE', faiteLe: new Date() },
       });
       return { statut: 'ok', message: `Visite ${visite.id} marquée faite.`, donnees: { visiteId: visite.id } };
+    }
+
+    case 'daily_sale': {
+      // Vente du jour (v0.4.0, inventaire boutiquier) : quantités
+      // vendues d'un produit, un jour donné — jamais de montants.
+      // Effets : une ligne VenteJour + un MouvementStock VENTE.
+      // Stock insuffisant → 409 (rien n'est stocké, action retentable).
+      validerCharge(p, ['boutiqueId', 'produitId', 'quantite', 'jour']);
+      const boutiqueId = String(p.boutiqueId);
+      verifierAccesBoutique(ctx, boutiqueId);
+      const quantite = Number(p.quantite);
+      if (!Number.isInteger(quantite) || quantite <= 0) throw erreurMetier(400, 'Quantité invalide.');
+      const jour = validerJour(p.jour);
+      const boutique = await prisma.boutique.findUnique({ where: { id: boutiqueId } });
+      if (!boutique) throw erreurMetier(404, 'Boutique introuvable.');
+      const produit = await prisma.produit.findUnique({ where: { id: String(p.produitId) } });
+      if (!produit) throw erreurMetier(404, 'Produit introuvable.');
+      const mouvements = await prisma.mouvementStock.findMany({
+        where: { boutiqueId, produitId: produit.id },
+        orderBy: [{ creeLe: 'asc' }, { id: 'asc' }],
+      });
+      const stockActuel = calculerStock(mouvements, produit.id);
+      if (quantite > stockActuel) {
+        throw erreurMetier(409, `Stock insuffisant pour ${produit.nom} : ${stockActuel} en stock, ${quantite} vendus.`);
+      }
+      const cree = await prisma.$transaction(async (tx) => {
+        const vente = await tx.venteJour.create({
+          data: {
+            boutiqueId,
+            produitId: produit.id,
+            quantite,
+            jour,
+            idempotenceKey: action.idempotenceKey,
+          },
+        });
+        const mouvement = await tx.mouvementStock.create({
+          data: {
+            boutiqueId,
+            produitId: produit.id,
+            type: 'VENTE',
+            quantite,
+            motif: `Vente du jour ${jour}`,
+          },
+        });
+        return { vente, mouvement };
+      });
+      return {
+        statut: 'ok',
+        message: `Vente du jour enregistrée : ${quantite} × ${produit.nom} (${jour}).`,
+        donnees: { venteJourId: cree.vente.id, mouvementId: cree.mouvement.id, stockRestant: stockActuel - quantite },
+      };
+    }
+
+    case 'stock_count': {
+      // Comptage de stock (v0.4.0) : le boutiquier (ou l'admin) compte
+      // le stock réel, produit par produit. Effets : une ligne
+      // Comptage (lignes en JSON, jour, auteur) + un MouvementStock
+      // COMPTAGE par ligne dont la variance ≠ 0 — convention
+      // « mise à jour » (voir lib/stock.ts) : le mouvement porte la
+      // quantité COMPTÉE (le stock est remplacé par cette quantité),
+      // avec le motif « comptage : attendu X, compté Y ». Une ligne
+      // sans écart ne crée aucun mouvement.
+      validerCharge(p, ['boutiqueId', 'lignes']);
+      const boutiqueId = String(p.boutiqueId);
+      verifierAccesBoutique(ctx, boutiqueId);
+      if (!Array.isArray(p.lignes) || p.lignes.length === 0) {
+        throw erreurMetier(400, 'Comptage invalide : au moins une ligne de produit requise.');
+      }
+      const lignes = p.lignes as { produitId: string; quantiteComptee: number }[];
+      for (const ligne of lignes) {
+        if (
+          !ligne ||
+          typeof ligne !== 'object' ||
+          typeof ligne.produitId !== 'string' ||
+          ligne.produitId === '' ||
+          !Number.isInteger(ligne.quantiteComptee) ||
+          (ligne.quantiteComptee as number) < 0
+        ) {
+          throw erreurMetier(400, 'Comptage invalide : chaque ligne doit porter un produitId et une quantité comptée entière ≥ 0.');
+        }
+      }
+      const jour = p.jour === undefined || p.jour === null || p.jour === '' ? jourCourant() : validerJour(p.jour);
+      const boutique = await prisma.boutique.findUnique({ where: { id: boutiqueId } });
+      if (!boutique) throw erreurMetier(404, 'Boutique introuvable.');
+      for (const ligne of lignes) {
+        const produit = await prisma.produit.findUnique({ where: { id: ligne.produitId } });
+        if (!produit) throw erreurMetier(404, `Produit introuvable : ${ligne.produitId}.`);
+      }
+      const mouvements = await prisma.mouvementStock.findMany({
+        where: { boutiqueId },
+        orderBy: [{ creeLe: 'asc' }, { id: 'asc' }],
+      });
+      const stocks = calculerStocks(mouvements);
+      const cree = await prisma.$transaction(async (tx) => {
+        const comptage = await tx.comptage.create({
+          data: {
+            boutiqueId,
+            lignes: JSON.stringify(lignes),
+            jour,
+            creePar: String(ctx.nom ?? 'Boutiquier'),
+          },
+        });
+        const mouvementIds: string[] = [];
+        for (const ligne of lignes) {
+          const attendu = stocks.get(ligne.produitId) ?? 0;
+          if (ligne.quantiteComptee !== attendu) {
+            const m = await tx.mouvementStock.create({
+              data: {
+                boutiqueId,
+                produitId: ligne.produitId,
+                type: 'COMPTAGE',
+                quantite: ligne.quantiteComptee,
+                motif: `comptage : attendu ${attendu}, compté ${ligne.quantiteComptee}`,
+              },
+            });
+            mouvementIds.push(m.id);
+          }
+        }
+        return { comptage, mouvementIds };
+      });
+      return {
+        statut: 'ok',
+        message: `Comptage enregistré (${lignes.length} ligne(s), ${cree.mouvementIds.length} écart(s)).`,
+        donnees: { comptageId: cree.comptage.id, mouvementIds: cree.mouvementIds },
+      };
+    }
+
+    case 'stock_adjust': {
+      // Ajustement de stock (v0.4.0) : casse, périmé, réception ou
+      // achat ailleurs — un seul MouvementStock du type indiqué.
+      // Casse ou périmé sans motif → 422 (même règle que
+      // l'écart d'encaissement sans motif, action `livraison`).
+      validerCharge(p, ['boutiqueId', 'produitId', 'type', 'quantite']);
+      const boutiqueId = String(p.boutiqueId);
+      verifierAccesBoutique(ctx, boutiqueId);
+      const types = ['CASSE', 'PERIME', 'RECEPTION', 'ACHAT_AILLEURS'];
+      const type = String(p.type);
+      if (!types.includes(type)) throw erreurMetier(400, `Type d'ajustement invalide : ${type}.`);
+      const quantite = Number(p.quantite);
+      if (!Number.isInteger(quantite) || quantite <= 0) throw erreurMetier(400, 'Quantité invalide.');
+      const motif = typeof p.motif === 'string' ? p.motif.trim() : '';
+      if ((type === 'CASSE' || type === 'PERIME') && motif === '') {
+        throw erreurMetier(422, `Motif requis pour un ajustement ${type} (casse ou périmé sans motif : que s'est-il passé ?).`);
+      }
+      const boutique = await prisma.boutique.findUnique({ where: { id: boutiqueId } });
+      if (!boutique) throw erreurMetier(404, 'Boutique introuvable.');
+      const produit = await prisma.produit.findUnique({ where: { id: String(p.produitId) } });
+      if (!produit) throw erreurMetier(404, 'Produit introuvable.');
+      const m = await prisma.mouvementStock.create({
+        data: {
+          boutiqueId,
+          produitId: produit.id,
+          type: type as 'CASSE' | 'PERIME' | 'RECEPTION' | 'ACHAT_AILLEURS',
+          quantite,
+          motif: motif === '' ? null : motif,
+        },
+      });
+      return {
+        statut: 'ok',
+        message: `Ajustement de stock enregistré (${type}, ${quantite} × ${produit.nom}).`,
+        donnees: { mouvementId: m.id },
+      };
     }
 
     default:
