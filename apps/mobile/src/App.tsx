@@ -16,6 +16,7 @@ import {
   NotificationsBoutiquier,
   Reception,
 } from './screens/BoutiquierMetier';
+import { MonInventaire } from './screens/Inventaire';
 import {
   EcranConnexionAdmin,
   EcranConnexionBoutique,
@@ -202,6 +203,7 @@ export default function App() {
         <Reception magasin={magasin} commandeId={detail.commandeId} nav={nav} />
       )}
       {role === 'boutiquier' && detail?.vue === 'stock' && <MonStock magasin={magasin} nav={nav} />}
+      {role === 'boutiquier' && detail?.vue === 'inventaire' && <MonInventaire magasin={magasin} nav={nav} />}
       {role === 'boutiquier' && detail?.vue === 'notifications' && (
         <NotificationsBoutiquier magasin={magasin} nav={nav} />
       )}
