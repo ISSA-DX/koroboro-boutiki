@@ -1,8 +1,11 @@
 // ---------------------------------------------------------------------------
 // Schéma Prisma — Koroboro Boutiki (serveur MVP, socle phase 1)
 // ---------------------------------------------------------------------------
-// Inspiré du prototype corrigé d'Issa, pas de Yobou. SQLite en développement ;
-// PostgreSQL prévu en production (hébergement à décider, CDC §7.5).
+// Inspiré du prototype corrigé d'Issa, pas de Yobou. PostgreSQL depuis la
+// v0.4.0 (SQLite en développement jusqu'à la v0.3.0 — voir
+// docs/POSTGRES.md) ; la base de développement SQLite (dev.db) n'est
+// pas reprise : la migration v0.4.0 recrée le schéma complet sur
+// PostgreSQL.
 // Tous les montants sont en FCFA (entiers). Les prix sont toujours rattachés
 // à une liste datée (Prix.listeId) : jamais un prix sans sa liste de référence.
 // ---------------------------------------------------------------------------
@@ -12,7 +15,7 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -52,6 +55,10 @@ enum TypeMouvementStock {
   RECEPTION
   VENTE
   PERIME
+  /// Casse (produit abîmé/cassé) — sortie de stock, comme PERIME.
+  /// Ajoutée en v0.4.0 pour l'action `stock_adjust` (avant, le mobile
+  /// envoyait la casse comme PERIME avec le motif « casse »).
+  CASSE
   ACHAT_AILLEURS
   COMPTAGE
 }
@@ -191,6 +198,8 @@ model Boutique {
   visites     VisiteAnimateur[]
   diagnostics Diagnostic[]
   allocations Allocation[]
+  ventesJour  VenteJour[]
+  comptages   Comptage[]
 }
 
 model Produit {
@@ -204,6 +213,7 @@ model Produit {
   prix             Prix[]
   lignes           LigneCommande[]
   mouvements       MouvementStock[]
+  ventesJour       VenteJour[]
 }
 
 /// Liste de prix hebdomadaire datée, publiée par l'admin (CDC §5, règle n° 6).
@@ -302,6 +312,43 @@ model MouvementStock {
   quantite   Int
   motif      String?
   creeLe     DateTime           @default(now())
+}
+
+/// Vente du jour déclarée par le boutiquier (v0.4.0, action `daily_sale`) :
+/// quantités vendues d'un produit, un jour donné (format « YYYY-MM-DD »),
+/// jamais de montants — pas une caisse déguisée (CDC §5 / Q9). Chaque
+/// vente du jour crée aussi un MouvementStock de type VENTE (le stock
+/// dérivé des mouvements reste la source de vérité, voir
+/// server/src/lib/stock.ts).
+model VenteJour {
+  id             String   @id @default(cuid())
+  boutiqueId     String
+  boutique       Boutique @relation(fields: [boutiqueId], references: [id])
+  produitId      String
+  produit        Produit  @relation(fields: [produitId], references: [id])
+  quantite       Int
+  /// Jour de la vente, « YYYY-MM-DD ».
+  jour           String
+  /// Clé d'idempotence de l'action de synchro qui l'a créée (une seule
+  /// vente par clé — le renvoi de la même action ne crée pas de doublon).
+  idempotenceKey String?  @unique
+  creeLe         DateTime @default(now())
+}
+
+/// Comptage de stock (v0.4.0, action `stock_count`) : le boutiquier (ou
+/// l'admin) compte le stock réel, produit par produit, un jour donné.
+/// Les lignes sont stockées en JSON [{produitId, quantiteComptee}] ; les
+/// écarts (variance ≠ 0) créent en plus des MouvementStock COMPTAGE
+/// (convention « mise à jour » : le mouvement porte la quantité
+/// comptée, voir server/src/lib/stock.ts et docs/SYNC.md §3).
+model Comptage {
+  id         String   @id @default(cuid())
+  boutiqueId String
+  boutique   Boutique @relation(fields: [boutiqueId], references: [id])
+  lignes     String
+  jour       String
+  creePar    String
+  creeLe     DateTime @default(now())
 }
 
 /// Cahier de crédit : appartient au boutiquier (CDC §7.2). Jamais partagé,
