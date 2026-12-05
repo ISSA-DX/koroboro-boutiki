@@ -557,3 +557,270 @@ describe('ChoixPaiement : 409 « déjà payée » relu côté serveur (simulatio
     expect(screen.getAllByText(/À payer en espèces au livreur/).length).toBeGreaterThanOrEqual(1);
   });
 });
+
+// --- v0.3.0 : déconnexion, tableau de bord admin, allocations, performances --
+
+import App from '../src/App';
+import { AccueilAdmin } from '../src/screens/Admin';
+import { EcranConnexionAdmin, EcranConnexionBoutique, EcranEntree } from '../src/screens/Connexion';
+import { performanceBoutique } from '../src/data/admin';
+import { fusionnerAllocationsServeur } from '../src/lib/adminStore';
+import { tirerDonnees } from '../src/lib/sync';
+import { fcfa } from '../src/lib/format';
+import { waitFor } from '@testing-library/react';
+
+const CLE_GUIDE = 'koroboro-boutiki-guide-vu-v1';
+
+function connecterRole(role: string) {
+  localStorage.setItem(CLE_MAGASIN, JSON.stringify({ role, boutiqueId: 'B104' }));
+  localStorage.setItem(CLE_GUIDE, JSON.stringify(['admin', 'boutiquier']));
+}
+
+describe('v0.3.0 : déconnexion depuis chaque rôle', () => {
+  test.each(['boutiquier', 'admin', 'livreur', 'animateur'] as const)(
+    'le bouton « Se déconnecter » de l’en-tête ramène à l’écran de connexion (%s)',
+    (role) => {
+      connecterRole(role);
+      render(<App />);
+      const boutons = screen.getAllByRole('button', { name: 'Se déconnecter' });
+      expect(boutons.length).toBeGreaterThanOrEqual(1);
+      fireEvent.click(boutons[0]);
+      expect(screen.getByText('Connexion')).toBeTruthy();
+    },
+  );
+
+  test('boutiquier : le bouton « Se déconnecter » en bas de l’accueil ramène à la connexion', () => {
+    connecterRole('boutiquier');
+    render(<App />);
+    expect(screen.getByText('Mes performances')).toBeTruthy();
+    const boutons = screen.getAllByRole('button', { name: 'Se déconnecter' });
+    fireEvent.click(boutons[boutons.length - 1]);
+    expect(screen.getByText('Connexion')).toBeTruthy();
+  });
+
+  test('admin : le bouton « Se déconnecter » en bas du tableau de bord ramène à la connexion', () => {
+    connecterRole('admin');
+    render(<App />);
+    expect(screen.getByText('Tableau de bord')).toBeTruthy();
+    const boutons = screen.getAllByRole('button', { name: 'Se déconnecter' });
+    fireEvent.click(boutons[boutons.length - 1]);
+    expect(screen.getByText('Connexion')).toBeTruthy();
+  });
+});
+
+describe('v0.3.0 : tableau de bord admin par boutique', () => {
+  test('chaque boutique apparaît avec son stock et une pastille (B104 et B109)', () => {
+    rendreEcran((m) => <AccueilAdmin magasin={m} />);
+    for (const nom of [
+      'Boutique Exemple #104',
+      'Boutique Exemple #105',
+      'Boutique Exemple #106',
+      'Boutique Exemple #109',
+      'Boutique Exemple #112',
+    ]) {
+      expect(screen.getAllByText(nom).length).toBeGreaterThan(0);
+    }
+    // B104 : stock vivant — Huile Dinor 2 en stock (aussi en B105 : plusieurs cartes).
+    expect(screen.getAllByText(/Huile Dinor 20 L — 2/).length).toBeGreaterThan(0);
+    // B109 : stock déclaré — Riz Gambiaka 5 en stock.
+    expect(screen.getAllByText(/Riz Gambiaka 50 kg — 5/).length).toBeGreaterThan(0);
+    // Pastilles avec le mot écrit (jamais la couleur seule).
+    expect(screen.getAllByText(/Bientôt en rupture|En stock|En rupture/).length).toBeGreaterThan(0);
+    // Crédit : total dû seulement, jamais de nom de client.
+    expect(screen.getAllByText(/Crédit clients — total dû \(EXEMPLE\)/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Cliente Exemple A/)).toBeNull();
+    expect(screen.queryByText(/Client Exemple B/)).toBeNull();
+    // B112 marquée en attente.
+    expect(screen.getAllByText('En attente').length).toBeGreaterThan(0);
+  });
+
+  test('allocation : ouvrir le formulaire sur B104, saisir une quantité, enregistrer', async () => {
+    rendreEcran((m) => <AccueilAdmin magasin={m} />);
+    const boutons = screen.getAllByText('Allouer des produits');
+    fireEvent.click(boutons[0]);
+    const champ = screen.getByLabelText(/Quantité de Huile Dinor/);
+    fireEvent.change(champ, { target: { value: '3' } });
+    fireEvent.click(screen.getByText('Enregistrer l’allocation'));
+    expect(await screen.findByText(/Allocation AL-.*enregistrée/)).toBeTruthy();
+    await waitFor(() => {
+      expect(magasinCourant!.etat.file.find((a) => a.type === 'allocation')).toBeTruthy();
+    });
+    const action = magasinCourant!.etat.file.find((a) => a.type === 'allocation');
+    expect(action).toBeTruthy();
+    const charge = action!.charge as {
+      allocationId: string;
+      boutiqueId: string;
+      lignes: { produitId: string; quantite: number }[];
+      jour: string;
+      livreur: string;
+      grossiste: string;
+    };
+    expect(charge.allocationId).toMatch(/^AL-/);
+    expect(charge.boutiqueId).toBe('B104');
+    expect(charge.lignes).toContainEqual({ produitId: 'P02', quantite: 3 });
+    expect(charge.jour).toBeTruthy();
+    expect(charge.livreur).toBeTruthy();
+    expect(charge.grossiste).toBeTruthy();
+    // L'allocation apparaît sur la carte avec son statut Prévue.
+    expect(screen.getByText(/3 × Huile Dinor 20 L/)).toBeTruthy();
+  });
+
+  test('performances B104 : l’admin et le boutiquier affichent les mêmes totaux', () => {
+    rendreEcran((m) => <AccueilBoutiquier magasin={m} nav={navFictive} />);
+    const perf = performanceBoutique('B104', {
+      commandes: magasinCourant!.etat.commandes,
+      stocksB104: magasinCourant!.etat.stocks,
+      creditsB104: magasinCourant!.etat.credits,
+    });
+    const totalEnCours = `${perf.commandesEnCours} — ${fcfa(perf.totalEnCoursFcfa)}`;
+    const ventes = `${perf.ventes14jUnites} unités — ${fcfa(perf.ventes14jValeurFcfa)}`;
+    const cartePerf = screen.getByText('Mes performances').closest('.carte')!;
+    expect(cartePerf.textContent).toContain(totalEnCours);
+    expect(cartePerf.textContent).toContain(ventes);
+    cleanup();
+    rendreEcran((m) => <AccueilAdmin magasin={m} />);
+    expect(document.body.textContent).toContain(totalEnCours);
+    expect(document.body.textContent).toContain(ventes);
+  });
+});
+
+describe('v0.3.0 : fusion des allocations tirées du serveur', () => {
+  test('fusionnerAllocationsServeur : ajoute les nouvelles, n’écrase jamais les locales', () => {
+    const locales = [
+      {
+        id: 'AL-1', boutiqueId: 'B104', boutiqueNom: 'Boutique Exemple #104', quartier: 'Kalaban Coura',
+        lignes: [{ produitId: 'P02', nom: 'Huile Dinor 20 L', quantite: 2 }],
+        jour: 'Samedi 12 déc. 2026', livreur: 'Livreur Exemple', grossiste: 'Grossiste Exemple',
+        statut: 'prevue' as const, creeLe: '05 déc. 2026', creePar: 'Admin Exemple',
+      },
+    ];
+    const serveur = [
+      {
+        id: 'AL-1', boutiqueId: 'B104', boutiqueNom: 'Boutique Exemple #104', quartier: 'Kalaban Coura',
+        lignes: [{ produitId: 'P02', nom: 'Huile Dinor 20 L', quantite: 2 }],
+        jour: 'Samedi 12 déc. 2026', livreur: 'Livreur Exemple', grossiste: 'Grossiste Exemple',
+        statut: 'livree',
+      },
+      {
+        id: 'AL-9', boutiqueId: 'B105', boutiqueNom: 'Boutique Exemple #105', quartier: 'Kalaban Coura',
+        lignes: [{ produitId: 'P01', nom: 'Riz Gambiaka 50 kg', quantite: 1 }],
+        jour: 'Samedi 12 déc. 2026', livreur: 'Livreur Exemple', grossiste: 'Grossiste Exemple',
+        statut: 'prevue',
+      },
+    ];
+    const fusion = fusionnerAllocationsServeur(locales, serveur);
+    expect(fusion).toHaveLength(2);
+    expect(fusion.find((a) => a.id === 'AL-1')!.statut).toBe('prevue');
+    expect(fusion.find((a) => a.id === 'AL-9')!.boutiqueId).toBe('B105');
+  });
+
+  test('tirerDonnees : le pull mappe le tableau allocations du serveur (défaut [])', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            serveurHorodatage: '2026-12-05T10:00:00Z',
+            listePrix: null,
+            prix: [],
+            commandes: [],
+            tournees: [],
+            allocations: [
+              {
+                id: 'AL-9', boutiqueId: 'B105', boutiqueNom: 'Boutique Exemple #105', quartier: 'Kalaban Coura',
+                lignes: [{ produitId: 'P01', nom: 'Riz Gambiaka 50 kg', quantite: 1 }],
+                jour: 'Samedi 12 déc. 2026', livreur: 'Livreur Exemple', grossiste: 'Grossiste Exemple',
+                statut: 'prevue',
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+    const donnees = await tirerDonnees({});
+    expect(donnees.allocations).toHaveLength(1);
+    expect(donnees.allocations[0].id).toBe('AL-9');
+  });
+});
+
+describe('v0.3.0 : écrans de connexion par espace', () => {
+  test('l’écran d’entrée mène à chaque espace (Admin / Ma boutique / Livreur / Animateur)', () => {
+    const onChoisir = vi.fn();
+    rendreEcran((m) => <EcranEntree magasin={m} onChoisir={onChoisir} />);
+    fireEvent.click(screen.getByRole('button', { name: /Espace Admin/ }));
+    expect(onChoisir).toHaveBeenCalledWith('admin');
+    fireEvent.click(screen.getByRole('button', { name: /Ma boutique/ }));
+    expect(onChoisir).toHaveBeenCalledWith('boutique');
+    fireEvent.click(screen.getByRole('button', { name: 'Livreur' }));
+    expect(onChoisir).toHaveBeenCalledWith('livreur');
+    fireEvent.click(screen.getByRole('button', { name: 'Animateur' }));
+    expect(onChoisir).toHaveBeenCalledWith('animateur');
+  });
+
+  test('les écrans admin et boutique ont des en-têtes distincts', () => {
+    rendreEcran((m) => <EcranConnexionAdmin magasin={m} onRetour={vi.fn()} />);
+    expect(screen.getByText('Espace Admin')).toBeTruthy();
+    expect(screen.getByText(/Koroboro Boutiki — Administration/)).toBeTruthy();
+    cleanup();
+    rendreEcran((m) => <EcranConnexionBoutique magasin={m} onRetour={vi.fn()} />);
+    expect(screen.getByText('Ma boutique')).toBeTruthy();
+    expect(screen.getByText(/Koroboro Boutiki — Espace boutique/)).toBeTruthy();
+  });
+
+  test('admin : un numéro de téléphone est refusé', () => {
+    rendreEcran((m) => <EcranConnexionAdmin magasin={m} onRetour={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(/E-mail professionnel/), { target: { value: '00000002' } });
+    fireEvent.click(screen.getByText('Continuer'));
+    expect(screen.getByRole('alert').textContent).toMatch(/e-mail professionnel uniquement/i);
+    expect(screen.queryByLabelText(/Code à 4 chiffres/)).toBeNull();
+  });
+
+  test('admin : l’e-mail de démonstration est accepté (code 1234, repli local hors ligne)', async () => {
+    rendreEcran((m) => <EcranConnexionAdmin magasin={m} onRetour={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(/E-mail professionnel/), { target: { value: 'admin@koroboro.example' } });
+    fireEvent.click(screen.getByText('Continuer'));
+    expect(screen.getByLabelText(/Code à 4 chiffres/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Code à 4 chiffres/), { target: { value: '1234' } });
+    fireEvent.click(screen.getByText('Se connecter'));
+    await waitFor(() => expect(magasinCourant!.etat.role).toBe('admin'));
+  });
+
+  test('boutique : le téléphone de démonstration est accepté', async () => {
+    rendreEcran((m) => <EcranConnexionBoutique magasin={m} onRetour={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(/Numéro de téléphone ou e-mail/), { target: { value: '00000001' } });
+    fireEvent.click(screen.getByText('Continuer'));
+    expect(screen.getByLabelText(/Code à 4 chiffres/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Code à 4 chiffres/), { target: { value: '1234' } });
+    fireEvent.click(screen.getByText('Se connecter'));
+    expect(await screen.findByText('Choisissez votre boutique')).toBeTruthy();
+  });
+
+  test('boutique : l’e-mail de démonstration est accepté', async () => {
+    rendreEcran((m) => <EcranConnexionBoutique magasin={m} onRetour={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(/Numéro de téléphone ou e-mail/), { target: { value: 'boutiquier@koroboro.example' } });
+    fireEvent.click(screen.getByText('Continuer'));
+    expect(screen.getByLabelText(/Code à 4 chiffres/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Code à 4 chiffres/), { target: { value: '1234' } });
+    fireEvent.click(screen.getByText('Se connecter'));
+    expect(await screen.findByText('Choisissez votre boutique')).toBeTruthy();
+  });
+});
+
+describe('v0.3.0 : guide de première ouverture', () => {
+  test('admin : le guide s’affiche à la première ouverture et « Passer le guide » montre le tableau de bord', () => {
+    localStorage.setItem(CLE_MAGASIN, JSON.stringify({ role: 'admin', boutiqueId: 'B104' }));
+    render(<App />);
+    expect(screen.getByText('Votre tableau de bord')).toBeTruthy();
+    fireEvent.click(screen.getByText('Passer le guide'));
+    expect(screen.getByText('Tableau de bord')).toBeTruthy();
+  });
+
+  test('boutiquier : le guide s’affiche à la première ouverture et « Passer le guide » montre l’accueil', () => {
+    localStorage.setItem(CLE_MAGASIN, JSON.stringify({ role: 'boutiquier', boutiqueId: 'B104' }));
+    render(<App />);
+    expect(screen.getByText('Commander au catalogue')).toBeTruthy();
+    fireEvent.click(screen.getByText('Passer le guide'));
+    expect(screen.getByText(/Bonjour, Boutique Exemple #104/)).toBeTruthy();
+  });
+});
