@@ -225,6 +225,16 @@ export interface StockDeclare {
 }
 
 export const STOCKS_DECLARES: Record<string, StockDeclare> = {
+  B105: {
+    maj: 'il y a 1 jour',
+    joursDepuisMaj: 1,
+    quantites: { P01: 6, P02: 2, P03: 5, P04: 3, P05: 9, P06: 1, P07: 5, P08: 3, P09: 4, P10: 12, P11: 4, P12: 6, P13: 9, P14: 11, P15: 8, P16: 3 },
+  },
+  B106: {
+    maj: 'il y a 3 jours',
+    joursDepuisMaj: 3,
+    quantites: { P01: 3, P02: 1, P03: 2, P04: 2, P05: 5, P06: 0, P07: 4, P08: 2, P09: 2, P10: 8, P11: 3, P12: 4, P13: 6, P14: 9, P15: 5, P16: 2 },
+  },
   B109: {
     maj: 'il y a 2 jours',
     joursDepuisMaj: 2,
@@ -236,6 +246,170 @@ export const STOCKS_DECLARES: Record<string, StockDeclare> = {
     quantites: { P01: 2, P02: 1, P03: 3, P04: 1, P05: 4, P06: 0, P07: 3, P08: 2, P09: 2, P10: 5, P11: 3, P12: 4, P13: 5, P14: 8, P15: 4, P16: 2 },
   },
 };
+
+// --- Ventes détail 14 jours par boutique (EXEMPLE) ---------------------------
+// Unités vendues au détail sur les 14 derniers jours, par boutique et par
+// produit. B104 = exactement PRODUITS ventes14j. Les autres boutiques sont
+// des variations plausibles (environ 50–120 % des valeurs de B104).
+export const VENTES_BOUTIQUE_14J: Record<string, Record<string, number>> = {
+  B104: Object.fromEntries(PRODUITS.map((p) => [p.id, p.ventes14j])),
+  B105: { P01: 11, P02: 12, P03: 6, P04: 10, P05: 6, P06: 11, P07: 12, P08: 6, P09: 5, P10: 22, P11: 6, P12: 6, P13: 11, P14: 12, P15: 5, P16: 11 },
+  B106: { P01: 8, P02: 9, P03: 4, P04: 8, P05: 4, P06: 8, P07: 9, P08: 4, P09: 4, P10: 17, P11: 4, P12: 4, P13: 8, P14: 9, P15: 4, P16: 8 },
+  B109: { P01: 16, P02: 15, P03: 8, P04: 15, P05: 8, P06: 16, P07: 15, P08: 8, P09: 8, P10: 30, P11: 8, P12: 8, P13: 15, P14: 16, P15: 8, P16: 15 },
+  B112: { P01: 7, P02: 7, P03: 4, P04: 7, P05: 3, P06: 7, P07: 7, P08: 3, P09: 3, P10: 14, P11: 3, P12: 3, P13: 7, P14: 7, P15: 3, P16: 7 },
+};
+
+// --- Crédit clients agrégé par boutique (EXEMPLE) ----------------------------
+// TOTAL DÛ SEULEMENT : jamais de noms de clients, de téléphones ni de
+// montants par client sur les écrans admin (règle D8). B104 n'est pas ici :
+// son crédit vient des données vivantes du magasin (cahier local).
+export const CREDITS_PAR_BOUTIQUE: Record<string, { totalDu: number; nbClients: number }> = {
+  B105: { totalDu: 45000, nbClients: 4 },
+  B106: { totalDu: 28000, nbClients: 3 },
+  B109: { totalDu: 62000, nbClients: 5 },
+  B112: { totalDu: 0, nbClients: 0 },
+};
+
+/** Ventes détail 14 jours (EXEMPLE) d'un produit pour une boutique. */
+export function ventes14jPour(boutiqueId: string, produit: Produit): number {
+  return VENTES_BOUTIQUE_14J[boutiqueId]?.[produit.id] ?? produit.ventes14j;
+}
+
+/** Jours de stock restants pour une boutique, avec ses propres ventes 14 j. */
+export function joursRestantsBoutique(boutiqueId: string, produit: Produit, stock: number): number {
+  const conso = ventes14jPour(boutiqueId, produit) / REGLES.fenetreConsommationJours;
+  if (conso <= 0) return Infinity;
+  return stock / conso;
+}
+
+/** Pastille de stock d'une boutique (mot + couleur, jamais la couleur seule),
+ *  calculée avec les ventes 14 j de cette boutique. */
+export function pastilleStockBoutique(
+  boutiqueId: string,
+  produit: Produit,
+  stock: number,
+): { label: string; niveau: 'ok' | 'ambre' | 'rouge' } {
+  if (!produit.enStock || stock <= 0) return { label: 'En rupture', niveau: 'rouge' };
+  const jours = joursRestantsBoutique(boutiqueId, produit, stock);
+  if (jours <= REGLES.seuilRougeJours) return { label: 'Rupture bientôt · 1 jour', niveau: 'rouge' };
+  if (jours <= REGLES.seuilAmbreJours) return { label: `Bientôt en rupture · ${Math.floor(jours)} jours`, niveau: 'ambre' };
+  return { label: `En stock · ${Math.floor(jours)} jours`, niveau: 'ok' };
+}
+
+/** Crédit clients agrégé d'une boutique : total dû + nombre de clients.
+ *  B104 vient des crédits vivants du magasin ; les autres sont EXEMPLE. */
+export function creditTotalBoutique(
+  boutiqueId: string,
+  creditsB104?: { montant: number }[],
+): { totalDu: number; nbClients: number } {
+  if (boutiqueId === 'B104') {
+    const credits = creditsB104 ?? [];
+    return { totalDu: credits.reduce((s, c) => s + c.montant, 0), nbClients: credits.length };
+  }
+  return CREDITS_PAR_BOUTIQUE[boutiqueId] ?? { totalDu: 0, nbClients: 0 };
+}
+
+export interface ContextePerformance {
+  commandes: Commande[];
+  stocksB104: Record<string, number>;
+  creditsB104: { montant: number }[];
+}
+
+export interface PerformanceBoutique {
+  nbAlertes: number;
+  nbRuptures: number;
+  commandesEnCours: number;
+  totalEnCoursFcfa: number;
+  commandesLivrees: number;
+  totalLivreesFcfa: number;
+  ventes14jUnites: number;
+  ventes14jValeurFcfa: number;
+  creditTotalDu: number;
+  creditNbClients: number;
+}
+
+/** Performance d'une boutique — MÊME calcul pour l'écran boutiquier et le
+ *  tableau de bord admin, pour que les deux affichent des chiffres identiques. */
+export function performanceBoutique(boutiqueId: string, ctx: ContextePerformance): PerformanceBoutique {
+  let nbAlertes = 0;
+  let nbRuptures = 0;
+  PRODUITS.forEach((p) => {
+    const stock =
+      boutiqueId === 'B104'
+        ? (ctx.stocksB104[p.id] ?? p.stockB104)
+        : (STOCKS_DECLARES[boutiqueId]?.quantites[p.id] ?? null);
+    if (stock === null) return;
+    const pastille = pastilleStockBoutique(boutiqueId, p, stock);
+    if (pastille.niveau !== 'ok') nbAlertes += 1;
+    if (stock <= 0 || !p.enStock) nbRuptures += 1;
+  });
+  const commandes = ctx.commandes.filter((c) => c.boutiqueId === boutiqueId);
+  const livrees = commandes.filter((c) => c.statut === 'livree' || c.statut === 'receptionnee');
+  const enCours = commandes.filter((c) => c.statut !== 'livree' && c.statut !== 'receptionnee' && c.statut !== 'refusee');
+  let ventes14jUnites = 0;
+  let ventes14jValeurFcfa = 0;
+  PRODUITS.forEach((p) => {
+    const unites = ventes14jPour(boutiqueId, p);
+    ventes14jUnites += unites;
+    ventes14jValeurFcfa += unites * p.prixVente;
+  });
+  const credit = creditTotalBoutique(boutiqueId, ctx.creditsB104);
+  return {
+    nbAlertes,
+    nbRuptures,
+    commandesEnCours: enCours.length,
+    totalEnCoursFcfa: enCours.reduce((s, c) => s + c.total, 0),
+    commandesLivrees: livrees.length,
+    totalLivreesFcfa: livrees.reduce((s, c) => s + c.total, 0),
+    ventes14jUnites,
+    ventes14jValeurFcfa,
+    creditTotalDu: credit.totalDu,
+    creditNbClients: credit.nbClients,
+  };
+}
+
+// --- Allocations de produits (v0.3.0) ----------------------------------------
+export type StatutAllocation = 'prevue' | 'en_tournee' | 'livree' | 'annulee';
+
+export interface Allocation {
+  id: string;
+  boutiqueId: string;
+  boutiqueNom: string;
+  quartier: string;
+  lignes: { produitId: string; nom: string; quantite: number }[];
+  jour: string;
+  livreur: string;
+  grossiste: string;
+  statut: StatutAllocation;
+  creeLe: string;
+  creePar: string;
+}
+
+export const ALLOCATION_STATUT_LABEL: Record<StatutAllocation, string> = {
+  prevue: 'Prévue',
+  en_tournee: 'En tournée',
+  livree: 'Livrée',
+  annulee: 'Annulée',
+};
+
+export const ALLOCATIONS_GRAINE: Allocation[] = [
+  {
+    id: 'AL-1',
+    boutiqueId: 'B104',
+    boutiqueNom: 'Boutique Exemple #104',
+    quartier: 'Kalaban Coura',
+    lignes: [
+      { produitId: 'P02', nom: 'Huile Dinor 20 L', quantite: 2 },
+      { produitId: 'P09', nom: 'Sardines (carton 50 boîtes)', quantite: 3 },
+    ],
+    jour: 'Samedi 12 déc. 2026',
+    livreur: 'Livreur Exemple',
+    grossiste: 'Grossiste Exemple',
+    statut: 'prevue',
+    creeLe: '05 déc. 2026',
+    creePar: 'Admin Exemple',
+  },
+];
 
 /** Stock déclaré d'un produit pour une boutique (B104 : stock suivi).
  *  Renvoie null quand la boutique n'a déclaré aucun stock (aucune donnée

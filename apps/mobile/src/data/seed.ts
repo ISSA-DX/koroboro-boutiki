@@ -304,12 +304,22 @@ export const SEUIL_REACHAT_J90 = 3;
 export const CODE_DEV = '1234';
 
 /** Comptes de test (développement seulement) — téléphone local (8 chiffres, Mali). */
-export const COMPTES_TEST: { telephoneLocal: string; role: Role; label: string }[] = [
-  { telephoneLocal: '00000001', role: 'boutiquier', label: 'Boutiquier — Boutique Exemple #104 (Kalaban Coura)' },
-  { telephoneLocal: '00000002', role: 'admin', label: 'Admin central — tout le réseau du pilote' },
+export const COMPTES_TEST: { telephoneLocal: string; role: Role; label: string; email?: string }[] = [
+  { telephoneLocal: '00000001', role: 'boutiquier', label: 'Boutiquier — Boutique Exemple #104 (Kalaban Coura)', email: 'boutiquier@koroboro.example' },
+  { telephoneLocal: '00000002', role: 'admin', label: 'Admin central — tout le réseau du pilote', email: 'admin@koroboro.example' },
   { telephoneLocal: '00000003', role: 'livreur', label: 'Livreur — tournée Kalaban Coura' },
   { telephoneLocal: '00000004', role: 'animateur', label: 'Animateur — quartier Kalaban Coura' },
 ];
+
+/** Normalise un e-mail saisi : espaces retirés, minuscules. */
+export function normaliserEmail(s: string): string {
+  return (s || '').trim().toLowerCase();
+}
+
+/** Vrai si la saisie ressemble à un e-mail (contient '@'). */
+export function estEmail(s: string): boolean {
+  return (s || '').includes('@');
+}
 
 // --- Catalogue : 16 références du cœur d'assortiment (CDC §6) ---------------
 export const PRODUITS: Produit[] = [
