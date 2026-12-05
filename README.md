@@ -10,8 +10,40 @@ espèces ou en mobile money).
 Voir `DECISIONS.md` pour les décisions du projet (dont le contournement de la
 règle J+90 décidé par Issa le 2026-12-05, et D16 phase finale).
 
-Version : **0.2.0** (mobile `package.json`, `android/app/build.gradle`
-`versionName "0.2.0"`, `versionCode 1`, `applicationId com.koroboro.boutiki`).
+Version : **0.3.0** (mobile `package.json`, `android/app/build.gradle`
+`versionName "0.3.0"`, `versionCode 2`, `applicationId com.koroboro.boutiki`).
+
+## Nouveautés 0.3.0 (2026-12-05, retour du test d'Issa sur la 0.2.0)
+
+- **Déconnexion bien visible** : gros bouton rouge « Se déconnecter »
+  (56 dp) dans l'en-tête de tous les rôles + en bas de chaque accueil ;
+  un appui, hors ligne aussi, retour à l'écran d'entrée.
+- **Tableau de bord admin (A01)** : une carte par boutique (les 5) —
+  stock par produit (quantité + pastille mot + couleur, photos),
+  commandes en cours/livrées, ventes détail estimées 14 jours
+  (EXEMPLE), crédit clients en total dû seulement ; donut « Santé du
+  stock du réseau » + barres de ventes par boutique.
+- **Allocations** : depuis la carte boutique, l'admin alloue des
+  produits (quantités recommandées pré-remplies, modifiables) ; le
+  livreur voit l'allocation dans sa tournée (« J'ai pris en charge ») ;
+  synchronisée par l'action `allocation` (FIFO, idempotente).
+- **Performances boutiquier** : carte « Mes performances » sur
+  l'accueil (stock, commandes, ventes, crédit) — mêmes chiffres que le
+  tableau de bord admin pour la même boutique.
+- **Connexion par rôle, deux écrans séparés** : écran d'entrée (Admin /
+  Ma boutique / Livreur / Animateur) puis écrans distincts. Admin =
+  e-mail professionnel uniquement (admin@koroboro.example, EXEMPLE) ;
+  boutiquier = téléphone ou e-mail personnel ; livreur/animateur =
+  téléphone uniquement. Code 1234 (dev seulement).
+- **Guide de première utilisation** : 3 écrans par rôle au premier
+  lancement (passable, « Revoir le guide » dans le menu).
+- **Design à vendre (F)** : design system premium (même palette,
+  logo KB inchangé), ombres, animations, photos produits sur le
+  tableau de bord ; contrôle visuel 24/24 à 360 px
+  (`.final-build/visual/v03-01` à `v03-11`).
+- **Décentralisé mais connecté** (D17), **boutiques existantes
+  d'abord** (D19), **iOS en phase avec Android** (D20). Détail :
+  `DECISIONS.md` D17–D20.
 
 ## Arborescence
 
@@ -34,8 +66,9 @@ koroboro-boutiki-app/
 │   └── ios/                Projet iOS (Capacitor — build sur macOS/Xcode)
 └── server/                 API (Express + Prisma, SQLite en dev)
     ├── prisma/schema.prisma  User / Boutique / Produit / Prix / Commande /
-    │                         LigneCommande / Livraison / MouvementStock /
-    │                         CompteClient / TransactionCredit / VisiteAnimateur
+    │                         LigneCommande / Livraison / Allocation /
+    │                         MouvementStock / CompteClient /
+    │                         TransactionCredit / VisiteAnimateur
     ├── tests/api.test.ts   Tests API (node:test)
     └── src/                index.ts (API), seed.ts (données EXEMPLE), auth.ts
 ```
@@ -44,7 +77,7 @@ koroboro-boutiki-app/
 
 ### Prérequis
 
-Node.js 20+ et npm. Pour Android : JDK 17 + SDK Android (voir « Android »).
+Node.js 20+ et npm. Pour Android : JDK 21 + SDK Android (voir « Android »).
 **Aucun Java / SDK Android requis pour le web et le serveur.**
 
 ### 1. Serveur API
@@ -105,16 +138,21 @@ Note : `npx cap init` n'est pas nécessaire — `capacitor.config.ts` existe dé
 
 ## Identifiants de test (développement seulement)
 
-Connexion réelle par numéro de téléphone + code personnel à 4 chiffres
-(écrans B01/T01). **Code `1234` pour tous les comptes de test, en
-développement seulement.**
+Écran d'entrée : **Admin** (e-mail professionnel uniquement) ou
+**Ma boutique** (téléphone ou e-mail personnel), **Livreur** /
+**Animateur** (téléphone uniquement). **Code `1234` pour tous les
+comptes de test, en développement seulement.**
 
-| Téléphone | Rôle | Portée |
+| Identifiant | Rôle | Portée |
 |---|---|---|
-| +223 00 00 00 01 | Boutiquier | Boutique Exemple #104 (Kalaban Coura) |
-| +223 00 00 00 02 | Admin central | Tout le réseau du pilote |
+| admin@koroboro.example (EXEMPLE) | Admin central | Tout le réseau du pilote |
+| +223 00 00 00 01 **ou** boutiquier@koroboro.example (EXEMPLE) | Boutiquier | Boutique Exemple #104 (Kalaban Coura) |
 | +223 00 00 00 03 | Livreur | Tournée Kalaban Coura |
 | +223 00 00 00 04 | Animateur | Quartier Kalaban Coura |
+
+L'ancien compte admin par téléphone (+223 00 00 00 02) est refusé
+depuis la 0.3.0 : la connexion admin se fait par e-mail professionnel
+uniquement. Détail : `docs/AUTH.md`.
 
 **Authentification API :** token Bearer (téléphone + code, 7 jours —
 voir `docs/AUTH.md`). En développement seulement, les en-têtes
@@ -364,10 +402,10 @@ comme pour Yobou). Étapes :
 1. Créer le dépôt GitHub (ex. `ISSA-DX/koroboro-boutiki`) et pousser ce
    projet (il n'est pas encore un dépôt git, pas de remote).
 2. Déclencher le workflow manuellement (onglet Actions → « Build APK Android
-   (debug) » → Run workflow) ou pousser un tag `v*` (ex. `v0.2.0-android`).
+   (debug) » → Run workflow) ou pousser un tag `v*` (ex. `v0.3.0-android`).
 3. Télécharger l'artefact `koroboro-boutiki-debug-apk` (`app-debug.apk`).
 4. Vérifier l'APK comme pour Yobou avant de l'envoyer : package
-   `com.koroboro.boutiki`, `versionCode 1`, `versionName 0.2.0`, taille,
+   `com.koroboro.boutiki`, `versionCode 2`, `versionName 0.3.0`, taille,
    SHA-256, et icône launcher = logo KB (comparer aux fichiers de
    `~/workspace/koroboro-logo-delivery/`).
 

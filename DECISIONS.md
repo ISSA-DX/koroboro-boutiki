@@ -381,3 +381,161 @@ symbole centré, rien de coupé en portrait comme en paysage).
   accueil après commande, catalogue après commande, stock, admin
   accueil/prix. Non vérifié visuellement : icône launcher et splash sur
   le Pixel 9a d'Issa (à faire après l'APK CI).
+
+## D17 — Décentralisé mais connecté (2026-12-05, retour test d'Issa sur la 0.2.0)
+
+- **Ce que « décentralisé » veut dire ici** : chaque boutique et l'admin
+  gardent leurs propres données en local et travaillent hors ligne
+  (local-first par rôle). Personne ne dépend du serveur pour travailler :
+  le boutiquier commande, suit son stock et tient son cahier sans
+  réseau ; l'admin voit son tableau de bord, prépare ses allocations
+  et ses tournées sans réseau. Quand le réseau revient, la file FIFO
+  (docs/SYNC.md) envoie les actions une par une, sans doublon, et le
+  tirage (GET /api/sync/pull) rapporte les données à jour.
+- **Ce que l'admin agrège, ce qu'il ne possède pas** : l'admin voit, par
+  boutique, des signaux agrégés nécessaires aux décisions
+  d'approvisionnement — quantités de stock par produit (avec alertes
+  jours restants), commandes (nombre + total FCFA), ventes détail
+  estimées sur 14 jours (EXEMPLE) et **le total dû du crédit clients,
+  en un seul chiffre par boutique**. Il ne voit JAMAIS le détail du
+  cahier de crédit (noms des clients, montants par client, journal),
+  ni le prix de vente au détail du boutiquier, ni sa marge de revente
+  (règle D8, loi APDP). Le cahier reste la propriété du boutiquier ;
+  le total dû partagé est un signal d'approvisionnement (une boutique
+  dont les clients doivent beaucoup vend à crédit : elle a besoin de
+  stock), pas un outil de recouvrement — le réseau ne recouvre jamais.
+  **À confirmer par Issa** : le partage du total dû (un chiffre) est
+  nouveau en 0.3.0 ; s'il le refuse, l'admin ne verra que
+  « crédit non partagé » et les décisions se feront sur stock +
+  commandes seulement.
+- **D'où viennent les chiffres du tableau de bord** : une seule fonction
+  de calcul partagée (`performanceBoutique`, data/admin.ts) sert
+  l'accueil boutiquier et le tableau de bord admin — les deux écrans
+  montrent les mêmes nombres pour la même boutique. Les ventes détail
+  et les stocks des boutiques autres que B104 sont des graines EXEMPLE
+  (VENTES_BOUTIQUE_14J, STOCKS_DECLARES, CREDITS_PAR_BOUTIQUE) en
+  attendant des déclarations réelles ; B104 utilise ses données
+  vivantes (stock suivi, commandes, cahier).
+- **Allocations** : l'admin alloue des produits à une boutique depuis
+  son tableau de bord ; l'allocation est enregistrée localement, mise
+  en file de synchro (action `allocation`, FIFO, idempotente) et devient
+  un élément de livraison prévu que le livreur voit dans sa tournée.
+  Sur un second appareil, le livreur la voit après tirage
+  (GET /api/sync/pull renvoie les allocations en cours, filtrées par
+  rôle) ; en démonstration sur un seul appareil, il la voit via le
+  stockage local partagé.
+- **Limite honnête (v0.3.0)** : la décentralisation est réelle en
+  local et par la file, mais tant qu'il n'y a pas de serveur hébergé,
+  deux téléphones ne se parlent pas — chaque appareil reste une île
+  avec ses propres données (c'est le mode démo locale de la 0.2.0, qui
+  continue). Le serveur hébergé + PostgreSQL restent à décider.
+
+## D19 — On démarre avec les boutiques qui existent déjà (2026-12-05)
+
+- **Hypothèse de mise sur le marché (v0.3.0)** : l'entreprise travaille
+  pour l'instant avec des boutiques EXISTANTES. L'application embarque
+  ces boutiques (inscription + approbation admin, fiche boutique A09)
+  et met leurs produits sur l'application, pour faire tourner les
+  opérations de la boutique efficacement : commandes groupées,
+  stock suivi, réceptions, crédit clients tenu, tournées de livraison.
+- **Ce que cela exclut pour l'instant** : la création de nouvelles
+  boutiques par Koroboro Boutiki (pas de boutiques « à nous » au
+  pilote), et la prospection de boutiques inexistantes. Si Issa veut
+  plus tard ouvrir des boutiques neuves, c'est une décision à part
+  (enseigne, capital, emplacements — voir le business plan, annexe B).
+- **Conséquence produit** : l'écran d'inscription / approbation des
+  boutiques existantes (A08/A09) est prioritaire sur tout parcours de
+  « création de boutique » ; les données graine du pilote sont des
+  boutiques existantes de quartier (Kalaban Coura, Sébénikoro,
+  Badalabougou — EXEMPLE).
+
+## D20 — iOS reste en phase avec Android à chaque version (2026-12-05)
+
+- **Règle** : le code web partagé (apps/mobile/src) est le même pour
+  Android et iOS ; chaque version (dont la 0.3.0) est synchronisée sur
+  les deux projets (`npx cap sync android` + `npx cap sync ios`) avant
+  livraison, et les fichiers générés modifiés sont inclus dans le plan
+  de téléversement. L'icône, le splash et le logo sont identiques sur
+  les deux plateformes.
+- **Ce qu'il manque pour un vrai IPA** : un compte Apple Developer
+  (à créer par Issa), puis, sur un Mac avec Xcode (ou un runner macOS
+  en CI) : identités de signature + profils de provisionnement dans
+  Xcode, et un build TestFlight. Rien d'autre n'est demandé à Issa
+  pour l'instant. Aucun IPA ne peut être produit sous Linux (ni dans
+  cette VM, ni sur GitHub Actions Linux) — c'est une limite connue,
+  pas un défaut du code.
+
+## D18 — Version 0.3.0 : retour du test d'Issa sur la 0.2.0 (2026-12-05)
+
+- **Déclencheur** : Issa a testé la 0.2.0 sur son Pixel 9a, connecté en
+  admin, et a remonté 5 points (déconnexion introuvable, pas de tableau
+  de bord par boutique, allocation depuis le tableau de bord,
+  performance du boutiquier à refléter chez l'admin, décentralisation)
+  + connexion par rôle (admin par e-mail, boutiquier téléphone ou
+  e-mail) + deux écrans de connexion séparés + guide de première
+  utilisation + exigence de design « à vendre » (F). Voir D17 (décentra-
+  lisation), D19 (boutiques existantes), D20 (iOS en phase).
+- **Déconnexion (1)** : bouton rouge bien visible (#b91c1c, 56 dp,
+  « Se déconnecter ») dans l'en-tête de tous les rôles + bouton pleine
+  largeur en bas de chaque accueil. Un appui, hors ligne aussi, retour
+  à l'écran d'entrée, session effacée.
+- **Tableau de bord admin A01 (2)** : une carte par boutique (les 5),
+  stock par produit (quantité + pastille mot + couleur, photos),
+  commandes en cours/livrées (nombre + total FCFA), ventes détail
+  estimées 14 jours (EXEMPLE), crédit clients en TOTAL DÛ seulement
+  (jamais de noms — D8/D17). Donut « Santé du stock du réseau » +
+  barres de ventes par boutique (SVG/CSS, sans dépendance).
+- **Allocation (3)** : depuis la carte boutique, quantités recommandées
+  pré remplies et modifiables, livreur + jour choisis, enregistrée en
+  local + mise en file `allocation` (FIFO, idempotente, contrat :
+  { allocationId, boutiqueId, lignes[{produitId, quantite}], jour,
+  livreur, grossiste }) ; le livreur la voit dans sa tournée
+  (« Allocations prévues par l'admin », bouton « J'ai pris en charge »
+  local). Le tirage serveur renvoie aussi les allocations en cours,
+  filtrées par rôle.
+- **Performance boutiquier (4)** : carte « Mes performances » sur
+  l'accueil boutiquier (stock, commandes, ventes détail 14 j, crédit) ;
+  même fonction `performanceBoutique` que le tableau de bord admin —
+  les deux écrans montrent les mêmes nombres pour B104.
+- **Connexion par rôle (A/D)** : écran d'entrée (Admin / Ma boutique /
+  Livreur / Animateur) puis écrans séparés. Admin = e-mail uniquement
+  (admin@koroboro.example, EXEMPLE) — un numéro est refusé avec le
+  message « La connexion admin se fait par e-mail professionnel
+  uniquement. » Boutiquier = téléphone (+223 00 00 00 01) ou e-mail
+  personnel (boutiquier@koroboro.example). Livreur/animateur =
+  téléphone uniquement. Mêmes règles côté serveur (400) et mobile.
+  Code de test 1234 partout (dev seulement).
+- **Guide (B)** : 3 écrans par rôle au premier lancement (admin :
+  tableau de bord / stock par boutique / allocation ; boutiquier :
+  commander / stock + réception / crédit), passable, « Revoir le
+  guide » dans le menu admin et sous la carte performances.
+- **Design (F)** : design system premium (même palette #14532D +
+  #F59E0B, logo KB inchangé), ombres, animations d'entrée et de
+  confirmation, anneaux de focus, `prefers-reduced-motion`, photos
+  produits sur le tableau de bord. Contrôle visuel à 360 px : 24/24
+  contrôles passent (captures `.final-build/visual/v03-01` à
+  `v03-11`). Défaut trouvé et corrigé : les chiffres KPI cassaient en
+  milieu de mot et élargissaient la page à 432 px — KPI en une colonne
+  sous 480 px. Restes honnêtes : tableau de bord très long (5
+  boutiques × 16 lignes, inhérent) ; placeholder de recherche tronqué
+  à 360 px ; barre de navigation fixe visible au milieu des captures
+  pleine page (artefact de capture) ; pas de skeleton (données
+  locales, instantanées).
+- **Correctif de synchro trouvé par les tests** : `synchroniserMaintenant`
+  réécrivait un instantané périmé de la file et effaçait les actions
+  ajoutées pendant une synchro en cours. Corrigé par fusion fonction-
+  nelle (les actions connues prennent leur statut de synchro, celles
+  ajoutées pendant sont conservées). Rien à changer côté serveur.
+- **iOS (E)** : `npx cap sync android` + `npx cap sync ios` après les
+  changements ; les dossiers générés sont gitignorés et régénérés par
+  la CI — rien à téléverser pour eux. `MARKETING_VERSION` iOS vaut 1.0,
+  pas 0.2.0 : inchangée.
+- **Workflow** : le fichier local `.github/workflows/android.yml` est
+  désormais byte-identique à main (JDK 21 + paquets explicites,
+  SHA-256 52f17b26…) — rien à téléverser pour lui.
+- **Vérification** : mobile `npm run build` 0 erreur, `npm test`
+  44/44 (25 avant + 19) ; serveur `npm run build` 0 erreur,
+  `npm test` 28/28 (23 avant + 5). Migration
+  `20261205140000_v030_allocations_email` appliquée (deploy) sur dev.db.
+- **Version** : 0.3.0, versionCode 2. Comptes de test inchangés pour
+  livreur/animateur (téléphone + code 1234).
