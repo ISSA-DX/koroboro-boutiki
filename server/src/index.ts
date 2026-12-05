@@ -40,6 +40,8 @@ import {
   type ErreurMetier,
 } from './lib/commandes.js';
 import { traiterAction, type ActionSyncRecue } from './lib/sync.js';
+import { calculerInventaireBoutique } from './lib/inventaire.js';
+import { calculerStocks, jourCourant } from './lib/stock.js';
 
 const prisma = new PrismaClient();
 export const app = express();
@@ -132,8 +134,8 @@ app.get('/api/health', (_req, res) => {
   res.json({
     statut: 'ok',
     service: 'koroboro-boutiki-server',
-    version: '0.2.0',
-    base: 'SQLite (dev)',
+    version: '0.4.0',
+    base: 'PostgreSQL',
     horodatage: new Date().toISOString(),
     auth: 'token Bearer (téléphone ou e-mail + code) ; en-têtes X-Koroboro-* en dev seulement',
   });
@@ -490,7 +492,7 @@ app.post('/api/stock/mouvements', exigerRole('BOUTIQUIER'), async (req, res) => 
       res.status(400).json({ erreur: 'Boutique manquante.' });
       return;
     }
-    const types = ['RECEPTION', 'VENTE', 'PERIME', 'ACHAT_AILLEURS', 'COMPTAGE'];
+    const types = ['RECEPTION', 'VENTE', 'PERIME', 'CASSE', 'ACHAT_AILLEURS', 'COMPTAGE'];
     if (!types.includes(type)) {
       res.status(400).json({ erreur: `Type de mouvement invalide : ${type}.` });
       return;
@@ -508,12 +510,54 @@ app.post('/api/stock/mouvements', exigerRole('BOUTIQUIER'), async (req, res) => 
       data: {
         boutiqueId: req.boutiqueId,
         produitId,
-        type: type as 'RECEPTION' | 'VENTE' | 'PERIME' | 'ACHAT_AILLEURS' | 'COMPTAGE',
+        type: type as 'RECEPTION' | 'VENTE' | 'PERIME' | 'CASSE' | 'ACHAT_AILLEURS' | 'COMPTAGE',
         quantite,
         motif: motif ?? null,
       },
     });
     res.status(201).json(m);
+  } catch (e) {
+    gererErreur(res, e);
+  }
+});
+
+// --- Inventaire boutiquier (v0.4.0 — stock, jours restants, quantité
+// suggérée, ventes du jour ; valeurs EXEMPLE DECISIONS.md D2) ------------
+app.get('/api/inventaire/:boutiqueId', exigerRole('BOUTIQUIER', 'ADMIN'), async (req, res) => {
+  try {
+    const boutiqueId = String(req.params.boutiqueId);
+    if (req.role === 'BOUTIQUIER' && req.boutiqueId !== boutiqueId) {
+      res.status(403).json({ erreur: 'Vous ne pouvez voir l’inventaire que de votre propre boutique.' });
+      return;
+    }
+    const boutique = await prisma.boutique.findUnique({ where: { id: boutiqueId } });
+    if (!boutique) {
+      res.status(404).json({ erreur: 'Boutique introuvable.' });
+      return;
+    }
+    res.json(await calculerInventaireBoutique(prisma, boutiqueId));
+  } catch (e) {
+    gererErreur(res, e);
+  }
+});
+
+app.get('/api/inventaire', exigerRole('ADMIN'), async (_req, res) => {
+  try {
+    const boutiques = await prisma.boutique.findMany({ orderBy: { id: 'asc' } });
+    const resume = [];
+    for (const b of boutiques) {
+      const inv = await calculerInventaireBoutique(prisma, b.id);
+      resume.push({
+        boutiqueId: b.id,
+        nom: b.nom,
+        quartier: b.quartier,
+        produitsEnRupture: inv.stock.filter((s) => s.alerte === 'rupture').length,
+        produitsAAlerte: inv.stock.filter((s) => s.alerte === 'ambre' || s.alerte === 'rouge').length,
+        ventesJourTotal: inv.totalVentesJour,
+        stockTotal: inv.stock.reduce((s, l) => s + l.quantite, 0),
+      });
+    }
+    res.json(resume);
   } catch (e) {
     gererErreur(res, e);
   }
@@ -941,6 +985,19 @@ app.get('/api/sync/etat', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR', 'ANIMATEU
 
 // Tirage des données à jour (pull) : prix publiés, commandes visibles
 // pour le rôle, tournées, notifications non lues.
+/** Réponse de GET /api/sync/pull (v0.4.0 : + `inventaire`). */
+interface ReponsePull {
+  serveurHorodatage: string;
+  listePrix: { id: string; label: string; valideDu: Date; valideAu: Date; publieLe: Date } | null;
+  prix: unknown[];
+  commandes: unknown[];
+  allocations: unknown[];
+  tournees: unknown[];
+  /** Inventaire par boutique visible : stock dérivé des mouvements
+   * (Record produitId -> quantité) et ventes du jour (v0.4.0). */
+  inventaire: { boutiqueId: string; stock: Record<string, number>; ventesJour: { produitId: string; quantite: number }[] }[];
+}
+
 app.get('/api/sync/pull', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR', 'ANIMATEUR'), async (req, res) => {
   const liste = await prisma.listePrix.findFirst({ orderBy: { valideDu: 'desc' } });
   const admin = req.role === 'ADMIN';
@@ -1021,7 +1078,35 @@ app.get('/api/sync/pull', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR', 'ANIMATEU
       statut: a.statut,
     };
   });
-  res.json({
+  // Inventaire (v0.4.0) : stock dérivé des mouvements + ventes du jour,
+  // filtré par rôle — ADMIN : toutes les boutiques ; LIVREUR : toutes
+  // (il les livre) ; BOUTIQUIER : sa boutique seulement ; ANIMATEUR :
+  // les boutiques de son quartier.
+  const boutiquesInventaire = await prisma.boutique.findMany({ select: { id: true, quartier: true } });
+  const boutiquesVisibles = boutiquesInventaire.filter((b) => {
+    if (req.role === 'ADMIN' || req.role === 'LIVREUR') return true;
+    if (req.role === 'BOUTIQUIER') return !!req.boutiqueId && b.id === req.boutiqueId;
+    if (req.role === 'ANIMATEUR') return !!req.quartier && b.quartier === req.quartier;
+    return false;
+  });
+  const inventaire: ReponsePull['inventaire'] = [];
+  for (const b of boutiquesVisibles) {
+    const mouvements = await prisma.mouvementStock.findMany({
+      where: { boutiqueId: b.id },
+      orderBy: [{ creeLe: 'asc' }, { id: 'asc' }],
+    });
+    const ventes = await prisma.venteJour.findMany({ where: { boutiqueId: b.id, jour: jourCourant() } });
+    const ventesParProduit = new Map<string, number>();
+    for (const v of ventes) {
+      ventesParProduit.set(v.produitId, (ventesParProduit.get(v.produitId) ?? 0) + v.quantite);
+    }
+    inventaire.push({
+      boutiqueId: b.id,
+      stock: Object.fromEntries(calculerStocks(mouvements)),
+      ventesJour: [...ventesParProduit.entries()].map(([produitId, quantite]) => ({ produitId, quantite })),
+    });
+  }
+  const reponse: ReponsePull = {
     serveurHorodatage: new Date().toISOString(),
     listePrix: liste
       ? { id: liste.id, label: liste.label, valideDu: liste.valideDu, valideAu: liste.valideAu, publieLe: liste.publieLe }
@@ -1037,7 +1122,9 @@ app.get('/api/sync/pull', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR', 'ANIMATEU
         montantAEncaisser: l.commande ? montantAEncaisser(l.commande.total, l.commande.paiementDetail) : 0,
       })),
     })),
-  });
+    inventaire,
+  };
+  res.json(reponse);
 });
 
 app.use((_req, res) => {

@@ -61,6 +61,8 @@ async function main() {
   await prisma.commande.deleteMany();
   await prisma.tournee.deleteMany();
   await prisma.visiteAnimateur.deleteMany();
+  await prisma.venteJour.deleteMany();
+  await prisma.comptage.deleteMany();
   await prisma.mouvementStock.deleteMany();
   await prisma.prix.deleteMany();
   await prisma.listePrix.deleteMany();
@@ -215,6 +217,35 @@ async function main() {
     data: { id: 'V4', boutiqueId: 'B106', animateur: 'Animateur Exemple', motif: 'Suivi — première commande', statut: 'A_FAIRE' },
   });
 
+  // Stock et ventes du jour (v0.4.0, EXEMPLE) : B104 a reçu du stock,
+  // a vendu 2 × P01 et 1 × P02 aujourd'hui, avec des ventes plus
+  // anciennes pour la consommation moyenne sur 14 jours. Les
+  // VenteJour et les mouvements VENTE sont cohérents (même quantité,
+  // même jour) : l'inventaire de B104 n'est pas vide en démo.
+  const jourSeed = new Date().toISOString().slice(0, 10);
+  const ilYA = (jours: number) => new Date(Date.now() - jours * 24 * 3600 * 1000);
+  await prisma.mouvementStock.createMany({
+    data: [
+      { boutiqueId: 'B104', produitId: 'P01', type: 'RECEPTION', quantite: 10, motif: 'Réception graine (EXEMPLE)', creeLe: ilYA(11) },
+      { boutiqueId: 'B104', produitId: 'P02', type: 'RECEPTION', quantite: 5, motif: 'Réception graine (EXEMPLE)', creeLe: ilYA(11) },
+      { boutiqueId: 'B104', produitId: 'P03', type: 'RECEPTION', quantite: 3, motif: 'Réception graine (EXEMPLE)', creeLe: ilYA(11) },
+      { boutiqueId: 'B104', produitId: 'P01', type: 'VENTE', quantite: 2, motif: `Vente du jour ${ilYA(10).toISOString().slice(0, 10)}`, creeLe: ilYA(10) },
+      { boutiqueId: 'B104', produitId: 'P01', type: 'VENTE', quantite: 2, motif: `Vente du jour ${ilYA(5).toISOString().slice(0, 10)}`, creeLe: ilYA(5) },
+    ],
+  });
+  await prisma.venteJour.createMany({
+    data: [
+      { boutiqueId: 'B104', produitId: 'P01', quantite: 2, jour: jourSeed },
+      { boutiqueId: 'B104', produitId: 'P02', quantite: 1, jour: jourSeed },
+    ],
+  });
+  await prisma.mouvementStock.createMany({
+    data: [
+      { boutiqueId: 'B104', produitId: 'P01', type: 'VENTE', quantite: 2, motif: `Vente du jour ${jourSeed}` },
+      { boutiqueId: 'B104', produitId: 'P02', type: 'VENTE', quantite: 1, motif: `Vente du jour ${jourSeed}` },
+    ],
+  });
+
   // Comptes de test (dev seulement — code 1234 pour tous).
   const codeHash = hashCode('1234');
   await prisma.user.createMany({
@@ -226,7 +257,7 @@ async function main() {
     ],
   });
 
-  console.log('Seed EXEMPLE terminé : 16 produits, 5 boutiques, 1 liste de prix, 4 commandes, 1 tournée, 2 crédits, 4 visites, 4 comptes de test.');
+  console.log('Seed EXEMPLE terminé : 16 produits, 5 boutiques, 1 liste de prix, 4 commandes, 1 tournée, 2 crédits, 4 visites, 4 comptes de test, stock + 2 ventes du jour (B104).');
 }
 
 main()
