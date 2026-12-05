@@ -44,6 +44,8 @@ jobs:
 
       - name: Installer le SDK Android
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools build-tools;35.0.0 platforms;android-35
 
       - name: Installer les dépendances web
         working-directory: apps/mobile
