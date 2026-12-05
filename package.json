@@ -1,0 +1,1 @@
+{"name":"koroboro-boutiki-app","private":true,"scripts":{"mobile:build":"npm --prefix apps/mobile run build","mobile:dev":"npm --prefix apps/mobile run dev","server:dev":"npm --prefix server run dev","server:seed":"npm --prefix server run db:seed"},"version":"0.1.0"}

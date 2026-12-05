@@ -1,0 +1,452 @@
+# Koroboro Boutiki — Application MVP (phase finale, 2026-12-05)
+
+Application d'approvisionnement des boutiques de quartier du Mali (« koroboro
+boutiki ») : une seule source centrale approvisionne les petites épiceries de
+quartier, regroupées dans une application simple, pensée pour le terrain
+(téléphones d'entrée de gamme, réseau instable, paiement à la livraison en
+espèces ou en mobile money).
+
+**Application séparée et neuve — ce n'est pas un module de Yobou.**
+Voir `DECISIONS.md` pour les décisions du projet (dont le contournement de la
+règle J+90 décidé par Issa le 2026-12-05, et D16 phase finale).
+
+Version : **0.2.0** (mobile `package.json`, `android/app/build.gradle`
+`versionName "0.2.0"`, `versionCode 1`, `applicationId com.koroboro.boutiki`).
+
+## Arborescence
+
+```
+koroboro-boutiki-app/
+├── DECISIONS.md            Décisions du projet (J+90, défauts à confirmer, périmètre…)
+├── README.md               Ce fichier
+├── .github/workflows/android.yml   Build APK debug sur GitHub Actions
+├── docs/                   SYNC.md, PAIEMENTS.md, WHATSAPP.md, AUTH.md
+├── apps/mobile/            Application mobile (Vite + React + TypeScript + Capacitor)
+│   ├── src/
+│   │   ├── data/seed.ts    Données EXEMPLE : 16 références, 5 boutiques, 4 commandes…
+│   │   ├── lib/store.ts    Persistance locale + file d'actions hors ligne
+│   │   ├── lib/adminStore.ts  Brouillon / publication des prix (admin)
+│   │   ├── components/ui.tsx  Design system v2 (pastilles de stock, bandeaux…)
+│   │   └── screens/        Écrans par rôle (Boutiquier / Admin / Livreur / Animateur)
+│   ├── tests/fonctionnel.test.tsx  Tests fonctionnels (vitest + jsdom)
+│   ├── resources/          Logo officiel (icon.png, splash.png, adaptative)
+│   ├── android/            Projet Android (Capacitor)
+│   └── ios/                Projet iOS (Capacitor — build sur macOS/Xcode)
+└── server/                 API (Express + Prisma, SQLite en dev)
+    ├── prisma/schema.prisma  User / Boutique / Produit / Prix / Commande /
+    │                         LigneCommande / Livraison / MouvementStock /
+    │                         CompteClient / TransactionCredit / VisiteAnimateur
+    ├── tests/api.test.ts   Tests API (node:test)
+    └── src/                index.ts (API), seed.ts (données EXEMPLE), auth.ts
+```
+
+## Lancer le projet
+
+### Prérequis
+
+Node.js 20+ et npm. Pour Android : JDK 17 + SDK Android (voir « Android »).
+**Aucun Java / SDK Android requis pour le web et le serveur.**
+
+### 1. Serveur API
+
+```bash
+cd server
+cp .env.example .env
+npm install
+npx prisma generate
+npx prisma migrate dev --name init   # crée dev.db (SQLite)
+npm run db:seed                      # données EXEMPLE
+npm run dev                          # http://localhost:3001
+```
+
+Vérification : `curl http://localhost:3001/api/health` → `{"statut":"ok",...}`.
+
+### 2. Application mobile (web)
+
+```bash
+cd apps/mobile
+npm install
+npm run dev                          # http://localhost:5173 (proxy /api → :3001)
+npm run build                        # build de production (dist/)
+npx vite preview --port 4173         # servir le build (sans API : repli démo)
+```
+
+En développement, les appels `/api` sont proxifiés vers le serveur local
+(port 3001, voir `vite.config.ts`). **En production (APK)**, l'URL de l'API
+se règle par la variable `VITE_API_URL` au moment du build ; sans API
+joignable, l'application bascule sur le **repli démo locale** (code 1234,
+données EXEMPLE) au lieu d'afficher une erreur serveur.
+
+### 3. Tests
+
+```bash
+cd server && npm test        # 23 tests API
+cd apps/mobile && npm test   # 25 tests fonctionnels (vitest + jsdom)
+```
+
+### 4. Android / iOS (Capacitor)
+
+```bash
+cd apps/mobile
+npm run build
+npx cap sync                         # copie dist/ + resources/ vers android/ et ios/
+npx cap open android                 # Android Studio
+npx cap open ios                     # Xcode sur macOS
+```
+
+Les icônes et le splash se régénèrent depuis `resources/` :
+
+```bash
+npx @capacitor/assets generate
+```
+
+Note : `npx cap init` n'est pas nécessaire — `capacitor.config.ts` existe déjà
+(appId `com.koroboro.boutiki`, nom, `webDir: dist`).
+
+## Identifiants de test (développement seulement)
+
+Connexion réelle par numéro de téléphone + code personnel à 4 chiffres
+(écrans B01/T01). **Code `1234` pour tous les comptes de test, en
+développement seulement.**
+
+| Téléphone | Rôle | Portée |
+|---|---|---|
+| +223 00 00 00 01 | Boutiquier | Boutique Exemple #104 (Kalaban Coura) |
+| +223 00 00 00 02 | Admin central | Tout le réseau du pilote |
+| +223 00 00 00 03 | Livreur | Tournée Kalaban Coura |
+| +223 00 00 00 04 | Animateur | Quartier Kalaban Coura |
+
+**Authentification API :** token Bearer (téléphone + code, 7 jours —
+voir `docs/AUTH.md`). En développement seulement, les en-têtes
+`X-Koroboro-Role` (`BOUTIQUIER`, `ADMIN`, `LIVREUR`, `ANIMATEUR`),
+`X-Koroboro-Boutique` (id boutique, ex. `B104`),
+`X-Koroboro-Quartier` (ex. `Kalaban Coura`) restent acceptés ; en
+production, seul le token compte.
+
+## Endpoints API
+
+| Méthode | Route | Rôle |
+|---|---|---|
+| GET | `/api/health` | public |
+| POST | `/api/auth/demander-code` | public (code 1234 en dev seulement) |
+| POST | `/api/auth/verifier-code` | public → session Bearer |
+| POST | `/api/auth/login` | public (comptes de test, renvoie aussi le token) |
+| GET | `/api/produits` | tous (prix d'achat : admin seul) |
+| GET | `/api/prix` | tous (prix d'achat : admin seul) |
+| POST | `/api/prix/publier` | admin |
+| GET | `/api/commandes` | tous (filtré par rôle) |
+| GET | `/api/commandes/:id` | boutiquier / admin / livreur |
+| POST | `/api/commandes` | boutiquier (minimum 20 000 FCFA EXEMPLE) |
+| POST | `/api/commandes/:id/reception` | boutiquier (réception par produit) |
+| GET/POST | `/api/stock/mouvements` | boutiquier / admin (quantités seulement) |
+| POST | `/api/paiements/initier` | boutiquier (simulation étiquetée) |
+| GET | `/api/paiements/:id` | boutiquier / admin / livreur |
+| POST | `/api/paiements/webhook` | opérateur (501 : non branché) |
+| GET | `/api/boutiques` | admin / animateur (son quartier) |
+| GET | `/api/tournees` | livreur / admin |
+| GET | `/api/credits` | boutiquier propriétaire seul |
+| GET | `/api/visites` | animateur / admin |
+| POST | `/api/visites/:id/faite` | animateur |
+| GET/POST | `/api/diagnostics` | animateur / admin |
+| GET/POST | `/api/signalements` | livreur / admin |
+| GET | `/api/finances` | admin (agrégats seulement) |
+| GET/POST | `/api/notifications` | tous / admin |
+| POST | `/api/sync` | tous (une action de la file, idempotente) |
+| GET | `/api/sync/etat`, `/api/sync/pull` | tous (données à jour) |
+
+`/api/sync` renvoie **422 pour toute erreur métier** (écart sans motif, visite
+inconnue, rôle non autorisé…). Protocole complet : `docs/SYNC.md`.
+
+## Ce que fait le MVP (état phase finale, 2026-12-05)
+
+### Socle + 4 rôles
+
+- **4 rôles** avec navigation par onglets et écrans : boutiquier (Accueil,
+  Catalogue, Cahier, Commandes, Ma boutique), admin (Accueil, Commandes, Prix,
+  Tournées, Boutiques, Menu), livreur (Tournée, Caisse, Historique, File),
+  animateur (Visites, Quartier, File).
+- **Design system v2** : vert profond `#14532D`, ambre `#F59E0B`, boutons
+  56 dp, français simple, typographie système, pastilles de stock avec mot
+  écrit + couleur (jamais couleur seule). Navigation basse 11 px à 360 px
+  (libellés sans débordement).
+- **Persistance locale** (localStorage) : commandes et cahier de crédit
+  conservés sur le téléphone ; **file d'actions hors ligne** avec statut
+  (en attente d'envoi / envoyé / erreur), envoi automatique au retour du
+  réseau, date de dernière synchronisation affichée ; bascule « Simuler le
+  mode hors ligne » pour essayer la file.
+- **Données EXEMPLE étiquetées** : 16 références du catalogue avec prix
+  fictifs datés (liste valable du 05 au 12 déc. 2026), 5 boutiques fictives,
+  4 commandes graine KB-2026-0146 à KB-2026-0149, 1 tournée, 2 crédits
+  clients fictifs, 4 visites V1–V4. Aucune donnée réelle inventée.
+- **Règles métier du prototype corrigé** : cycle 7 étapes, stock en jours
+  (couverture 7 jours, fenêtre 14 jours, seuils 3 jours ambre / 1 jour rouge),
+  fenêtre de commande jusqu'à vendredi 18h, livraison samedi, commande
+  minimale 20 000 FCFA, plafond crédit 350 000 FCFA — toutes marquées
+  « EXEMPLE — à confirmer » par Issa.
+- **Logo officiel** fourni par Issa (KB + bogolan vert/or) : icône adaptative
+  Android (cadrage 58 dp vérifié en masque circulaire), jeu d'icônes iOS,
+  splash, identité dans l'application (symbole seul aux petites tailles,
+  logo complet sur fonds clairs). Voir `DECISIONS.md` D10 et
+  `branding/README.md`. Icônes vérifiées **byte à byte** contre la livraison
+  (iOS AppIcon-1024 SHA-256 `2be348a3…c6c5cb2`, Android adaptatif 432 px
+  `40a7e1da…5ffe0`, legacy 192 px `048cd2be…3ef96e`).
+
+### Boutiquier
+
+- **Connexion (B01/T01)** : téléphone +223 + code personnel à 4 chiffres
+  (`1234` en dev, documenté), puis choix de la boutique (B112 « En attente
+  d'affiliation » non sélectionnable). Déconnexion depuis l'en-tête. Si le
+  serveur est injoignable ou en erreur (5xx, réponse inutilisable), repli
+  démo locale ; seul un code faux vérifié par le serveur (401) affiche une
+  erreur.
+- **Catalogue + panier (B04/B07)** : recherche insensible aux accents,
+  catégories, saisie de quantité directe (+/−), « Tout commander
+  (le nécessaire) » (remise au niveau de 7 jours de stock, EXEMPLE), contrôle
+  du minimum 20 000 FCFA avec montant manquant affiché, fenêtre jusqu'à
+  vendredi 18h et livraison samedi affichées, choix du paiement au panier
+  (espèces, Orange Money, Moov Money, Wave). Le catalogue sert les prix
+  **du serveur d'abord, puis les prix publiés par l'admin, puis la graine
+  EXEMPLE** — le brouillon admin n'est jamais servi. Défilement de page
+  (aucune zone de défilement interne), boutons +/− 48 px cliquables à 360 px.
+- **Confirmation (B09)** : « Commande envoyée ! » (fond vert), numéro en
+  gros, montant, jour de livraison, « Voir ma commande » ; variante hors
+  ligne « En attente d'internet ». Le choix du paiement est branché sur
+  B09 (la création de commande a déjà initié le paiement côté serveur ;
+  un 409 « déjà payée » n'est pas une erreur : l'écran relit la commande
+  et affiche son état réel). **Après l'envoi, le panier est vide
+  immédiatement** (aucune carte « Mon panier », aucune quantité) et il n'y
+  a pas de toast qui persiste. La commande en cours sur l'accueil est
+  **la plus récente** (tri par numéro décroissant), jamais une ancienne.
+- **Mon stock (B20–B24, sans B25)** : résumé 3 chiffres, filtres (Tout / À
+  surveiller / En rupture / Péremption proche), tri « Plus urgent d'abord »,
+  détail produit (B21 : jours restants, phrase de consommation, quantité
+  suggérée, péremption), saisie (B22 : Compter / Entrée / Sortie avec motifs
+  réception, vente, casse, périmé et confirmation en une phrase), historique
+  des mouvements (B23, quantités seules, correction = nouveau mouvement).
+- **Réception détaillée (B26)** : conforme / abîmé par ligne, manquant
+  calculé, seul le conforme entre en stock, écarts journalisés.
+- **Historique + « Recommander » (B11/B12)** : remise dans le panier aux prix
+  de la liste en vigueur, compteur de réachats du pilote (signal J+90,
+  seuil 3 EXEMPLE). Historique trié de la plus récente à la plus ancienne.
+- **Cahier de crédit (B13/B14)** : liste + ajout avec plafond 350 000 FCFA
+  (EXEMPLE, refus visible), fiche client (remboursement partiel, « Soldé »
+  en 2 temps avec confirmation et journal, relance WhatsApp par lien wa.me
+  préparé, sans envoi API).
+- **Notifications (B16)** : liste simple (prix publiés, livraison, alertes
+  stock), « Tout marquer comme lu ».
+- **Règles appliquées** : prix figés à la commande (liste datée), paiement
+  respecté partout (une commande mobile money n'apparaît jamais
+  « À encaisser »), aucun prix d'achat ni marge côté boutiquier, toutes les
+  actions de terrain passent par la file hors ligne (commande, crédit,
+  remboursement, stock, réception) avec statut et synchronisation. IDs de
+  commande uniques : graine jusqu'à KB-2026-0149, compteur à 150, boucle
+  anti-collision (un id déjà pris est décalé, jamais écrasé).
+
+### Admin
+
+- **A01 Tableau de bord** : commandes du jour, boutiques actives, alertes
+  rupture par quartier, marge du jour, écarts d'encaissement et de réception.
+- **A02/A03 Commandes** : filtres (boutique, statut, quartier), validation
+  et refus en masse (cases à cocher), regroupement par quartier.
+- **A04/A05 Liste de prix** : brouillon (prix de vente + prix d'achat admin
+  seul, marge en direct, ±500 F), publication seule qui change le prix vu
+  par le boutiquier, journal des publications, aperçu « vu par le
+  boutiquier », dates de validité par liste.
+- **A06/A07 Tournées** : création (livreur, grossiste, jour, commandes
+  validées, ordre des arrêts modifiable, quantités recommandées par
+  boutique), bon de préparation consolidé par référence et par quartier,
+  partage WhatsApp (texte à copier, aucun numéro réel).
+- **A09 Fiche boutique** : conditions, ce qui lui manque, historique des
+  visites, diagnostic remonté du terrain, approbation d'un dossier.
+- **A11 Finances** : marge par commande et globale, recettes par moyen de
+  paiement, coûts, prélèvement État 1 %, rapprochement attendu/encaissé
+  avec alerte, taux de rupture, 5 critères d'arrêt J+90.
+- **A12 Fournisseurs & litiges** : grossistes (EXEMPLE), registre des
+  litiges (colis abîmé/manquant) suivi jusqu'à clôture.
+- **A13 Notifications** : nouvelles commandes, alertes stock, écarts,
+  litiges, diagnostics, dossiers en attente — avec lecture/non-lu.
+- **Confidentialité (D8)** : rappel affiché sur les écrans admin — l'admin
+  ne voit jamais le prix de vente au détail du boutiquier, ni sa marge de
+  revente, ni son cahier de crédit.
+- **Admin en ligne uniquement** : sans internet, les actions admin sont
+  bloquées (pas de file hors ligne côté admin) ; les brouillons restent
+  modifiables. État admin persisté localement (`koroboro-boutiki-admin-v1`).
+
+### Livreur et animateur
+
+- **Livreur** : tournée du jour (L01/L06 — arrêts dans l'ordre, quantités
+  recommandées par boutique, confirmation par produit, code de réception ou
+  nom de la personne qui a reçu), encaissement (L02 — montant réellement
+  encaissé saisi ; une commande payée par Orange Money / Moov Money / Wave
+  n'apparaît jamais « À encaisser » ni en espèces dans la caisse ; écart
+  enregistré avec motif), signalement de problème (L03 — motif + texte,
+  visible par l'admin ; photo impossible dans cette maquette), caisse du
+  jour et historique des tournées (L04 — totaux séparés espèces / mobile
+  money).
+- **Animateur** : mes visites (N02 — planifier, reporter), compte rendu
+  (N03) et diagnostic des manques (N04/B02 — 5 manques : stock, prix,
+  crédit, local, autre + actions convenues + compte rendu, visible par
+  l'admin en A09), tableau de bord du quartier (N01 — alertes de rupture
+  par boutique, boutiques sans commande depuis 2 semaines, signal de
+  réachat) et aide à la commande (N05 — le boutiquier confirme toujours
+  lui-même).
+- **File hors ligne** : onglet « File » pour le livreur et l'animateur :
+  chaque action de terrain passe par la file (`src/lib/store.ts`) avec
+  statut et synchronisation au retour du réseau. Les charges sont
+  attachées à la synchronisation : `livraison` (commandeId, moyen,
+  montant encaissé, motif d'écart), `signalement` (commandeId, type,
+  message), `diagnostic` (boutiqueId, produits manquants, note),
+  `visite` (visiteId V1–V4). Restent locales, sans endpoint serveur :
+  visite reportée, visite planifiée par l'animateur, action `tournee`.
+  Protocole : `docs/SYNC.md` §3.
+
+### Synchronisation, auth, paiements, WhatsApp
+
+- **Synchronisation réelle mobile ↔ serveur** : la file d'actions hors
+  ligne part une par une (FIFO) sur `POST /api/sync`, avec clé
+  d'idempotence côté serveur (aucun doublon, reprise sur échec) ; le
+  mobile tire les données à jour (`GET /api/sync/pull` : prix publiés,
+  commandes validées, tournées) avec la date de dernière
+  synchronisation affichée. Protocole : `docs/SYNC.md`.
+- **Authentification téléphone + code** : `POST /api/auth/demander-code`
+  puis `POST /api/auth/verifier-code` → session par token Bearer
+  (7 jours) et par rôle. Code de test `1234` en développement
+  seulement. Détail : `docs/AUTH.md`.
+- **Paiements** : interface unique + adaptateurs par opérateur
+  (`server/src/lib/payments.ts`), Orange Money d'abord (défaut Q1),
+  puis Moov Money, Wave, espèces à la livraison. **Simulation
+  clairement étiquetée** tant que l'intégration réelle n'est pas
+  branchée (aucune clé, aucune URL réelle) ; une commande payée (même
+  en simulation) n'apparaît jamais « À encaisser » chez le livreur.
+  Écran mobile : `apps/mobile/src/screens/Paiement.tsx`.
+  Point d'intégration : `docs/PAIEMENTS.md`.
+- **WhatsApp** : module partagé `apps/mobile/src/lib/whatsapp.ts`
+  (liens wa.me, messages pré-remplis : partage de commande, bon au
+  grossiste, relance crédit ; numéro EXEMPLE étiqueté). Aucun envoi
+  API sans clés — voir `docs/WHATSAPP.md`.
+
+### Tests (phase finale)
+
+- **Serveur : 23/23** (`server/tests/api.test.ts`) — minimum 422, rupture
+  409, idempotence, confidentialité, paiement simulé, écart
+  d'encaissement, + 5 tests de synchro (signalement, diagnostic,
+  visite V3 idempotente, livraison mobile money, graine V1–V4).
+- **Mobile : 25/25** (`apps/mobile/tests/fonctionnel.test.tsx`, vitest +
+  jsdom) — cycle 7 étapes, pastilles de stock, quantité suggérée 7 jours,
+  paiement respecté, plafond crédit 350 000 FCFA, prix publiés, catalogue
+  sur prix serveur, unicité des IDs (compteur 150, anti-collision),
+  réception détaillée, mouvements de stock, charges livreur/animateur,
+  ChoixPaiement 409, **panier vidé après commande** et **commande en cours
+  = la plus récente**.
+- **Vérification visuelle** : 12 captures à 360 px (connexion, accueil,
+  catalogue haut/bas, panier, confirmation B09, commandes, accueil après
+  commande, catalogue après commande, stock, admin accueil/prix) +
+  12 contrôles automatisés (géométrie des boutons +, défilement, panier
+  vidé, commande en cours) — tous passés. Script :
+  `.final-build/visual/captures.mjs` (Playwright, Chromium headless).
+- Builds : mobile et serveur à **0 erreur**.
+
+## Android
+
+**L'APK n'a pas pu être compilé dans la VM de développement Muse.**
+Cause exacte : le sandbox intercepte les connexions TCP brutes des processus
+JVM — le daemon Gradle ne reçoit jamais la requête de build
+(`DaemonConnectionException`, `IllegalArgumentException: Unexpected type tag
+109 found` ; un client Java vers un serveur local reçoit le texte
+« muse: Other TCP connections is turned off for this assistant »). JDK 17,
+SDK Android (plateforme 35, build-tools 35.0.0) et Gradle 8.11.1 ont été
+installés et vérifiés dans la VM, mais **aucun build Gradle local n'est
+possible ici**. Ce n'est pas un problème de code ni de téléchargement.
+
+**Alternative : GitHub Actions** (workflow `.github/workflows/android.yml`,
+comme pour Yobou). Étapes :
+
+1. Créer le dépôt GitHub (ex. `ISSA-DX/koroboro-boutiki`) et pousser ce
+   projet (il n'est pas encore un dépôt git, pas de remote).
+2. Déclencher le workflow manuellement (onglet Actions → « Build APK Android
+   (debug) » → Run workflow) ou pousser un tag `v*` (ex. `v0.2.0-android`).
+3. Télécharger l'artefact `koroboro-boutiki-debug-apk` (`app-debug.apk`).
+4. Vérifier l'APK comme pour Yobou avant de l'envoyer : package
+   `com.koroboro.boutiki`, `versionCode 1`, `versionName 0.2.0`, taille,
+   SHA-256, et icône launcher = logo KB (comparer aux fichiers de
+   `~/workspace/koroboro-logo-delivery/`).
+
+L'APK debug est signé avec la clé debug générée par Gradle — il suffit
+pour les tests sur le Pixel 9a d'Issa. **Désinstaller toute version
+précédente avant d'installer** (signature debug). Une version release
+signée avec le vrai keystore viendra plus tard (keystore à créer par
+Issa, jamais commité).
+
+## iOS
+
+Projet `ios/` complet et synchronisé (`npx cap sync`) : icônes AppIcon
+(15 tailles, 20 → 1024), splash (3 PNG 2732×2732 + LaunchScreen),
+build web copié dans `ios/App/App/public/`. **Un IPA ne peut pas être
+compilé sur Linux — macOS + Xcode requis.** Sur Mac :
+
+```bash
+cd apps/mobile
+npm install
+npm run build
+npx cap sync
+npx cap open ios        # ouvre ios/App/App.xcworkspace dans Xcode
+```
+
+Puis dans Xcode : choisir l'équipe de signature (Apple Developer), le
+schéma `App`, Product → Archive, puis distribuer via TestFlight ou en
+export Ad Hoc. Aucun IPA n'existe pour l'instant.
+
+## Ce que le MVP ne fait PAS encore
+
+- Recommandations automatiques de commande (Marche 3 du design v2).
+- Paiements réels (voir ci-dessous), SMS en production, PostgreSQL.
+- Visite reportée / visite planifiée par l'animateur / action `tournee` :
+  pas d'endpoint serveur, ces actions restent locales.
+
+## Limites connues
+
+- **APK** : build local impossible dans la VM Muse (voir « Android ») —
+  passer par GitHub Actions.
+- **iOS** : projet préparé mais ne compile pas sur Linux — build sur
+  macOS avec Xcode.
+- **Authentification** : session par token Bearer (téléphone + code,
+  7 jours) ; en-têtes de rôle en dev seulement. Avant tout pilote réel :
+  SMS + bcrypt/argon2 + secret de session fort (voir `docs/AUTH.md` §5).
+  Code de test `1234` = développement seulement.
+- **Base de données** : SQLite en dev ; PostgreSQL + hébergement à décider
+  avant le pilote (CDC §7.5, loi APDP).
+- **Paiements** : confirmation à la livraison seulement (espèces, Orange
+  Money, Moov Money, Wave). Les mobile money sont des **simulations
+  étiquetées** tant que l'intégration opérateur n'est pas branchée
+  (voir `docs/PAIEMENTS.md` §4) ; aucune carte bancaire (règle CDC).
+  Le webhook opérateur renvoie 501 (non branché).
+- **WhatsApp** : module partagé `apps/mobile/src/lib/whatsapp.ts`
+  (liens wa.me, messages pré-remplis) ; l'envoi se fait depuis le
+  compte de l'utilisateur (aucun numéro inventé, numéro EXEMPLE
+  étiqueté). Pas d'API WhatsApp Business sans clés Meta
+  (voir `docs/WHATSAPP.md`).
+- **Vérification sur téléphone réel non faite** : icône launcher et splash
+  vérifiés en rendu masqué et byte à byte, mais pas encore vus sur le
+  Pixel 9a d'Issa.
+
+## Ce qu'il reste à faire (après la phase finale)
+
+| Point | Qui doit agir |
+|---|---|
+| Créer le dépôt GitHub, pousser le code, lancer le workflow APK | Issa (ou Muse avec accès GitHub) |
+| Vérifier l'APK sur le Pixel 9a (icône, splash, parcours complet) | Issa |
+| Clés marchandes Orange Money / Moov Money / Wave (comptes réels) | Issa |
+| SMS en production (envoi du code) + secret de session fort | Issa (choix du fournisseur) |
+| PostgreSQL + hébergement du serveur | Issa (décision) |
+| Keystore de signature release Android | Issa (à créer, jamais commité) |
+| Compte Apple Developer + build IPA sur Mac | Issa |
+| Confirmer les valeurs EXEMPLE (couverture 7 j, seuils 3/1 j, minimum 20 000 FCFA, plafond crédit 350 000 FCFA, fenêtre vendredi 18h / samedi) | Issa |
+| Décisions D2/D8 en attente (voir `DECISIONS.md`) | Issa |
+
+## Références
+
+- Cahier des charges MVP v1.0 (4 déc. 2026) — `~/workspace/your_files/cahier-des-charges-koroboro-boutiki-mvp/`
+- Prototype corrigé d'Issa (logique 243/243) — `~/workspace/koroboro-design-full/prototype-issa-v2-corrige.html`
+- Design v2 + spec Android/iOS — `~/workspace/koroboro-design-full/`
+- Business plan — `~/workspace/your_files/business-plan-koroboro-boutiki-mali/`
+- Fichier d'origine d'Issa — `~/workspace/user/files/prototype_interactif_logique_op_rationnelle_6_rqyb.html` (**ne pas modifier**)
