@@ -302,7 +302,7 @@ function CarteVisite(props: {
 }
 
 /* --- Visites : planning (N02), compte rendu (N03), diagnostic (N04) -------- */
-export function VisitesAnimateur({ magasin }: { magasin: Magasin }) {
+export function VisitesAnimateur({ magasin, onDeconnecter }: { magasin: Magasin; onDeconnecter?: () => void }) {
   const [message, setMessage] = useState('');
   const [nouvelleOuverte, setNouvelleOuverte] = useState(false);
   const [nouvelleBoutique, setNouvelleBoutique] = useState('');
@@ -429,6 +429,26 @@ export function VisitesAnimateur({ magasin }: { magasin: Magasin }) {
       ))}
 
       {message && <div className="bandeau-info">{message}</div>}
+      {onDeconnecter && (
+        <button
+          type="button"
+          onClick={onDeconnecter}
+          aria-label="Se déconnecter"
+          style={{
+            width: '100%',
+            minHeight: 56,
+            marginTop: 16,
+            background: '#b91c1c',
+            color: '#fff',
+            border: 'none',
+            borderRadius: 12,
+            fontSize: 18,
+            fontWeight: 800,
+          }}
+        >
+          Se déconnecter
+        </button>
+      )}
     </div>
   );
 }

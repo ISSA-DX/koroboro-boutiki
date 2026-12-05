@@ -31,6 +31,9 @@ import { MOYENS_PAIEMENT } from '../data/seed';
 import { fcfa } from '../lib/format';
 import type { useMagasin } from '../lib/store';
 import { formaterDate, moyenVersServeur } from '../lib/store';
+import { useAdmin } from '../lib/adminStore';
+import { ALLOCATION_STATUT_LABEL } from '../data/admin';
+import type { Allocation } from '../data/admin';
 import { BarreSynchro, FileActions } from '../components/ui';
 
 type Magasin = ReturnType<typeof useMagasin>;
@@ -53,7 +56,47 @@ function labelMoyen(moyen: MoyenPaiement): string {
 const estEspeces = (moyen: MoyenPaiement) => moyen === 'especes';
 
 /* --- Tournée du jour (L01 + L06 — quantités à livrer) ----------------------- */
-export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
+export function TourneeLivreur({ magasin, onDeconnecter }: { magasin: Magasin; onDeconnecter?: () => void }) {
+  const admin = useAdmin();
+  // Allocations prévues par l'admin (v0.3.0) : allocations locales + celles
+  // tirées du serveur, fusionnées par id — le serveur gagne en cas de
+  // conflit sur le statut. « J'ai pris en charge » est local uniquement
+  // (pas d'action de synchro) : le statut partira au serveur avec la
+  // prochaine allocation envoyée par l'admin.
+  const allocations: Allocation[] = (() => {
+    const parId = new Map<string, Allocation>();
+    admin.etat.allocations.forEach((a) => parId.set(a.id, a));
+    (magasin.etat.donneesServeur?.allocations ?? []).forEach((s) => {
+      const existante = parId.get(s.id);
+      if (existante) {
+        parId.set(s.id, {
+          ...existante,
+          statut:
+            s.statut === 'en_tournee' || s.statut === 'livree' || s.statut === 'annulee'
+              ? (s.statut as Allocation['statut'])
+              : 'prevue',
+        });
+      } else {
+        parId.set(s.id, {
+          id: s.id,
+          boutiqueId: s.boutiqueId,
+          boutiqueNom: s.boutiqueNom,
+          quartier: s.quartier,
+          lignes: s.lignes,
+          jour: s.jour,
+          livreur: s.livreur,
+          grossiste: s.grossiste,
+          statut:
+            s.statut === 'en_tournee' || s.statut === 'livree' || s.statut === 'annulee'
+              ? (s.statut as Allocation['statut'])
+              : 'prevue',
+          creeLe: 'Tirée du serveur',
+          creePar: 'Admin (serveur)',
+        });
+      }
+    });
+    return [...parId.values()];
+  })();
   const [telechargee, setTelechargee] = useState(false);
   const [cochees, setCochees] = useState<Record<string, boolean[]>>({});
   const [recu, setRecu] = useState<Record<string, boolean>>({});
@@ -223,6 +266,36 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
         Tournée téléchargée au départ — elle reste visible hors ligne. Vous ne
         voyez ni les prix d’achat, ni les marges, ni les cahiers de crédit.
       </p>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Allocations prévues par l’admin</h3>
+        {allocations.length === 0 ? (
+          <p className="etiquette">Aucune allocation prévue pour l’instant.</p>
+        ) : (
+          allocations.map((a) => (
+            <div key={a.id} style={{ marginBottom: 12, borderBottom: '1px solid #d9d9d9', paddingBottom: 12 }}>
+              <div className="ligne">
+                <strong>{a.boutiqueNom}</strong>
+                <span className="pastille pastille-ok">{ALLOCATION_STATUT_LABEL[a.statut]}</span>
+              </div>
+              <p>{a.lignes.map((l) => `${l.quantite} × ${l.nom}`).join(', ')}</p>
+              <p className="etiquette">{a.jour} · Livreur : {a.livreur} · {a.quartier}</p>
+              {a.statut === 'prevue' && (
+                <button
+                  type="button"
+                  className="btn btn-secondaire"
+                  onClick={() => {
+                    admin.changerStatutAllocation(a.id, 'en_tournee');
+                    setMessage(`Allocation ${a.id} prise en charge — statut « En tournée » (local, pas d’envoi de synchro).`);
+                  }}
+                >
+                  J’ai pris en charge
+                </button>
+              )}
+            </div>
+          ))
+        )}
+      </div>
 
       {!magasin.etat.tourneeDemarree ? (
         <div className="carte">
@@ -450,6 +523,26 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
         <div className="bandeau-info">Tournée terminée le {magasin.etat.tourneeTermineeLe} — {nbLivres} arrêt(s) livré(s), {nbProblemes} problème(s).</div>
       )}
       {message && <div className="bandeau-info">{message}</div>}
+      {onDeconnecter && (
+        <button
+          type="button"
+          onClick={onDeconnecter}
+          aria-label="Se déconnecter"
+          style={{
+            width: '100%',
+            minHeight: 56,
+            marginTop: 16,
+            background: '#b91c1c',
+            color: '#fff',
+            border: 'none',
+            borderRadius: 12,
+            fontSize: 18,
+            fontWeight: 800,
+          }}
+        >
+          Se déconnecter
+        </button>
+      )}
     </div>
   );
 }

@@ -17,6 +17,7 @@ import { fcfa } from '../lib/format';
 import { prixPublie, useAdmin } from '../lib/adminStore';
 import type { useMagasin } from '../lib/store';
 import { BandeauExemple, BarreSynchro, CarteProduit, PastilleStock } from '../components/ui';
+import { pastilleStockBoutique, performanceBoutique } from '../data/admin';
 
 type Magasin = ReturnType<typeof useMagasin>;
 
@@ -91,7 +92,17 @@ export function PastillePaiement({ paiement }: { paiement: MoyenPaiement }) {
 }
 
 /* --- Accueil boutiquier (B03) ------------------------------------------------ */
-export function AccueilBoutiquier({ magasin, nav }: { magasin: Magasin; nav: NavigationBoutiquier }) {
+export function AccueilBoutiquier({
+  magasin,
+  nav,
+  onDeconnecter,
+  onRevoirGuide,
+}: {
+  magasin: Magasin;
+  nav: NavigationBoutiquier;
+  onDeconnecter?: () => void;
+  onRevoirGuide?: () => void;
+}) {
   // Commande en cours = la PLUS RÉCENTE non terminée (tri par numéro
   // décroissant — les ids KB-2026-XXXX sont à largeur fixe). Un simple
   // find() sur l'ordre du tableau affichait la plus ancienne après un
@@ -103,6 +114,16 @@ export function AccueilBoutiquier({ magasin, nav }: { magasin: Magasin; nav: Nav
   const alertes = magasin.produits.filter((p) => pastilleStock(p, magasin.stockDe(p.id)).niveau !== 'ok');
   const aReceptionner = magasin.etat.commandes.filter((c) => c.statut === 'livree');
   const boutique = magasin.boutiques.find((b) => b.id === magasin.etat.boutiqueId);
+  // Mes performances (v0.3.0) : MÊME calcul que le tableau de bord admin
+  // (performanceBoutique) — les deux écrans affichent des chiffres identiques.
+  const perf = performanceBoutique(magasin.etat.boutiqueId, {
+    commandes: magasin.etat.commandes,
+    stocksB104: magasin.etat.stocks,
+    creditsB104: magasin.etat.credits,
+  });
+  const pirePastille = magasin.produits
+    .map((p) => pastilleStockBoutique(magasin.etat.boutiqueId, p, magasin.stockDe(p.id)))
+    .sort((a, b) => (a.niveau === 'rouge' ? 0 : a.niveau === 'ambre' ? 1 : 2) - (b.niveau === 'rouge' ? 0 : b.niveau === 'ambre' ? 1 : 2))[0];
   // Liste de prix en vigueur : celle tirée du serveur si disponible,
   // sinon la liste graine EXEMPLE (phase finale).
   const listePrix = magasin.etat.donneesServeur?.listePrix
@@ -123,6 +144,10 @@ export function AccueilBoutiquier({ magasin, nav }: { magasin: Magasin; nav: Nav
         <br />
         Livraison : {REGLES.jourLivraison} · Commande minimale : {fcfa(REGLES.commandeMinimaleFcfa)} (EXEMPLE — à confirmer)
       </div>
+
+      <button type="button" className="btn btn-primaire" onClick={() => nav.allerOnglet('catalogue')}>
+        Commander au catalogue
+      </button>
 
       {aReceptionner.length > 0 && (
         <div className="carte carte-ambre">
@@ -183,6 +208,35 @@ export function AccueilBoutiquier({ magasin, nav }: { magasin: Magasin; nav: Nav
       </div>
 
       <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Mes performances</h3>
+        <p className="etiquette">Votre boutique, en un coup d’œil — mêmes chiffres que le tableau de bord de l’admin.</p>
+        <div className="ligne"><span>Stock en alerte</span><strong>{perf.nbAlertes} produit(s) en alerte dont {perf.nbRuptures} en rupture</strong></div>
+        <p className="etiquette">Pire pastille : {pirePastille.label}</p>
+        {alertes.length > 0 && (
+          <div className="galerie-alertes">
+            {alertes.map((p) => (
+              <figure key={p.id}>
+                <img src={p.image} alt={p.nom} loading="lazy" />
+                <figcaption>{p.nom}</figcaption>
+                <figcaption style={{ color: pastilleStock(p, magasin.stockDe(p.id)).niveau === 'rouge' ? '#b91c1c' : '#92400e' }}>
+                  {pastilleStock(p, magasin.stockDe(p.id)).label.split('·')[0].trim()}
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        )}
+        <div className="ligne"><span>En cours</span><strong>{perf.commandesEnCours} — {fcfa(perf.totalEnCoursFcfa)}</strong></div>
+        <div className="ligne"><span>Livrées</span><strong>{perf.commandesLivrees} — {fcfa(perf.totalLivreesFcfa)}</strong></div>
+        <div className="ligne"><span>Total estimé — 14 jours (EXEMPLE)</span><strong>{perf.ventes14jUnites} unités — {fcfa(perf.ventes14jValeurFcfa)}</strong></div>
+        <div className="ligne"><span>Mon crédit — total dû</span><strong>{fcfa(perf.creditTotalDu)} · {perf.creditNbClients} client(s)</strong></div>
+        {onRevoirGuide && (
+          <button type="button" className="btn btn-secondaire" onClick={onRevoirGuide}>
+            Revoir le guide
+          </button>
+        )}
+      </div>
+
+      <div className="carte">
         <h3 style={{ marginTop: 0 }}>
           Notifications
           {magasin.notificationsNonLues > 0 && (
@@ -198,6 +252,27 @@ export function AccueilBoutiquier({ magasin, nav }: { magasin: Magasin; nav: Nav
       </div>
 
       <FileAttente magasin={magasin} />
+
+      {onDeconnecter && (
+        <button
+          type="button"
+          onClick={onDeconnecter}
+          aria-label="Se déconnecter"
+          style={{
+            width: '100%',
+            minHeight: 56,
+            marginTop: 16,
+            background: '#b91c1c',
+            color: '#fff',
+            border: 'none',
+            borderRadius: 12,
+            fontSize: 18,
+            fontWeight: 800,
+          }}
+        >
+          Se déconnecter
+        </button>
+      )}
     </div>
   );
 }

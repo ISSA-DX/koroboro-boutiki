@@ -17,12 +17,15 @@
 
 import { useMemo, useState } from 'react';
 import { LISTE_PRIX, PRODUITS, REGLES, TOURNEE, pastilleStock } from '../data/seed';
-import type { Boutique, StatutCommande, Visite } from '../data/seed';
+import type { Boutique, Produit, StatutCommande, Visite } from '../data/seed';
 import { fcfa } from '../lib/format';
 import type { useMagasin } from '../lib/store';
+import { formaterDate } from '../lib/store';
 import { fusionnerCommandes, useAdmin } from '../lib/adminStore';
 import type { ArretTournee, TourneeCreee } from '../lib/adminStore';
+import type { Allocation } from '../data/admin';
 import {
+  ALLOCATION_STATUT_LABEL,
   DIAGNOSTICS_GRAINE,
   FOURNISSEURS_EXEMPLE,
   GROSSISTES_EXEMPLE,
@@ -38,6 +41,8 @@ import {
   encaisseCommande,
   joursRestants,
   margeCommande,
+  pastilleStockBoutique,
+  performanceBoutique,
   quantiteRecommandee,
   statutCommandeClasse,
   statutCommandeLabel,
@@ -92,7 +97,7 @@ function Kpi(props: { label: string; valeur: string; sous: string; alerte?: bool
   return (
     <div className="carte" style={{ marginBottom: 0 }}>
       <div className="etiquette">{props.label}</div>
-      <div style={{ fontSize: 24, fontWeight: 800, color: props.alerte ? '#b91c1c' : '#14532d' }}>
+      <div style={{ fontSize: 28, fontWeight: 800, color: props.alerte ? '#b91c1c' : '#14532d', }}>
         {props.valeur}
       </div>
       <div className="etiquette">{props.sous}</div>
@@ -248,7 +253,312 @@ export function construireNotifications(magasin: Magasin, admin: Admin): Notific
 }
 
 /* --- Tableau de bord admin (A01) ------------------------------------------ */
-export function AccueilAdmin({ magasin, onNaviguer }: { magasin: Magasin; onNaviguer?: (onglet: string) => void }) {
+// Carte par boutique (v0.3.0) : stock par produit avec pastille (mot +
+// couleur), commandes en cours / livrées, ventes détail 14 j (EXEMPLE),
+// crédit clients TOTAL DÛ SEULEMENT (jamais de noms ni de montants par
+// client — règle D8), allocations. Sans stock déclaré : aucune alerte
+// inventée. Les chiffres viennent de performanceBoutique(), le même
+// calcul que l'écran « Mes performances » du boutiquier.
+
+function stockPourAdmin(boutiqueId: string, produit: Produit, magasin: Magasin): number | null {
+  if (boutiqueId === 'B104') return magasin.stockDe(produit.id);
+  return stockDeclare(boutiqueId, produit);
+}
+
+function CarteBoutiqueAdmin({
+  boutique,
+  magasin,
+  admin,
+  commandes,
+}: {
+  boutique: Boutique;
+  magasin: Magasin;
+  admin: Admin;
+  commandes: ReturnType<typeof fusionnerCommandes>;
+}) {
+  const [formulaireOuvert, setFormulaireOuvert] = useState(false);
+  const [quantites, setQuantites] = useState<Record<string, string>>({});
+  const [livreur, setLivreur] = useState(LIVREURS_EXEMPLE[0]);
+  const [jour, setJour] = useState(JOURS_LIVRAISON_EXEMPLE[0]);
+  const [grossiste, setGrossiste] = useState(GROSSISTES_EXEMPLE[0]);
+  const [message, setMessage] = useState<string | null>(null);
+
+  const perf = performanceBoutique(boutique.id, {
+    commandes,
+    stocksB104: magasin.etat.stocks,
+    creditsB104: magasin.etat.credits,
+  });
+  const statut = statutBoutique(boutique, admin);
+  const allocations = admin.etat.allocations.filter((a) => a.boutiqueId === boutique.id);
+  const recommandations = PRODUITS.map((p) => {
+    const stock = stockPourAdmin(boutique.id, p, magasin);
+    if (stock === null) return null;
+    const reco = quantiteRecommandee(p, stock);
+    return reco > 0 ? { produit: p, quantite: reco } : null;
+  }).filter((r): r is { produit: Produit; quantite: number } => r !== null);
+
+  function ouvrirFormulaire() {
+    const init: Record<string, string> = {};
+    recommandations.forEach((r) => {
+      init[r.produit.id] = String(r.quantite);
+    });
+    setQuantites(init);
+    setFormulaireOuvert(true);
+    setMessage(null);
+  }
+
+  function enregistrerAllocation() {
+    const lignes = recommandations
+      .map((r) => ({
+        produitId: r.produit.id,
+        nom: r.produit.nom,
+        quantite: Math.max(0, Math.floor(parseInt(quantites[r.produit.id] ?? '0', 10) || 0)),
+      }))
+      .filter((l) => l.quantite > 0);
+    if (lignes.length === 0) {
+      setMessage('Choisissez au moins un produit avec une quantité supérieure à 0.');
+      return;
+    }
+    const allocationId = 'AL-' + Date.now().toString(36);
+    const allocation: Allocation = {
+      id: allocationId,
+      boutiqueId: boutique.id,
+      boutiqueNom: boutique.nom,
+      quartier: boutique.quartier,
+      lignes,
+      jour,
+      livreur,
+      grossiste,
+      statut: 'prevue',
+      creeLe: formaterDate(new Date()),
+      creePar: 'Admin Exemple',
+    };
+    admin.creerAllocation(allocation);
+    magasin.enregistrerAction(
+      'allocation',
+      `Allocation ${allocationId} pour ${boutique.nom} — ${lignes.map((l) => `${l.quantite} × ${l.nom}`).join(', ')} — ${jour}, ${livreur}`,
+      {
+        allocationId,
+        boutiqueId: boutique.id,
+        lignes: lignes.map((l) => ({ produitId: l.produitId, quantite: l.quantite })),
+        jour,
+        livreur,
+        grossiste,
+      },
+    );
+    setFormulaireOuvert(false);
+    setMessage(`Allocation ${allocationId} enregistrée — ${lignes.length} produit(s), livraison ${jour} avec ${livreur}. Le livreur la verra dans sa tournée.`);
+  }
+
+  return (
+    <div className="carte">
+      <div className="ligne">
+        <strong>{boutique.nom}</strong>
+        <span className={`pastille ${statut === 'active' ? 'pastille-ok' : 'pastille-ambre'}`}>
+          {statut === 'active' ? 'Active' : 'En attente'}
+        </span>
+      </div>
+      <p className="etiquette">{boutique.quartier} · {boutique.gerant}</p>
+
+      <h3>Stock</h3>
+      {STOCKS_DECLARES[boutique.id] && (
+        <p className="etiquette">
+          Dernière mise à jour : {STOCKS_DECLARES[boutique.id].maj}
+          {STOCKS_DECLARES[boutique.id].joursDepuisMaj > 7 ? ' — À vérifier (plus de 7 jours sans mise à jour)' : ''}
+        </p>
+      )}
+      <div>
+        {PRODUITS.map((p) => {
+          const stock = stockPourAdmin(boutique.id, p, magasin);
+          if (stock === null) {
+            return (
+              <div className="ligne-stock" key={p.id}>
+                <img src={p.image} alt="" loading="lazy" />
+                <span className="nom">{p.nom}</span>
+                <span className="etiquette">Sans stock déclaré — pas d’alerte inventée</span>
+              </div>
+            );
+          }
+          const pastille = pastilleStockBoutique(boutique.id, p, stock);
+          const classe = pastille.niveau === 'ok' ? 'pastille-ok' : pastille.niveau === 'ambre' ? 'pastille-ambre' : 'pastille-rouge';
+          return (
+            <div className="ligne-stock" key={p.id}>
+              <img src={p.image} alt={p.nom} loading="lazy" />
+              <span className="nom">{p.nom} — {stock}</span>
+              <span className={`pastille ${classe}`}>{pastille.label}</span>
+            </div>
+          );
+        })}
+      </div>
+      {(() => {
+        const enAlerte = PRODUITS.filter((p) => {
+          const stock = stockPourAdmin(boutique.id, p, magasin);
+          return stock !== null && pastilleStockBoutique(boutique.id, p, stock).niveau !== 'ok';
+        });
+        if (enAlerte.length === 0) return null;
+        return (
+          <div>
+            <h3>À surveiller — photos</h3>
+            <div className="galerie-alertes">
+              {enAlerte.map((p) => {
+                const stock = stockPourAdmin(boutique.id, p, magasin)!;
+                const pastille = pastilleStockBoutique(boutique.id, p, stock);
+                return (
+                  <figure key={p.id}>
+                    <img src={p.image} alt={p.nom} loading="lazy" />
+                    <figcaption>{p.nom}</figcaption>
+                    <figcaption style={{ color: pastille.niveau === 'rouge' ? '#b91c1c' : '#92400e' }}>{pastille.label.split('·')[0].trim()}</figcaption>
+                  </figure>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+
+      <h3>Commandes</h3>
+      <div className="ligne"><span>En cours</span><strong>{perf.commandesEnCours} — {fcfa(perf.totalEnCoursFcfa)}</strong></div>
+      <div className="ligne"><span>Livrées</span><strong>{perf.commandesLivrees} — {fcfa(perf.totalLivreesFcfa)}</strong></div>
+
+      <h3>Ventes détail estimées — 14 jours (EXEMPLE)</h3>
+      <div className="ligne"><span>Total estimé</span><strong>{perf.ventes14jUnites} unités — {fcfa(perf.ventes14jValeurFcfa)}</strong></div>
+
+      <h3>Crédit clients — total dû (EXEMPLE)</h3>
+      <div className="ligne"><span>Total dû</span><strong>{fcfa(perf.creditTotalDu)}</strong></div>
+
+      <h3>Allocations</h3>
+      {allocations.length === 0 ? (
+        <p className="etiquette">Aucune allocation pour cette boutique.</p>
+      ) : (
+        <ul className="liste-simple">
+          {allocations.map((a) => (
+            <li key={a.id}>
+              <div className="ligne">
+                <span>{a.id} — {a.lignes.map((l) => `${l.quantite} × ${l.nom}`).join(', ')}</span>
+                <span className="pastille pastille-ok">{ALLOCATION_STATUT_LABEL[a.statut]}</span>
+              </div>
+              <div className="etiquette">{a.jour} · {a.livreur} · {a.grossiste} · Créée le {a.creeLe}</div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {!formulaireOuvert ? (
+        <button type="button" className="btn btn-primaire" onClick={ouvrirFormulaire}>
+          Allouer des produits
+        </button>
+      ) : (
+        <div style={{ marginTop: 12 }}>
+          <h3 style={{ marginTop: 0 }}>Allouer des produits — {boutique.nom}</h3>
+          <p className="etiquette">Quantités recommandées pour couvrir 7 jours (EXEMPLE) — modifiables.</p>
+          {recommandations.length === 0 && <p className="etiquette">Stock suffisant — aucune quantité recommandée.</p>}
+          {recommandations.map((r) => (
+            <label key={r.produit.id}>
+              {r.produit.nom} (recommandé : {r.quantite})
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                step={1}
+                value={quantites[r.produit.id] ?? String(r.quantite)}
+                onChange={(e) => setQuantites((q) => ({ ...q, [r.produit.id]: e.target.value }))}
+                aria-label={`Quantité de ${r.produit.nom}`}
+              />
+            </label>
+          ))}
+          <label>
+            Livreur
+            <select value={livreur} onChange={(e) => setLivreur(e.target.value)}>
+              {LIVREURS_EXEMPLE.map((l) => (
+                <option key={l} value={l}>{l}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Jour de livraison
+            <select value={jour} onChange={(e) => setJour(e.target.value)}>
+              {JOURS_LIVRAISON_EXEMPLE.map((j) => (
+                <option key={j} value={j}>{j}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Grossiste
+            <select value={grossiste} onChange={(e) => setGrossiste(e.target.value)}>
+              {GROSSISTES_EXEMPLE.map((g) => (
+                <option key={g} value={g}>{g}</option>
+              ))}
+            </select>
+          </label>
+          <button type="button" className="btn btn-primaire" onClick={enregistrerAllocation}>
+            Enregistrer l’allocation
+          </button>
+          <div className="espacement-haut">
+            <button type="button" className="btn btn-secondaire" onClick={() => setFormulaireOuvert(false)}>
+              Annuler
+            </button>
+          </div>
+        </div>
+      )}
+      {message && <p style={{ marginTop: 12 }}><strong>{message}</strong></p>}
+    </div>
+  );
+}
+
+
+/** Anneau « santé du stock du réseau » (SVG seulement, données EXEMPLE) :
+ *  part des stocks déclarés en stock / à surveiller / en rupture. */
+function DonutSanteStock({ boutiques, commandes, magasin }: { boutiques: Boutique[]; commandes: ReturnType<typeof fusionnerCommandes>; magasin: Magasin }) {
+  let total = 0;
+  let alertes = 0;
+  let ruptures = 0;
+  boutiques.forEach((b) => {
+    const perf = performanceBoutique(b.id, {
+      commandes,
+      stocksB104: magasin.etat.stocks,
+      creditsB104: magasin.etat.credits,
+    });
+    total += 16;
+    alertes += perf.nbAlertes;
+    ruptures += perf.nbRuptures;
+  });
+  const ok = Math.max(0, total - alertes);
+  const aSurveiller = Math.max(0, alertes - ruptures);
+  const circonference = 2 * Math.PI * 54;
+  const part = (n: number) => (total === 0 ? 0 : (n / total) * circonference);
+  const segOk = part(ok);
+  const segAmbre = part(aSurveiller);
+  const segRouge = part(ruptures);
+  return (
+    <div className="carte" style={{ textAlign: 'center' }}>
+      <h3 style={{ marginTop: 0 }}>Santé du stock du réseau (EXEMPLE)</h3>
+      <svg width="140" height="140" viewBox="0 0 140 140" role="img" aria-label={`${ok} stocks sur ${total} en stock, ${aSurveiller} à surveiller, ${ruptures} en rupture`}>
+        <circle cx="70" cy="70" r="54" fill="none" stroke="#e5e7eb" strokeWidth="18" />
+        <circle cx="70" cy="70" r="54" fill="none" stroke="#16a34a" strokeWidth="18" strokeDasharray={`${segOk} ${circonference - segOk}`} transform="rotate(-90 70 70)" />
+        <circle cx="70" cy="70" r="54" fill="none" stroke="#f59e0b" strokeWidth="18" strokeDasharray={`${segAmbre} ${circonference - segAmbre}`} strokeDashoffset={-segOk} transform="rotate(-90 70 70)" />
+        <circle cx="70" cy="70" r="54" fill="none" stroke="#b91c1c" strokeWidth="18" strokeDasharray={`${segRouge} ${circonference - segRouge}`} strokeDashoffset={-(segOk + segAmbre)} transform="rotate(-90 70 70)" />
+        <text x="70" y="66" textAnchor="middle" style={{ fontSize: 26, fontWeight: 800, fill: '#14532d' }}>{ok}</text>
+        <text x="70" y="86" textAnchor="middle" style={{ fontSize: 12, fill: '#525252' }}>en stock / {total}</text>
+      </svg>
+      <div className="donut-legende">
+        <span><span style={{ color: '#16a34a' }}>●</span> En stock : {ok}</span>
+        <span><span style={{ color: '#f59e0b' }}>●</span> À surveiller : {aSurveiller}</span>
+        <span><span style={{ color: '#b91c1c' }}>●</span> En rupture : {ruptures}</span>
+      </div>
+      <p className="etiquette">Sur les stocks déclarés des {boutiques.length} boutiques (EXEMPLE).</p>
+    </div>
+  );
+}
+
+export function AccueilAdmin({
+  magasin,
+  onNaviguer,
+  onDeconnecter,
+}: {
+  magasin: Magasin;
+  onNaviguer?: (onglet: string) => void;
+  onDeconnecter?: () => void;
+}) {
   const admin = useAdmin();
   const commandes = fusionnerCommandes(magasin.etat.commandes, admin.etat);
   const enAttente = commandes.filter((c) => c.statut === 'en_attente');
@@ -264,6 +574,16 @@ export function AccueilAdmin({ magasin, onNaviguer }: { magasin: Magasin; onNavi
   const encaisse = especesLivrees.reduce((s, c) => s + encaisseCommande(c), 0);
   const ecart = attendu - encaisse;
   const litigesOuverts = admin.etat.litiges.filter((l) => l.statut !== 'cloture').length;
+  // Ventes 14 j par boutique (EXEMPLE) pour le graphique en barres.
+  const ventesParBoutique = magasin.boutiques.map((b) => {
+    const perf = performanceBoutique(b.id, {
+      commandes,
+      stocksB104: magasin.etat.stocks,
+      creditsB104: magasin.etat.credits,
+    });
+    return { boutique: b, valeur: perf.ventes14jValeurFcfa, unites: perf.ventes14jUnites };
+  });
+  const maxVentes = Math.max(1, ...ventesParBoutique.map((v) => v.valeur));
 
   return (
     <div className="page">
@@ -271,13 +591,28 @@ export function AccueilAdmin({ magasin, onNaviguer }: { magasin: Magasin; onNavi
       <h1>Tableau de bord</h1>
       <p className="etiquette">Pilote — données EXEMPLE · Semaine {LISTE_PRIX.valideDu} → {LISTE_PRIX.valideAu}.</p>
       <RegleConfidentialite />
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
+      <div className="grille-kpi">
         <Kpi label="Commandes du jour" valeur={`${commandes.length} commande(s)`} sous={`${enAttente.length} en attente de validation`} />
         <Kpi label="Boutiques actives" valeur={`${actives} / ${magasin.boutiques.length}`} sous={`${enAttenteBoutiques} dossier(s) en attente`} />
         <Kpi label="Alertes rupture" valeur={`${nbASurveiller} produit(s) à surveiller`} sous={`${nbRuptures} en rupture de stock`} alerte={nbRuptures > 0} />
         <Kpi label="Marge du jour" valeur={fcfa(margeJour)} sous="Ventes livrées moins achats (EXEMPLE)" />
         <Kpi label="Écart d’encaissement (espèces)" valeur={fcfa(ecart)} sous={ecart === 0 ? 'Aucun écart — tout est encaissé.' : 'À vérifier avec le livreur.'} alerte={ecart !== 0} />
         <Kpi label="Écarts de réception" valeur={`${litigesOuverts} litige(s) ouvert(s)`} sous="Manquants ou abîmés signalés par les boutiquiers" alerte={litigesOuverts > 0} />
+      </div>
+
+      <DonutSanteStock boutiques={magasin.boutiques} commandes={commandes} magasin={magasin} />
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Ventes détail estimées — 14 jours, par boutique (EXEMPLE)</h3>
+        {ventesParBoutique.map((v) => (
+          <div key={v.boutique.id} style={{ marginBottom: 10 }}>
+            <div className="ligne"><span>{v.boutique.nom}</span><strong>{fcfa(v.valeur)}</strong></div>
+            <div className="barre-vente" role="img" aria-label={`${v.boutique.nom} : ${v.unites} unités, ${fcfa(v.valeur)}`}>
+              <div className="remplissage-vente" style={{ width: `${Math.round((v.valeur / maxVentes) * 100)}%` }} />
+            </div>
+            <div className="etiquette">{v.unites} unités vendues (EXEMPLE)</div>
+          </div>
+        ))}
       </div>
 
       <div className="carte">
@@ -294,22 +629,17 @@ export function AccueilAdmin({ magasin, onNaviguer }: { magasin: Magasin; onNavi
         <p className="etiquette">Seuils (EXEMPLE — à confirmer) : alerte à {REGLES.seuilAmbreJours} jours de stock, rupture à {REGLES.seuilRougeJours} jour.</p>
       </div>
 
+      <h2>Boutiques — une carte par boutique</h2>
+      {magasin.boutiques.map((b) => (
+        <CarteBoutiqueAdmin key={b.id} boutique={b} magasin={magasin} admin={admin} commandes={commandes} />
+      ))}
+
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Règles du pilote (EXEMPLE — à confirmer)</h3>
         <p>Fenêtre de commande : jusqu’à {REGLES.fermetureCommandeJour} {REGLES.fermetureCommandeHeure}</p>
         <p>Jour de livraison : {REGLES.jourLivraison}</p>
         <p>Commande minimale : {fcfa(REGLES.commandeMinimaleFcfa)}</p>
         <p>Couverture cible : {REGLES.couvertureJours} jours · Fenêtre de consommation : {REGLES.fenetreConsommationJours} jours</p>
-      </div>
-
-      <div className="carte">
-        <h3 style={{ marginTop: 0 }}>Critères d’arrêt du pilote (J+90)</h3>
-        <p className="etiquette">
-          Moins de 30 boutiques actives après 2 mois · marge par commande
-          inférieure au coût de livraison · plus de 10 % de commandes en
-          rupture ou en retard. Le détail des 5 critères mesurés est dans
-          Finances.
-        </p>
       </div>
 
       {onNaviguer && (
@@ -324,6 +654,27 @@ export function AccueilAdmin({ magasin, onNaviguer }: { magasin: Magasin; onNavi
             Voir les notifications
           </button>
         </div>
+      )}
+
+      {onDeconnecter && (
+        <button
+          type="button"
+          onClick={onDeconnecter}
+          aria-label="Se déconnecter"
+          style={{
+            width: '100%',
+            minHeight: 56,
+            marginTop: 16,
+            background: '#b91c1c',
+            color: '#fff',
+            border: 'none',
+            borderRadius: 12,
+            fontSize: 18,
+            fontWeight: 800,
+          }}
+        >
+          Se déconnecter
+        </button>
       )}
     </div>
   );
@@ -1375,7 +1726,7 @@ export function FinancesAdmin({ magasin }: { magasin: Magasin }) {
       <p className="etiquette">Tous les montants sont fictifs (EXEMPLE). Prix d’achat EXEMPLE par référence.</p>
       <RegleConfidentialite />
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
+      <div className="grille-kpi">
         <Kpi label="Ventes livrées" valeur={fcfa(venteTot)} sous={`${livrees.length} commande(s) livrée(s)`} />
         <Kpi label="Marge brute (vente − achat)" valeur={fcfa(margeBrute)} sous="Avant coûts et prélèvement" />
         <Kpi label="Marge nette (après coûts et prélèvement)" valeur={fcfa(margeNette)} sous="Marge brute − coûts − prélèvement État 1 %" alerte={margeNette <= 0} />
@@ -1625,7 +1976,15 @@ export function NotificationsAdmin({ magasin }: { magasin: Magasin }) {
 }
 
 /* --- Menu admin : sections hors barre de navigation ------------------------ */
-export function MenuAdmin({ magasin, onNaviguer }: { magasin: Magasin; onNaviguer: (onglet: string) => void }) {
+export function MenuAdmin({
+  magasin,
+  onNaviguer,
+  onRevoirGuide,
+}: {
+  magasin: Magasin;
+  onNaviguer: (onglet: string) => void;
+  onRevoirGuide?: () => void;
+}) {
   const admin = useAdmin();
   const commandes = fusionnerCommandes(magasin.etat.commandes, admin.etat);
   const enAttente = commandes.filter((c) => c.statut === 'en_attente').length;
@@ -1676,6 +2035,11 @@ export function MenuAdmin({ magasin, onNaviguer }: { magasin: Magasin; onNavigue
         <p>Commande minimale : {fcfa(REGLES.commandeMinimaleFcfa)}</p>
         <p>Seuils d’alerte stock : {REGLES.seuilAmbreJours} jours (ambre) / {REGLES.seuilRougeJours} jour (rouge)</p>
       </div>
+      {onRevoirGuide && (
+        <button type="button" className="btn btn-secondaire" onClick={onRevoirGuide}>
+          Revoir le guide
+        </button>
+      )}
     </div>
   );
 }
