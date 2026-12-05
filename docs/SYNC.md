@@ -56,6 +56,7 @@ GET /api/sync/etat ──────────► tournées, horodatage serve
 | `diagnostic` | Visites (N04) | `{boutiqueId, produitsManquants: [{produitId, motif?}], note?}` | `Diagnostic` (animateur/admin) |
 | `livraison` | Tournée (L01) | `{commandeId, moyen?, montantEncaisse?, motifEcart?}` | Commande/livraison LIVREE ; montant encaissé = 0 si déjà payée en mobile money ; écart sans motif → 422 |
 | `visite` | Visites (N02/N03) | `{visiteId}` | Visite marquée FAITE |
+| `allocation` | Admin — tableau de bord (v0.3.0) | `{allocationId?, boutiqueId, lignes: [{produitId, quantite}], jour, livreur, grossiste?}` | Crée une `Allocation` (statut PREVUE) ; **admin seul** (autre rôle → 403) ; boutique inconnue → 404 ; lignes vides ou quantité ≤ 0 → 400. Idempotence par `idempotenceKey` (même clé → résultat stocké, `dejaExistante: true`, aucune seconde ligne). `allocationId` (si fourni, sinon cuid) devient l'id de l'allocation. |
 | `paiement` | Choix du paiement (B09) | — (locale seulement) | Aucune : le paiement passe par POST /api/paiements/initier |
 
 **Actions sans charge utile** : elles restent locales et passent
@@ -78,7 +79,32 @@ tel quel, en JSON).
 |---|---|---|---|
 | POST | `/api/sync` | tous | Une action de la file (`{idempotenceKey, type, payload}`) → `{statut: 'ok'\|'erreur', message, dejaExistante?}` |
 | GET | `/api/sync/etat` | tous | Horodatage serveur, liste de prix en vigueur, dernière commande, nombre de commandes |
-| GET | `/api/sync/pull` | tous | Prix publiés, commandes visibles pour le rôle, tournées (livreur/admin), horodatage serveur |
+| GET | `/api/sync/pull` | tous | Prix publiés, commandes visibles pour le rôle, tournées (livreur/admin), **allocations visibles pour le rôle (v0.3.0)**, horodatage serveur |
+
+### Allocations dans le pull (v0.3.0)
+
+`GET /api/sync/pull` renvoie `allocations` : les allocations de statut
+`PREVUE` ou `EN_TOURNEE`, filtrées par rôle — **ADMIN** : toutes ;
+**LIVREUR** : toutes (il les livre) ; **BOUTIQUIER** : celles de sa
+boutique seulement ; **ANIMATEUR** : celles des boutiques de son
+quartier. Chaque élément :
+
+```json
+{
+  "id": "AL-…",
+  "boutiqueId": "B104",
+  "boutiqueNom": "Boutique Exemple #104",
+  "quartier": "Kalaban Coura",
+  "lignes": [{ "produitId": "P01", "nom": "Riz Gambiaka 50 kg", "quantite": 2 }],
+  "jour": "2026-12-12",
+  "livreur": "Livreur Exemple",
+  "grossiste": "Grossiste Exemple",
+  "statut": "PREVUE"
+}
+```
+
+Le `nom` de chaque ligne est résolu depuis le catalogue serveur
+(repli : le `produitId` si le produit est inconnu).
 
 Authentification : token Bearer (téléphone + code) en priorité ;
 en-têtes `X-Koroboro-*` en développement seulement (voir `docs/AUTH.md`).
@@ -102,4 +128,7 @@ en-têtes `X-Koroboro-*` en développement seulement (voir `docs/AUTH.md`).
 `server/tests/api.test.ts` (`npm test` côté serveur) : commande sous le
 minimum → 422 sans création, rupture → 409, synchro idempotente (même
 clé deux fois → une seule commande), écart d'encaissement avec/sans
-motif, pull (prix + commandes + horodatage).
+motif, pull (prix + commandes + horodatage), allocation admin
+(création, idempotence, refus non-admin, charge invalide) et pull des
+allocations par rôle, connexion par e-mail (admin e-mail uniquement,
+boutiquier téléphone ou e-mail).
