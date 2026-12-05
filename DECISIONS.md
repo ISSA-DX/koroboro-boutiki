@@ -539,3 +539,82 @@ symbole centré, rien de coupé en portrait comme en paysage).
   `20261205140000_v030_allocations_email` appliquée (deploy) sur dev.db.
 - **Version** : 0.3.0, versionCode 2. Comptes de test inchangés pour
   livreur/animateur (téléphone + code 1234).
+
+## D21 — Version 0.4.0 : inventaire boutiquier, vue temps réel admin, PostgreSQL, connexion admin repensée (2026-12-05)
+
+- **Déclencheur** : Issa a testé la 0.3.0 (appel vocal, 2026-12-05
+  ~16:04 JST) et a demandé : (1) une plateforme d'inventaire dédiée
+  au gérant de boutique — tous les produits du magasin avec quantités
+  restantes, ventes du jour, commandes faites, suivi temps réel
+  partagé avec la page admin, vue différente, finalité différente ;
+  (2) PostgreSQL pour capturer toute l'activité dans une seule base
+  et prédire les prochaines commandes / livraisons ; (3) repenser
+  l'UI/UX du champ e-mail admin sur l'écran de connexion.
+- **« Mon inventaire » (boutiquier)** : écran de détail (pas un 6e
+  onglet) — ventes du jour (journal + enregistrement en 2–3 appuis,
+  décrémente le stock), stock complet (16 références, photos,
+  quantités restantes en unités de vente, pastille mot + couleur,
+  jours restants, quantité suggérée), comptage (compté contre attendu,
+  écart en toutes lettres), ajustements (casse / périmé / réception /
+  achat ailleurs, motif obligatoire pour casse et périmé). Règles D2
+  réutilisées (couverture 7 jours, fenêtre 14 jours, seuils 3/1 jours,
+  EXEMPLE). Une seule source de vérité : l'aide partagée
+  `inventaireBoutique` (data/admin.ts) sert l'écran boutiquier et le
+  tableau de bord admin — les deux montrent les mêmes chiffres pour
+  la même boutique.
+- **Vue temps réel admin** : section « Stock en temps réel » dans
+  AccueilAdmin — stock vivant par produit et par boutique, ventes du
+  jour par boutique, alertes ; préfère les données tirées du serveur
+  (`GET /api/sync/pull` → `inventaire`) quand elles existent, sinon
+  stock vivant local (B104) et stocks déclarés EXEMPLE (autres
+  boutiques). L'admin décide les livraisons depuis cette vue (bouton
+  « Allouer » inchangé). La confidentialité D8/D17 est inchangée :
+  quantités et alertes seulement, jamais de prix de vente au détail,
+  de marge ni de détail du cahier de crédit.
+- **Synchro inventaire** : nouvelles actions FIFO idempotentes
+  `daily_sale` {boutiqueId, produitId, quantite, jour},
+  `stock_count` {boutiqueId, lignes[{produitId, quantiteComptee}],
+  jour}, `stock_adjust` {boutiqueId, produitId, type
+  CASSE|PERIME|RECEPTION|ACHAT_AILLEURS, quantite, motif?} (motif
+  requis pour CASSE/PERIME → 422 sinon ; stock insuffisant → 409 ;
+  boutiquier d'une autre boutique → 403). Nouveaux modèles
+  `VenteJour` et `Comptage`. Convention COMPTAGE : « mise à jour » —
+  le mouvement porte la quantité comptée et le stock est remplacé
+  par cette quantité (reprise du mobile, mode `compte`) ; seuls les
+  écarts créent un mouvement. `CASSE` ajouté à l'énumération
+  `TypeMouvementStock` (la casse passait jusque-là pour du `PERIME`
+  avec motif « casse »). Endpoints `GET /api/inventaire` (admin) et
+  `GET /api/inventaire/:boutiqueId` (admin / boutiquier propriétaire).
+  Détail : `docs/SYNC.md` §3/§4/§7.
+- **PostgreSQL** : fournisseur Prisma `sqlite` → `postgresql`,
+  migration `20261205160000_v040_postgres` (schéma complet, 389
+  lignes, générée par `prisma migrate diff --from-empty
+  --to-schema-datamodel`). Dev local : `docker-compose`
+  (`server/docker-compose.yml`, Postgres 16, identifiants dev-only
+  étiquetés). Piège documenté (`docs/POSTGRES.md`) : `migrate deploy`
+  sur une base qui a connu les migrations SQLite exige d'abord un
+  `prisma migrate resolve --applied` **par migration** (plusieurs
+  `--applied` dans un seul appel n'en marquent qu'un seul). Aucune
+  URL de serveur en dur nulle part (vérifié par grep). **Hébergement
+  non provisionné** : la base gratuite Render expire (30 jours selon
+  la doc en vigueur, à vérifier à la création) — sans passage au plan
+  payant, les données sont perdues ; prévoir `pg_dump`. Étapes
+  exactes dans `docs/POSTGRES.md` §3 — décision à Issa.
+- **Connexion admin repensée** : cause trouvée — le CSS global ne
+  stylisait que les champs `text`/`number` ; les champs `email`/`tel`/
+  `password` tombaient sur le style navigateur par défaut (sans
+  hauteur 56 dp ni bordures). Corrigé : sélecteur étendu + composant
+  partagé `ChampSaisie` (libellé, aide, bouton d'effacement,
+  validation en direct avec message lisible, états focus/erreur),
+  appliqué à l'e-mail admin, à l'identifiant boutique, au téléphone
+  terrain (pastille +223 conservée) et au code personnel. Contrôle
+  visuel à 360 px : 12/12 (champ 56 px, coins 12 px, erreur en ligne,
+  effacement, pas de débordement).
+- **Vérification** : mobile `npm run build` 0 erreur, `npm test`
+  62/62 (44 avant + 18) ; serveur `npm run build` 0 erreur,
+  `npm test` 35/35 (28 avant + 7) contre Postgres local installé
+  dans la VM (apt, PostgreSQL 16). Contrôle visuel inventaire +
+  temps réel à 360 px : 12/12, parcours complet d'une vente vérifié
+  dans le navigateur.
+- **Version** : 0.4.0, versionCode 3. iOS `MARKETING_VERSION` reste
+  1.0 (inchangée, comme en 0.3.0). Comptes de test inchangés.

@@ -10,8 +10,8 @@ espèces ou en mobile money).
 Voir `DECISIONS.md` pour les décisions du projet (dont le contournement de la
 règle J+90 décidé par Issa le 2026-12-05, et D16 phase finale).
 
-Version : **0.3.0** (mobile `package.json`, `android/app/build.gradle`
-`versionName "0.3.0"`, `versionCode 2`, `applicationId com.koroboro.boutiki`).
+Version : **0.4.0** (mobile `package.json`, `android/app/build.gradle`
+`versionName "0.4.0"`, `versionCode 3`, `applicationId com.koroboro.boutiki`).
 
 ## Nouveautés 0.3.0 (2026-12-05, retour du test d'Issa sur la 0.2.0)
 
@@ -45,6 +45,44 @@ Version : **0.3.0** (mobile `package.json`, `android/app/build.gradle`
   d'abord** (D19), **iOS en phase avec Android** (D20). Détail :
   `DECISIONS.md` D17–D20.
 
+## Nouveautés 0.4.0 (2026-12-05, retour du test d'Issa sur la 0.3.0)
+
+- **« Mon inventaire » (boutiquier)** : la plateforme d'inventaire du
+  gérant de boutique — toutes les références du magasin avec les
+  quantités restantes (photos, unités kg / sachets / cartons / pièces),
+  les ventes du jour, les commandes faites, en suivi temps réel.
+  Journal des ventes du jour (2–3 appuis, décrémente le stock),
+  comptage (compté contre attendu, écart en toutes lettres, motifs
+  réception / vente / casse / périmé), détail par produit (jours
+  restants, quantité suggérée — couverture 7 jours, fenêtre 14 jours,
+  seuils 3 jours ambre / 1 jour rouge, EXEMPLE). Une seule source de
+  vérité partagée avec le tableau de bord admin (D21).
+- **Vue temps réel admin** : le tableau de bord montre désormais le
+  stock vivant par produit et par boutique, les ventes du jour par
+  boutique et les alertes — les mêmes chiffres que « Mon inventaire »
+  du boutiquier. L'admin décide les livraisons depuis cette vue
+  (bouton « Allouer » inchangé).
+- **Synchro inventaire** : nouvelles actions FIFO idempotentes
+  `daily_sale`, `stock_count`, `stock_adjust` (file hors ligne,
+  `dejaExistante` en cas de renvoi) ; `GET /api/sync/pull` renvoie
+  aussi l'inventaire par boutique. Détail : `docs/SYNC.md`.
+- **PostgreSQL** : le serveur passe de SQLite à PostgreSQL
+  (migration `20261205160000_v040_postgres`). Développement local via
+  `docker-compose` (`server/docker-compose.yml`). Aucune URL de serveur
+  en dur. L'hébergement (Postgres gratuit Render) reste à provisionner
+  par Issa — étapes exactes dans `docs/POSTGRES.md` (dont
+  l'avertissement : la base gratuite Render expire, prévoir `pg_dump`).
+- **Connexion admin repensée** : le champ e-mail professionnel est
+  désormais un vrai champ pro (hauteur 56 dp, libellé + aide,
+  validation en direct avec message lisible, bouton d'effacement,
+  états de focus/erreur). Même habillage pour l'identifiant boutique
+  et le téléphone terrain. Cause trouvée : le CSS global ne
+  stylisait que les champs `text`/`number` — les champs `email`/`tel`/
+  `password` tombaient sur le style navigateur par défaut.
+- **Tests** : serveur 35/35, mobile 62/62 ; builds 0 erreur ;
+  contrôle visuel à 360 px des écrans de connexion (12/12) et de
+  l'inventaire + tableau de bord temps réel (12/12).
+
 ## Arborescence
 
 ```
@@ -64,7 +102,7 @@ koroboro-boutiki-app/
 │   ├── resources/          Logo officiel (icon.png, splash.png, adaptative)
 │   ├── android/            Projet Android (Capacitor)
 │   └── ios/                Projet iOS (Capacitor — build sur macOS/Xcode)
-└── server/                 API (Express + Prisma, SQLite en dev)
+└── server/                 API (Express + Prisma, PostgreSQL — voir docs/POSTGRES.md)
     ├── prisma/schema.prisma  User / Boutique / Produit / Prix / Commande /
     │                         LigneCommande / Livraison / Allocation /
     │                         MouvementStock / CompteClient /
@@ -86,11 +124,14 @@ Node.js 20+ et npm. Pour Android : JDK 21 + SDK Android (voir « Android »).
 cd server
 cp .env.example .env
 npm install
+docker compose up -d            # Postgres 16 local (koroboro_dev)
 npx prisma generate
-npx prisma migrate dev --name init   # crée dev.db (SQLite)
+npx prisma migrate deploy       # applique les migrations (dont v0.4.0 Postgres)
 npm run db:seed                      # données EXEMPLE
 npm run dev                          # http://localhost:3001
 ```
+
+Détail : `docs/POSTGRES.md` (dev local, tests, hébergement Render).
 
 Vérification : `curl http://localhost:3001/api/health` → `{"statut":"ok",...}`.
 
@@ -113,8 +154,8 @@ données EXEMPLE) au lieu d'afficher une erreur serveur.
 ### 3. Tests
 
 ```bash
-cd server && npm test        # 23 tests API
-cd apps/mobile && npm test   # 25 tests fonctionnels (vitest + jsdom)
+cd server && npm test        # 35 tests API (Postgres local requis)
+cd apps/mobile && npm test   # 62 tests fonctionnels (vitest + jsdom)
 ```
 
 ### 4. Android / iOS (Capacitor)
@@ -191,6 +232,8 @@ production, seul le token compte.
 | GET/POST | `/api/notifications` | tous / admin |
 | POST | `/api/sync` | tous (une action de la file, idempotente) |
 | GET | `/api/sync/etat`, `/api/sync/pull` | tous (données à jour) |
+| GET | `/api/inventaire` | admin (résumé par boutique : ruptures, alertes, ventes du jour) |
+| GET | `/api/inventaire/:boutiqueId` | admin / boutiquier propriétaire (stock par produit, ventes du jour, jours restants, quantité suggérée) |
 
 `/api/sync` renvoie **422 pour toute erreur métier** (écart sans motif, visite
 inconnue, rôle non autorisé…). Protocole complet : `docs/SYNC.md`.
@@ -365,23 +408,33 @@ inconnue, rôle non autorisé…). Protocole complet : `docs/SYNC.md`.
 
 ### Tests (phase finale)
 
-- **Serveur : 23/23** (`server/tests/api.test.ts`) — minimum 422, rupture
-  409, idempotence, confidentialité, paiement simulé, écart
-  d'encaissement, + 5 tests de synchro (signalement, diagnostic,
-  visite V3 idempotente, livraison mobile money, graine V1–V4).
-- **Mobile : 25/25** (`apps/mobile/tests/fonctionnel.test.tsx`, vitest +
+- **Serveur : 35/35** (`server/tests/api.test.ts`, Postgres) — minimum
+  422, rupture 409, idempotence, confidentialité, paiement simulé,
+  écart d'encaissement, + 5 tests de synchro (signalement, diagnostic,
+  visite V3 idempotente, livraison mobile money, graine V1–V4) et
+  + 7 tests v0.4.0 (daily_sale création + idempotence + stock
+  insuffisant, stock_count avec/sans écart, stock_adjust CASSE ± motif
+  + rôles refusés, inventaire par boutique et global, pull inventaire).
+- **Mobile : 62/62** (`apps/mobile/tests/fonctionnel.test.tsx`, vitest +
   jsdom) — cycle 7 étapes, pastilles de stock, quantité suggérée 7 jours,
   paiement respecté, plafond crédit 350 000 FCFA, prix publiés, catalogue
   sur prix serveur, unicité des IDs (compteur 150, anti-collision),
   réception détaillée, mouvements de stock, charges livreur/animateur,
   ChoixPaiement 409, **panier vidé après commande** et **commande en cours
-  = la plus récente**.
+  = la plus récente**, + 18 tests v0.4.0 (vente du jour + charge
+  daily_sale, refus de sur-vente, comptage + écart, ajustement casse ±
+  motif, écran inventaire, tableau de bord temps réel, pull inventaire).
 - **Vérification visuelle** : 12 captures à 360 px (connexion, accueil,
   catalogue haut/bas, panier, confirmation B09, commandes, accueil après
   commande, catalogue après commande, stock, admin accueil/prix) +
   12 contrôles automatisés (géométrie des boutons +, défilement, panier
   vidé, commande en cours) — tous passés. Script :
   `.final-build/visual/captures.mjs` (Playwright, Chromium headless).
+  En v0.4.0 : + 12 contrôles à 360 px sur les écrans de connexion
+  repensés (`.final-build/visual/verif-connexion-v04.mjs`) et + 12 sur
+  « Mon inventaire » + tableau de bord temps réel
+  (`.final-build/visual/verif-inventaire-v04.mjs`) — tous passés, y
+  compris un parcours complet d'enregistrement d'une vente.
 - Builds : mobile et serveur à **0 erreur**.
 
 ## Android
@@ -402,10 +455,10 @@ comme pour Yobou). Étapes :
 1. Créer le dépôt GitHub (ex. `ISSA-DX/koroboro-boutiki`) et pousser ce
    projet (il n'est pas encore un dépôt git, pas de remote).
 2. Déclencher le workflow manuellement (onglet Actions → « Build APK Android
-   (debug) » → Run workflow) ou pousser un tag `v*` (ex. `v0.3.0-android`).
+   (debug) » → Run workflow) ou pousser un tag `v*` (ex. `v0.4.0-android`).
 3. Télécharger l'artefact `koroboro-boutiki-debug-apk` (`app-debug.apk`).
 4. Vérifier l'APK comme pour Yobou avant de l'envoyer : package
-   `com.koroboro.boutiki`, `versionCode 2`, `versionName 0.3.0`, taille,
+   `com.koroboro.boutiki`, `versionCode 3`, `versionName 0.4.0`, taille,
    SHA-256, et icône launcher = logo KB (comparer aux fichiers de
    `~/workspace/koroboro-logo-delivery/`).
 
@@ -437,7 +490,7 @@ export Ad Hoc. Aucun IPA n'existe pour l'instant.
 ## Ce que le MVP ne fait PAS encore
 
 - Recommandations automatiques de commande (Marche 3 du design v2).
-- Paiements réels (voir ci-dessous), SMS en production, PostgreSQL.
+- Paiements réels (voir ci-dessous), SMS en production.
 - Visite reportée / visite planifiée par l'animateur / action `tournee` :
   pas d'endpoint serveur, ces actions restent locales.
 
@@ -451,8 +504,9 @@ export Ad Hoc. Aucun IPA n'existe pour l'instant.
   7 jours) ; en-têtes de rôle en dev seulement. Avant tout pilote réel :
   SMS + bcrypt/argon2 + secret de session fort (voir `docs/AUTH.md` §5).
   Code de test `1234` = développement seulement.
-- **Base de données** : SQLite en dev ; PostgreSQL + hébergement à décider
-  avant le pilote (CDC §7.5, loi APDP).
+- **Base de données** : PostgreSQL depuis la 0.4.0 (dev local via
+  docker-compose, `docs/POSTGRES.md`) ; l'hébergement du serveur
+  (Postgres gratuit Render) reste à provisionner par Issa.
 - **Paiements** : confirmation à la livraison seulement (espèces, Orange
   Money, Moov Money, Wave). Les mobile money sont des **simulations
   étiquetées** tant que l'intégration opérateur n'est pas branchée
@@ -475,7 +529,7 @@ export Ad Hoc. Aucun IPA n'existe pour l'instant.
 | Vérifier l'APK sur le Pixel 9a (icône, splash, parcours complet) | Issa |
 | Clés marchandes Orange Money / Moov Money / Wave (comptes réels) | Issa |
 | SMS en production (envoi du code) + secret de session fort | Issa (choix du fournisseur) |
-| PostgreSQL + hébergement du serveur | Issa (décision) |
+| Provisionnement du Postgres hébergé (Render gratuit, étapes dans docs/POSTGRES.md) | Issa (décision — code migré en 0.4.0) |
 | Keystore de signature release Android | Issa (à créer, jamais commité) |
 | Compte Apple Developer + build IPA sur Mac | Issa |
 | Confirmer les valeurs EXEMPLE (couverture 7 j, seuils 3/1 j, minimum 20 000 FCFA, plafond crédit 350 000 FCFA, fenêtre vendredi 18h / samedi) | Issa |
