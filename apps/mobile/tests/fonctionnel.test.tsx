@@ -26,6 +26,7 @@ import {
   REGLES,
   SEUIL_REACHAT_J90,
   aEncaisserEspeces,
+  jourISO,
   joursDeStock,
   pastilleStock,
   quantiteSuggeree,
@@ -563,7 +564,8 @@ describe('ChoixPaiement : 409 « déjà payée » relu côté serveur (simulatio
 import App from '../src/App';
 import { AccueilAdmin } from '../src/screens/Admin';
 import { EcranConnexionAdmin, EcranConnexionBoutique, EcranEntree } from '../src/screens/Connexion';
-import { performanceBoutique } from '../src/data/admin';
+import { inventaireBoutique, performanceBoutique } from '../src/data/admin';
+import { MonInventaire } from '../src/screens/Inventaire';
 import { fusionnerAllocationsServeur } from '../src/lib/adminStore';
 import { tirerDonnees } from '../src/lib/sync';
 import { fcfa } from '../src/lib/format';
@@ -822,5 +824,344 @@ describe('v0.3.0 : guide de première ouverture', () => {
     expect(screen.getByText('Commander au catalogue')).toBeTruthy();
     fireEvent.click(screen.getByText('Passer le guide'));
     expect(screen.getByText(/Bonjour, Boutique Exemple #104/)).toBeTruthy();
+  });
+});
+
+// --- v0.4.0 : inventaire boutiquier (ventes du jour, comptage, ajustements),
+// helper partagé boutiquier / admin, vue admin « Stock en temps réel » ------
+
+describe('v0.4.0 : ventes du jour (magasin local + charge daily_sale)', () => {
+  test('vente du jour : stock décrémenté, vente listée, mouvement vente, charge daily_sale', () => {
+    const { result } = renderHook(() => useMagasin());
+    const stockAvant = result.current.stockDe('P01');
+    expect(stockAvant).toBe(4);
+    let erreur: string | undefined;
+    act(() => {
+      erreur = result.current.enregistrerVenteJour('P01', 2);
+    });
+    expect(erreur).toBeUndefined();
+    expect(result.current.stockDe('P01')).toBe(2);
+    expect(result.current.etat.ventesJour[0]).toMatchObject({
+      produitId: 'P01',
+      nom: 'Riz Gambiaka 50 kg',
+      quantite: 2,
+      date: jourISO(),
+    });
+    const mouvement = result.current.etat.mouvements.find((m) => m.produitId === 'P01' && m.motif === 'vente');
+    expect(mouvement).toMatchObject({ type: 'sortie', quantite: 2 });
+    const action = result.current.etat.file.find((a) => a.type === 'daily_sale');
+    expect(action?.charge).toEqual({
+      boutiqueId: 'B104',
+      produitId: 'P01',
+      quantite: 2,
+      jour: jourISO(),
+    });
+    expect(action?.resume).toMatch(/Vente du jour : Riz Gambiaka 50 kg — 2 vendu/);
+  });
+
+  test('vente au-dessus du stock : refusée en français, stock et file inchangés', () => {
+    const { result } = renderHook(() => useMagasin());
+    let erreur: string | undefined;
+    act(() => {
+      erreur = result.current.enregistrerVenteJour('P01', 99);
+    });
+    expect(erreur).toMatch(/Vente impossible : vous n'avez que 4 en stock\./);
+    expect(result.current.stockDe('P01')).toBe(4);
+    expect(result.current.etat.ventesJour).toHaveLength(0);
+    expect(result.current.etat.file.find((a) => a.type === 'daily_sale')).toBeUndefined();
+  });
+
+  test('vente de 0 ou produit inconnu : refusée', () => {
+    const { result } = renderHook(() => useMagasin());
+    let erreur: string | undefined;
+    act(() => {
+      erreur = result.current.enregistrerVenteJour('P01', 0);
+    });
+    expect(erreur).toMatch(/supérieure à 0/);
+    act(() => {
+      erreur = result.current.enregistrerVenteJour('P99', 1);
+    });
+    expect(erreur).toMatch(/introuvable/);
+  });
+});
+
+describe('v0.4.0 : comptage (magasin local + charge stock_count)', () => {
+  test('comptage : stock fixé aux quantités comptées, écart tracé, charge stock_count', () => {
+    const { result } = renderHook(() => useMagasin());
+    let erreur: string | undefined;
+    act(() => {
+      // P01 : attendu 4, compté 3 (écart −1) ; P02 : attendu 2, compté 2 (conforme).
+      erreur = result.current.enregistrerComptage([
+        { produitId: 'P01', quantiteComptee: 3 },
+        { produitId: 'P02', quantiteComptee: 2 },
+      ]);
+    });
+    expect(erreur).toBeUndefined();
+    expect(result.current.stockDe('P01')).toBe(3);
+    expect(result.current.stockDe('P02')).toBe(2);
+    // Seule la ligne avec écart trace un mouvement « compte / comptage ».
+    const ecarts = result.current.etat.mouvements.filter((m) => m.type === 'compte' && m.motif === 'comptage');
+    expect(ecarts).toHaveLength(1);
+    expect(ecarts[0]).toMatchObject({ produitId: 'P01', quantite: 3 });
+    expect(
+      result.current.etat.mouvements.filter((m) => m.type === 'compte' && m.produitId === 'P02'),
+    ).toHaveLength(0);
+    const action = result.current.etat.file.find((a) => a.type === 'stock_count');
+    expect(action?.charge).toEqual({
+      boutiqueId: 'B104',
+      lignes: [
+        { produitId: 'P01', quantiteComptee: 3 },
+        { produitId: 'P02', quantiteComptee: 2 },
+      ],
+      jour: jourISO(),
+    });
+    expect(action?.resume).toMatch(/comptage : attendu 4, compté 3/);
+  });
+
+  test('comptage avec quantité négative : refusé, stock inchangé', () => {
+    const { result } = renderHook(() => useMagasin());
+    let erreur: string | undefined;
+    act(() => {
+      erreur = result.current.enregistrerComptage([{ produitId: 'P01', quantiteComptee: -1 }]);
+    });
+    expect(erreur).toMatch(/0 ou plus/);
+    expect(result.current.stockDe('P01')).toBe(4);
+  });
+});
+
+describe('v0.4.0 : ajustements de stock (magasin local + charge stock_adjust)', () => {
+  test('casse sans motif : refusée ; avec motif : stock décrémenté, charge CASSE', () => {
+    const { result } = renderHook(() => useMagasin());
+    let erreur: string | undefined;
+    act(() => {
+      erreur = result.current.enregistrerAjustementStock('P01', 'casse', 1, '');
+    });
+    expect(erreur).toMatch(/motif.*obligatoire/i);
+    expect(result.current.stockDe('P01')).toBe(4);
+    expect(result.current.etat.file.find((a) => a.type === 'stock_adjust')).toBeUndefined();
+    act(() => {
+      erreur = result.current.enregistrerAjustementStock('P01', 'casse', 1, 'Carton tombé');
+    });
+    expect(erreur).toBeUndefined();
+    expect(result.current.stockDe('P01')).toBe(3);
+    const mouvement = result.current.etat.mouvements.find((m) => m.produitId === 'P01' && m.motif === 'casse');
+    expect(mouvement).toMatchObject({ type: 'sortie', quantite: 1 });
+    const action = result.current.etat.file.find((a) => a.type === 'stock_adjust');
+    expect(action?.charge).toEqual({
+      boutiqueId: 'B104',
+      produitId: 'P01',
+      type: 'CASSE',
+      quantite: 1,
+      motif: 'Carton tombé',
+    });
+  });
+
+  test('périmé au-dessus du stock : refusé ; réception : stock augmenté, charge RECEPTION', () => {
+    const { result } = renderHook(() => useMagasin());
+    let erreur: string | undefined;
+    act(() => {
+      erreur = result.current.enregistrerAjustementStock('P01', 'perime', 99, 'Lot périmé');
+    });
+    expect(erreur).toMatch(/vous n'avez que 4 en stock/);
+    act(() => {
+      erreur = result.current.enregistrerAjustementStock('P01', 'reception', 2, '');
+    });
+    expect(erreur).toBeUndefined();
+    expect(result.current.stockDe('P01')).toBe(6);
+    const action = result.current.etat.file.find((a) => a.type === 'stock_adjust');
+    expect(action?.charge).toMatchObject({ produitId: 'P01', type: 'RECEPTION', quantite: 2 });
+    expect(action?.charge).not.toHaveProperty('motif');
+  });
+});
+
+describe('v0.4.0 : helper partagé inventaireBoutique (boutiquier = admin)', () => {
+  test('B104 : jours restants et quantité suggérée reprennent la formule B21 (ventes 14 j)', () => {
+    const { result } = renderHook(() => useMagasin());
+    const inv = inventaireBoutique('B104', result.current.etat.stocks, result.current.etat.ventesJour);
+    expect(inv.nbProduits).toBe(16);
+    // Riz Gambiaka : 14 ventes / 14 j = 1 par jour, stock 4 → 4 jours, suggéré 7 − 4 = 3.
+    const riz = inv.lignes.find((l) => l.produitId === 'P01')!;
+    expect(riz.quantite).toBe(4);
+    expect(riz.joursRestants).toBe(4);
+    expect(riz.quantiteSuggeree).toBe(3);
+    expect(riz.alerte).toBe('ok');
+    // Huile Dinor : stock 2 → 2 jours = ambre, suggéré 5.
+    const huile = inv.lignes.find((l) => l.produitId === 'P02')!;
+    expect(huile.joursRestants).toBe(2);
+    expect(huile.alerte).toBe('ambre');
+    expect(huile.quantiteSuggeree).toBe(5);
+    expect(inv.nbAlertes).toBeGreaterThan(0);
+  });
+
+  test('ventes du jour : le helper compte celles d’aujourd’hui seulement, par produit', () => {
+    const { result } = renderHook(() => useMagasin());
+    act(() => {
+      result.current.enregistrerVenteJour('P01', 2);
+      result.current.enregistrerVenteJour('P02', 1);
+    });
+    const inv = inventaireBoutique('B104', result.current.etat.stocks, result.current.etat.ventesJour);
+    expect(inv.ventesJourTotal).toBe(3);
+    expect(inv.ventesJourParProduit).toEqual({ P01: 2, P02: 1 });
+    expect(inv.lignes.find((l) => l.produitId === 'P01')!.ventesJour).toBe(2);
+    // Une vente datée d'hier ne compte pas dans les ventes du jour.
+    const avecHier = inventaireBoutique('B104', result.current.etat.stocks, [
+      ...result.current.etat.ventesJour,
+      { id: 'VJ-hier', produitId: 'P03', nom: 'Sucre Sukala 50 kg', quantite: 5, date: '2020-01-01', creeLe: '01 janv.' },
+    ]);
+    expect(avecHier.ventesJourTotal).toBe(3);
+  });
+
+  test('repli graine : B105 sans stock vivant utilise les stocks déclarés EXEMPLE', () => {
+    const inv = inventaireBoutique('B105', undefined, [{ produitId: 'P01', quantite: 2 }]);
+    expect(inv.lignes.find((l) => l.produitId === 'P01')!.quantite).toBe(6);
+    expect(inv.ventesJourTotal).toBe(2);
+    expect(inv.ventesJourParProduit).toEqual({ P01: 2 });
+  });
+});
+
+describe('v0.4.0 : écran « Mon inventaire » et tableau de bord admin temps réel', () => {
+  test('Mon inventaire : les 4 sections sont présentes, une vente s’enregistre en 3 gestes', () => {
+    rendreEcran((m) => <MonInventaire magasin={m} nav={navFictive} />);
+    expect(screen.getByText('Mon inventaire')).toBeTruthy();
+    expect(screen.getByText('Ventes du jour')).toBeTruthy();
+    expect(screen.getByText('Mon stock complet')).toBeTruthy();
+    expect(screen.getByText('Comptage')).toBeTruthy();
+    expect(screen.getByText('Ajustement')).toBeTruthy();
+    expect(screen.getByText(/Aucune vente enregistrée aujourd’hui/)).toBeTruthy();
+    // Geste 1 : choisir le produit (photo). Geste 2 : quantité par défaut 1.
+    fireEvent.click(screen.getByRole('button', { name: 'Vendre Riz Gambiaka 50 kg' }));
+    // Geste 3 : confirmer.
+    fireEvent.click(screen.getByRole('button', { name: /Confirmer la vente — 1 Riz Gambiaka 50 kg/ }));
+    expect(screen.getByText(/Vente enregistrée : 1 Riz Gambiaka 50 kg vendu/)).toBeTruthy();
+    expect(magasinCourant!.stockDe('P01')).toBe(3);
+    expect(magasinCourant!.etat.ventesJour).toHaveLength(1);
+  });
+
+  test('Mon inventaire : le comptage affiche l’écart en mots simples et valide tout d’un coup', () => {
+    rendreEcran((m) => <MonInventaire magasin={m} nav={navFictive} />);
+    const champ = screen.getByLabelText('Quantité comptée de Riz Gambiaka 50 kg');
+    fireEvent.change(champ, { target: { value: '3' } });
+    expect(screen.getByText(/attendu 4, compté 3 — il manque 1/)).toBeTruthy();
+    fireEvent.click(screen.getByText('Valider le comptage'));
+    expect(screen.getByText(/Comptage validé : 1 produit\(s\) avec un écart/)).toBeTruthy();
+    expect(magasinCourant!.stockDe('P01')).toBe(3);
+  });
+
+  test('Mon inventaire : l’ajustement casse sans motif est refusé à l’écran', () => {
+    rendreEcran((m) => <MonInventaire magasin={m} nav={navFictive} />);
+    // Type « Casse » par défaut, produit Riz Gambiaka par défaut, quantité 1, motif vide.
+    fireEvent.click(screen.getByText('Enregistrer l’ajustement'));
+    expect(screen.getByRole('alert').textContent).toMatch(/motif.*obligatoire/i);
+    expect(magasinCourant!.stockDe('P01')).toBe(4);
+  });
+
+  test('accueil boutiquier : le bouton « Mon inventaire » navigue vers la vue inventaire', () => {
+    vi.mocked(navFictive.aller).mockClear();
+    rendreEcran((m) => <AccueilBoutiquier magasin={m} nav={navFictive} />);
+    fireEvent.click(screen.getByText('Mon inventaire — stock, ventes du jour, comptage'));
+    expect(navFictive.aller).toHaveBeenCalledWith({ vue: 'inventaire' });
+  });
+
+  test('admin : le tableau de bord montre les ventes du jour de B104 (mêmes chiffres que le boutiquier)', () => {
+    rendreEcran((m) => <AccueilAdmin magasin={m} />);
+    expect(screen.getByText('Stock en temps réel')).toBeTruthy();
+    act(() => {
+      magasinCourant!.enregistrerVenteJour('P01', 2);
+    });
+    // Mêmes chiffres que le helper du boutiquier : 2 vendus aujourd'hui sur B104.
+    const inv = inventaireBoutique('B104', magasinCourant!.etat.stocks, magasinCourant!.etat.ventesJour);
+    expect(inv.ventesJourTotal).toBe(2);
+    expect(screen.getAllByText(/2 produit\(s\) vendu\(s\)/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/2 × Riz Gambiaka 50 kg/).length).toBeGreaterThan(0);
+    // Détail « Voir l’inventaire » : la liste complète par produit.
+    const boutons = screen.getAllByText('Voir l’inventaire');
+    fireEvent.click(boutons[0]);
+    expect(screen.getByText('Masquer l’inventaire')).toBeTruthy();
+  });
+
+  test('admin : l’inventaire tiré du serveur prime sur les stocks déclarés EXEMPLE', () => {
+    rendreEcran((m) => <AccueilAdmin magasin={m} />);
+    act(() => {
+      magasinCourant!.mettreAJour({
+        donneesServeur: {
+          serveurHorodatage: '2026-12-05T10:00:00Z',
+          listePrix: null,
+          prix: [],
+          commandes: [],
+          aEncaisser: {},
+          tournees: [],
+          allocations: [],
+          inventaire: [
+            {
+              boutiqueId: 'B105',
+              stock: { P01: 9, P02: 9 },
+              ventesJour: [{ produitId: 'P01', quantite: 3 }],
+            },
+          ],
+        },
+      });
+    });
+    // B105 : le stock tiré (9) remplace le stock déclaré EXEMPLE (6) — le
+    // résumé des ventes du jour est visible sans ouvrir le détail…
+    expect(screen.getAllByText(/3 × Riz Gambiaka 50 kg/).length).toBeGreaterThan(0);
+    // … et la liste complète par produit apparaît avec « Voir l’inventaire »
+    // (2e bouton : B104 d’abord, B105 ensuite).
+    const boutonsInventaire = screen.getAllByText('Voir l’inventaire');
+    fireEvent.click(boutonsInventaire[1]);
+    expect(screen.getAllByText(/Riz Gambiaka 50 kg — 9/).length).toBeGreaterThan(0);
+  });
+});
+
+describe('v0.4.0 : pull inventaire (tirerDonnees mappe le nouveau champ)', () => {
+  test('tirerDonnees : le pull mappe inventaire (défaut [])', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            serveurHorodatage: '2026-12-05T10:00:00Z',
+            listePrix: null,
+            prix: [],
+            commandes: [],
+            tournees: [],
+            inventaire: [
+              {
+                boutiqueId: 'B105',
+                stock: { P01: 9, P02: 9 },
+                ventesJour: [{ produitId: 'P01', quantite: 3 }],
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+    const donnees = await tirerDonnees({});
+    expect(donnees.inventaire).toHaveLength(1);
+    expect(donnees.inventaire![0]).toEqual({
+      boutiqueId: 'B105',
+      stock: { P01: 9, P02: 9 },
+      ventesJour: [{ produitId: 'P01', quantite: 3 }],
+    });
+  });
+
+  test('tirerDonnees : sans inventaire dans la réponse, le champ vaut []', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            serveurHorodatage: '2026-12-05T10:00:00Z',
+            listePrix: null,
+            prix: [],
+            commandes: [],
+            tournees: [],
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+    const donnees = await tirerDonnees({});
+    expect(donnees.inventaire).toEqual([]);
   });
 });
