@@ -43,6 +43,8 @@ import {
 import { fcfa, formaterDate } from './format';
 import type { SessionMobile } from './api';
 import { contextePour, envoyerUneAction, tirerDonnees, type DonneesServeur } from './sync';
+import { fusionnerAllocationsServeur } from './adminStore';
+import type { Allocation } from '../data/admin';
 
 export { formaterDate };
 
@@ -281,20 +283,52 @@ export function useMagasin() {
         // locales pas encore sur le serveur sont conservées.
         const parId = new Map(tirees.commandes.map((c) => [c.id, c]));
         commandes = [...tirees.commandes, ...commandes.filter((c) => !parId.has(c.id))];
+        // Allocations tirées du serveur (v0.3.0) : ajoutées au store admin
+        // local si absentes, sans jamais écraser les allocations locales.
+        if (tirees.allocations && tirees.allocations.length > 0) {
+          try {
+            const brut = localStorage.getItem('koroboro-boutiki-admin-v1');
+            const adminLu = brut ? (JSON.parse(brut) as { allocations?: Allocation[] }) : {};
+            const locales: Allocation[] = adminLu.allocations ?? [];
+            const fusionnees = fusionnerAllocationsServeur(locales, tirees.allocations);
+            if (fusionnees.length !== locales.length) {
+              localStorage.setItem(
+                'koroboro-boutiki-admin-v1',
+                JSON.stringify({ ...adminLu, allocations: fusionnees }),
+              );
+            }
+          } catch {
+            // Stockage admin illisible : la synchro des commandes continue.
+          }
+        }
       } catch {
         // Tirage en échec : on garde les données locales.
       }
       const synchroReussie = pullOk || (aEnvoyer.length > 0 && !erreur);
-      const maj: EtatLocal = {
-        ...etatRef.current,
-        file,
-        donneesServeur,
-        commandes,
-        derniereSynchro: synchroReussie ? formaterDate(new Date()) : etatRef.current.derniereSynchro,
-        derniereErreurSynchro: erreur,
-      };
-      setEtat(maj);
-      sauver(maj);
+      // Écriture FONCTIONNELLE (v0.3.0) : une synchronisation lancée avant
+      // une action locale ne doit jamais écraser cette action. Les statuts
+      // calculés ici s'appliquent aux actions connues au démarrage de la
+      // synchro ; les actions et commandes ajoutées pendant la synchro sont
+      // conservées telles quelles.
+      const statutsFichier = new Map(file.map((a) => [a.id, a.statut]));
+      const idsCommandesSync = new Set(commandes.map((c) => c.id));
+      setEtat((precedent) => {
+        const maj: EtatLocal = {
+          ...precedent,
+          file: precedent.file.map((a) =>
+            statutsFichier.has(a.id) ? { ...a, statut: statutsFichier.get(a.id)! } : a,
+          ),
+          donneesServeur,
+          commandes: [
+            ...commandes,
+            ...precedent.commandes.filter((c) => !idsCommandesSync.has(c.id)),
+          ],
+          derniereSynchro: synchroReussie ? formaterDate(new Date()) : precedent.derniereSynchro,
+          derniereErreurSynchro: erreur,
+        };
+        sauver(maj);
+        return maj;
+      });
       return synchroReussie;
     } finally {
       synchroEnCours.current = false;
@@ -324,7 +358,7 @@ export function useMagasin() {
         session,
         role,
         boutiqueId: session.boutiqueId ?? e.boutiqueId,
-        telephone: session.telephone.replace(/^\+223/, ''),
+        telephone: (session.telephone ?? '').replace(/^\+223/, ''),
         modeDemo: false,
       };
       sauver(maj);

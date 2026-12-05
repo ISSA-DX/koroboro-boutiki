@@ -87,6 +87,18 @@ export interface PrixServeur {
   prixAchat?: number;
 }
 
+export interface AllocationServeur {
+  id: string;
+  boutiqueId: string;
+  boutiqueNom: string;
+  quartier: string;
+  lignes: { produitId: string; nom: string; quantite: number }[];
+  jour: string;
+  livreur: string;
+  grossiste: string;
+  statut: string;
+}
+
 export interface DonneesServeur {
   serveurHorodatage: string;
   listePrix: { id: string; label: string; valideDu: string; valideAu: string; publieLe: string } | null;
@@ -95,6 +107,8 @@ export interface DonneesServeur {
   /** Montants à encaisser par commande (0 si déjà payée en mobile money). */
   aEncaisser: Record<string, number>;
   tournees: unknown[];
+  /** Allocations décidées par l'admin (v0.3.0). */
+  allocations: AllocationServeur[];
 }
 
 function moyenServeurVersMobile(moyen: string): MoyenPaiement {
@@ -152,6 +166,7 @@ export async function tirerDonnees(ctx: ContexteAppel): Promise<DonneesServeur> 
     prix: PrixServeur[];
     commandes: CommandeServeur[];
     tournees: unknown[];
+    allocations?: AllocationServeur[];
   }>('/sync/pull', { ctx });
   const aEncaisser: Record<string, number> = {};
   for (const c of r.commandes) {
@@ -164,5 +179,6 @@ export async function tirerDonnees(ctx: ContexteAppel): Promise<DonneesServeur> 
     commandes: r.commandes.map(commandeServeurVersMobile),
     aEncaisser,
     tournees: r.tournees,
+    allocations: r.allocations ?? [],
   };
 }

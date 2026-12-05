@@ -17,6 +17,8 @@ export type RoleServeur = 'BOUTIQUIER' | 'ADMIN' | 'LIVREUR' | 'ANIMATEUR';
 export interface SessionMobile {
   token: string;
   telephone: string;
+  /** E-mail de la session quand la connexion s'est faite par e-mail (v0.3.0). */
+  email?: string;
   role: RoleServeur;
   nom: string;
   boutiqueId: string | null;

@@ -13,7 +13,8 @@ import { useState } from 'react';
 import type { Commande, StatutCommande, Visite } from '../data/seed';
 import { LISTE_PRIX, PRODUITS } from '../data/seed';
 import type { Cout, Litige, PublicationPrix } from '../data/admin';
-import { COMMANDES_ADMIN_GRAINE, COUTS_EXEMPLE, JOURNAL_PRIX_GRAINE, LITIGES_GRAINE } from '../data/admin';
+import type { Allocation } from '../data/admin';
+import { ALLOCATIONS_GRAINE, COMMANDES_ADMIN_GRAINE, COUTS_EXEMPLE, JOURNAL_PRIX_GRAINE, LITIGES_GRAINE } from '../data/admin';
 
 export interface ArretTournee {
   commandeId: string;
@@ -64,6 +65,10 @@ export interface EtatAdmin {
   litiges: Litige[];
   /** Notifications admin marquées comme lues (par id). */
   notifsLues: string[];
+  /** Allocations de produits décidées par l'admin (v0.3.0). */
+  allocations: Allocation[];
+  /** Prochain numéro d'allocation (AL-2, AL-3…). */
+  prochaineAllocation: number;
 }
 
 const CLE = 'koroboro-boutiki-admin-v1';
@@ -96,6 +101,8 @@ function etatInitial(): EtatAdmin {
     couts: COUTS_EXEMPLE,
     litiges: LITIGES_GRAINE,
     notifsLues: [],
+    allocations: ALLOCATIONS_GRAINE,
+    prochaineAllocation: 2,
   };
 }
 
@@ -123,6 +130,8 @@ function charger(): EtatAdmin {
       couts: lu.couts ?? base.couts,
       litiges: lu.litiges ?? base.litiges,
       notifsLues: lu.notifsLues ?? [],
+      allocations: lu.allocations ?? base.allocations,
+      prochaineAllocation: lu.prochaineAllocation ?? base.prochaineAllocation,
     };
   } catch {
     return etatInitial();
@@ -181,11 +190,58 @@ export function useAdmin() {
     });
   }
 
+  function creerAllocation(allocation: Allocation) {
+    setEtat((e) => {
+      const maj: EtatAdmin = { ...e, allocations: [allocation, ...e.allocations] };
+      sauver(maj);
+      return maj;
+    });
+  }
+
+  function changerStatutAllocation(id: string, statut: Allocation['statut']) {
+    setEtat((e) => {
+      const maj: EtatAdmin = {
+        ...e,
+        allocations: e.allocations.map((a) => (a.id === id ? { ...a, statut } : a)),
+      };
+      sauver(maj);
+      return maj;
+    });
+  }
+
   function reinitialiserDonneesAdmin() {
     const frais = etatInitial();
     setEtat(frais);
     sauver(frais);
   }
 
-  return { etat, mettreAJour, reinitialiserDonneesAdmin };
+  return { etat, mettreAJour, reinitialiserDonneesAdmin, creerAllocation, changerStatutAllocation };
+}
+
+/** Fusion pure : ajoute les allocations tirées du serveur qui ne sont pas
+ *  déjà présentes localement ; les allocations locales ne sont jamais
+ *  écrasées. Utilisée par la synchronisation (lib/store.ts). */
+export function fusionnerAllocationsServeur(
+  locales: Allocation[],
+  serveur: { id: string; boutiqueId: string; boutiqueNom: string; quartier: string; lignes: { produitId: string; nom: string; quantite: number }[]; jour: string; livreur: string; grossiste: string; statut: string }[],
+): Allocation[] {
+  const ids = new Set(locales.map((a) => a.id));
+  const statutValide = (s: string): Allocation['statut'] =>
+    s === 'en_tournee' || s === 'livree' || s === 'annulee' ? (s as Allocation['statut']) : 'prevue';
+  const nouvelles: Allocation[] = serveur
+    .filter((a) => !ids.has(a.id))
+    .map((a) => ({
+      id: a.id,
+      boutiqueId: a.boutiqueId,
+      boutiqueNom: a.boutiqueNom,
+      quartier: a.quartier,
+      lignes: a.lignes,
+      jour: a.jour,
+      livreur: a.livreur,
+      grossiste: a.grossiste,
+      statut: statutValide(a.statut),
+      creeLe: 'Tirée du serveur',
+      creePar: 'Admin (serveur)',
+    }));
+  return [...locales, ...nouvelles];
 }

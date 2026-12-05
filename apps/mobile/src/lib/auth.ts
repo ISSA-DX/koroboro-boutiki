@@ -35,7 +35,33 @@ export async function demanderCode(telephone: string): Promise<ReponseDemandeCod
   });
 }
 
-/** Étape 2 : vérifier le code et ouvrir une session. */
+/** Étape 1 (e-mail) : demander un code pour cet e-mail. */
+export async function demanderCodeEmail(email: string): Promise<ReponseDemandeCode> {
+  return appelApi<ReponseDemandeCode>('/auth/demander-code', {
+    methode: 'POST',
+    corps: { email },
+  });
+}
+
+/** Étape 2 (e-mail) : vérifier le code et ouvrir une session. */
+export async function verifierCodeEmail(email: string, code: string): Promise<SessionMobile> {
+  const r = await appelApi<ReponseVerification>('/auth/verifier-code', {
+    methode: 'POST',
+    corps: { email, code },
+  });
+  if (!r || typeof r.token !== 'string' || !r.role) {
+    throw new ErreurApi(0, 'Serveur injoignable — vérifiez votre connexion internet.');
+  }
+  return {
+    token: r.token,
+    telephone: '',
+    email,
+    role: r.role,
+    nom: r.nom,
+    boutiqueId: r.boutiqueId,
+    quartier: r.quartier,
+  };
+}
 export async function verifierCode(telephone: string, code: string): Promise<SessionMobile> {
   const r = await appelApi<ReponseVerification>('/auth/verifier-code', {
     methode: 'POST',
