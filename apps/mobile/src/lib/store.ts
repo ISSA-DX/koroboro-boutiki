@@ -28,6 +28,7 @@ import type {
   Role,
   SignalementLivreur,
   TypeMouvement,
+  VenteJourLocal,
   Visite,
 } from '../data/seed';
 import {
@@ -39,6 +40,7 @@ import {
   NOTIFICATIONS_GRAINE,
   PRODUITS,
   VISITES_GRAINE,
+  jourISO,
 } from '../data/seed';
 import { fcfa, formaterDate } from './format';
 import type { SessionMobile } from './api';
@@ -77,6 +79,10 @@ export interface EtatLocal {
   /** Stock constaté par produit (quantités, jamais de montants). */
   stocks: Record<string, number>;
   mouvements: MouvementStock[];
+  /** Ventes du jour enregistrées par le boutiquier (v0.4.0) — la plus
+   *  récente d'abord, 200 au maximum. Sert à « Mon inventaire » et au
+   *  tableau de bord admin (même helper, mêmes chiffres). */
+  ventesJour: VenteJourLocal[];
   notifications: NotificationBoutiquier[];
   ecartsReception: EcartReception[];
   /* --- Écrans métier livreur / animateur (phase 2) -------------------------
@@ -141,6 +147,7 @@ function etatInitial(): EtatLocal {
     reorderCount: 0,
     stocks,
     mouvements: MOUVEMENTS_GRAINE,
+    ventesJour: [],
     notifications: NOTIFICATIONS_GRAINE,
     ecartsReception: [],
     diagnostics: [],
@@ -176,6 +183,7 @@ function charger(): EtatLocal {
       nextOrderSeq: Math.max(lu.nextOrderSeq ?? 150, 150),
       file: lu.file ?? [],
       mouvements: lu.mouvements ?? MOUVEMENTS_GRAINE,
+      ventesJour: lu.ventesJour ?? [],
       notifications: lu.notifications ?? NOTIFICATIONS_GRAINE,
       journalCredit: lu.journalCredit ?? JOURNAL_CREDIT_GRAINE,
       diagnostics: lu.diagnostics ?? [],
@@ -475,6 +483,180 @@ export function useMagasin() {
   }
 
   /**
+   * Enregistre une vente du jour (v0.4.0) : décrémente le stock, note la
+   * vente du jour, trace un mouvement « sortie / vente » (B23 reste
+   * cohérent) et met en file une action 'daily_sale' pour le serveur
+   * (docs/SYNC.md). Renvoie un message d'erreur, ou undefined si tout va bien.
+   */
+  function enregistrerVenteJour(produitId: string, quantite: number): string | undefined {
+    const produit = PRODUITS.find((p) => p.id === produitId);
+    if (!produit) return 'Produit introuvable.';
+    if (!Number.isInteger(quantite) || quantite <= 0) return 'Écrivez une quantité entière supérieure à 0.';
+    const stockActuel = stockDe(produitId);
+    if (quantite > stockActuel) {
+      return `Vente impossible : vous n'avez que ${stockActuel} en stock.`;
+    }
+    const aujourdHui = jourISO();
+    const vente: VenteJourLocal = {
+      id: 'VJ' + Date.now().toString(36),
+      produitId,
+      nom: produit.nom,
+      quantite,
+      date: aujourdHui,
+      creeLe: formaterDate(new Date()),
+    };
+    const mouvement: MouvementStock = {
+      id: 'M' + Date.now().toString(36),
+      produitId,
+      nom: produit.nom,
+      type: 'sortie',
+      quantite,
+      motif: 'vente',
+      date: formaterDate(new Date()),
+      auteur: 'Moi',
+    };
+    const stocks = { ...etatRef.current.stocks, [produitId]: stockActuel - quantite };
+    setEtat((e) => {
+      const maj: EtatLocal = {
+        ...e,
+        stocks,
+        ventesJour: [vente, ...e.ventesJour].slice(0, 200),
+        mouvements: [mouvement, ...e.mouvements].slice(0, 200),
+      };
+      sauver(maj);
+      return maj;
+    });
+    enregistrerAction('daily_sale', `Vente du jour : ${produit.nom} — ${quantite} vendu(s)`, {
+      boutiqueId: etatRef.current.boutiqueId,
+      produitId,
+      quantite,
+      jour: aujourdHui,
+    });
+    return undefined;
+  }
+
+  /**
+   * Enregistre un comptage complet (v0.4.0) : le stock devient la quantité
+   * comptée pour chaque ligne. Seules les lignes avec un écart tracent un
+   * mouvement « compte / comptage » (ex. « comptage : attendu 5, compté 4 »).
+   * Une seule action 'stock_count' part au serveur (docs/SYNC.md).
+   * Renvoie un message d'erreur, ou undefined si tout va bien.
+   */
+  function enregistrerComptage(
+    lignes: { produitId: string; quantiteComptee: number }[],
+  ): string | undefined {
+    for (const l of lignes) {
+      const produit = PRODUITS.find((p) => p.id === l.produitId);
+      if (!produit) return 'Produit introuvable.';
+      if (!Number.isInteger(l.quantiteComptee) || l.quantiteComptee < 0) {
+        return 'Écrivez une quantité comptée entière de 0 ou plus.';
+      }
+    }
+    const aujourdHui = jourISO();
+    const date = formaterDate(new Date());
+    const stocks = { ...etatRef.current.stocks };
+    const mouvements: MouvementStock[] = [];
+    const resumes: string[] = [];
+    for (const l of lignes) {
+      const produit = PRODUITS.find((p) => p.id === l.produitId)!;
+      const attendu = stockDe(l.produitId);
+      stocks[l.produitId] = l.quantiteComptee;
+      const ecart = l.quantiteComptee - attendu;
+      if (ecart !== 0) {
+        mouvements.push({
+          id: 'M' + Date.now().toString(36) + l.produitId,
+          produitId: l.produitId,
+          nom: produit.nom,
+          type: 'compte',
+          quantite: l.quantiteComptee,
+          motif: 'comptage',
+          date,
+          auteur: 'Moi',
+        });
+        resumes.push(
+          `${produit.nom} : comptage : attendu ${attendu}, compté ${l.quantiteComptee} — ${ecart > 0 ? `il y en a ${ecart} de plus` : `il manque ${-ecart}`}`,
+        );
+      }
+    }
+    setEtat((e) => {
+      const maj: EtatLocal = { ...e, stocks, mouvements: [...mouvements, ...e.mouvements].slice(0, 200) };
+      sauver(maj);
+      return maj;
+    });
+    enregistrerAction(
+      'stock_count',
+      resumes.length > 0
+        ? `Comptage du ${aujourdHui} — ${resumes.join(' ; ')}`
+        : `Comptage du ${aujourdHui} — aucun écart, stock confirmé`,
+      {
+        boutiqueId: etatRef.current.boutiqueId,
+        lignes: lignes.map((l) => ({ produitId: l.produitId, quantiteComptee: l.quantiteComptee })),
+        jour: aujourdHui,
+      },
+    );
+    return undefined;
+  }
+
+  /**
+   * Enregistre un ajustement de stock (v0.4.0) : casse / périmé (sortie),
+   * réception / achat ailleurs (entrée). Le motif écrit est obligatoire
+   * pour la casse et le périmé. Met en file une action 'stock_adjust'
+   * (docs/SYNC.md). Renvoie un message d'erreur, ou undefined si tout va bien.
+   */
+  function enregistrerAjustementStock(
+    produitId: string,
+    type: 'casse' | 'perime' | 'reception' | 'achat',
+    quantite: number,
+    motif: string,
+  ): string | undefined {
+    const produit = PRODUITS.find((p) => p.id === produitId);
+    if (!produit) return 'Produit introuvable.';
+    if (!Number.isInteger(quantite) || quantite <= 0) return 'Écrivez une quantité entière supérieure à 0.';
+    const motifPropre = (motif ?? '').trim();
+    if ((type === 'casse' || type === 'perime') && motifPropre === '') {
+      return 'Écrivez le motif : il est obligatoire pour une casse ou un produit périmé.';
+    }
+    const stockActuel = stockDe(produitId);
+    if ((type === 'casse' || type === 'perime') && quantite > stockActuel) {
+      return `Ajustement impossible : vous n'avez que ${stockActuel} en stock.`;
+    }
+    const typeServeur = type === 'casse' ? 'CASSE' : type === 'perime' ? 'PERIME' : type === 'reception' ? 'RECEPTION' : 'ACHAT_AILLEURS';
+    const motifMouvement: MotifMouvement =
+      type === 'casse' ? 'casse' : type === 'perime' ? 'périmé' : type === 'reception' ? 'réception' : 'achat ailleurs';
+    const libelle = type === 'casse' ? 'Casse' : type === 'perime' ? 'Périmé' : type === 'reception' ? 'Réception' : 'Achat ailleurs';
+    const mouvement: MouvementStock = {
+      id: 'M' + Date.now().toString(36),
+      produitId,
+      nom: produit.nom,
+      type: type === 'casse' || type === 'perime' ? 'sortie' : 'entree',
+      quantite,
+      motif: motifMouvement,
+      date: formaterDate(new Date()),
+      auteur: 'Moi',
+    };
+    const stocks = { ...etatRef.current.stocks };
+    stocks[produitId] =
+      type === 'casse' || type === 'perime' ? stockActuel - quantite : stockActuel + quantite;
+    setEtat((e) => {
+      const maj: EtatLocal = { ...e, stocks, mouvements: [mouvement, ...e.mouvements].slice(0, 200) };
+      sauver(maj);
+      return maj;
+    });
+    enregistrerAction(
+      'stock_adjust',
+      `Ajustement de stock : ${produit.nom} — ${libelle} ${quantite}${motifPropre ? ` (${motifPropre})` : ''}`,
+      {
+        boutiqueId: etatRef.current.boutiqueId,
+        produitId,
+        type: typeServeur,
+        quantite,
+        ...(motifPropre ? { motif: motifPropre } : {}),
+      },
+    );
+    return undefined;
+  }
+
+  /**
    * Applique une réception détaillée (B26) : seul le conforme entre en
    * stock, les écarts (abîmé / manquant) sont tracés. Renvoie un message
    * d'erreur, ou undefined si tout va bien. La réception part aussi au
@@ -623,6 +805,9 @@ export function useMagasin() {
     notificationsNonLues,
     marquerNotificationsLues,
     enregistrerMouvement,
+    enregistrerVenteJour,
+    enregistrerComptage,
+    enregistrerAjustementStock,
     appliquerReception,
     ajouterCommande,
     reinitialiserDonneesExemple,

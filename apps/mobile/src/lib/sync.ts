@@ -99,6 +99,12 @@ export interface AllocationServeur {
   statut: string;
 }
 
+export interface InventaireServeur {
+  boutiqueId: string;
+  stock: Record<string, number>;
+  ventesJour: { produitId: string; quantite: number }[];
+}
+
 export interface DonneesServeur {
   serveurHorodatage: string;
   listePrix: { id: string; label: string; valideDu: string; valideAu: string; publieLe: string } | null;
@@ -109,6 +115,9 @@ export interface DonneesServeur {
   tournees: unknown[];
   /** Allocations décidées par l'admin (v0.3.0). */
   allocations: AllocationServeur[];
+  /** Inventaire temps réel par boutique (v0.4.0) : stock + ventes du jour.
+   *  Admin : toutes les boutiques ; boutiquier : la sienne seulement. */
+  inventaire?: InventaireServeur[];
 }
 
 function moyenServeurVersMobile(moyen: string): MoyenPaiement {
@@ -167,6 +176,7 @@ export async function tirerDonnees(ctx: ContexteAppel): Promise<DonneesServeur> 
     commandes: CommandeServeur[];
     tournees: unknown[];
     allocations?: AllocationServeur[];
+    inventaire?: InventaireServeur[];
   }>('/sync/pull', { ctx });
   const aEncaisser: Record<string, number> = {};
   for (const c of r.commandes) {
@@ -180,5 +190,10 @@ export async function tirerDonnees(ctx: ContexteAppel): Promise<DonneesServeur> 
     aEncaisser,
     tournees: r.tournees,
     allocations: r.allocations ?? [],
+    inventaire: (r.inventaire ?? []).map((inv) => ({
+      boutiqueId: inv.boutiqueId,
+      stock: inv.stock ?? {},
+      ventesJour: (inv.ventesJour ?? []).map((v) => ({ produitId: v.produitId, quantite: v.quantite })),
+    })),
   };
 }
