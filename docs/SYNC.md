@@ -57,6 +57,9 @@ GET /api/sync/etat ──────────► tournées, horodatage serve
 | `livraison` | Tournée (L01) | `{commandeId, moyen?, montantEncaisse?, motifEcart?}` | Commande/livraison LIVREE ; montant encaissé = 0 si déjà payée en mobile money ; écart sans motif → 422 |
 | `visite` | Visites (N02/N03) | `{visiteId}` | Visite marquée FAITE |
 | `allocation` | Admin — tableau de bord (v0.3.0) | `{allocationId?, boutiqueId, lignes: [{produitId, quantite}], jour, livreur, grossiste?}` | Crée une `Allocation` (statut PREVUE) ; **admin seul** (autre rôle → 403) ; boutique inconnue → 404 ; lignes vides ou quantité ≤ 0 → 400. Idempotence par `idempotenceKey` (même clé → résultat stocké, `dejaExistante: true`, aucune seconde ligne). `allocationId` (si fourni, sinon cuid) devient l'id de l'allocation. |
+| `daily_sale` | Inventaire (v0.4.0) | `{boutiqueId, produitId, quantite, jour: "AAAA-MM-JJ"}` | Crée une `VenteJour` + un `MouvementStock` VENTE (quantités seulement, jamais de montants) ; **boutiquier (sa boutique) ou admin** (autre rôle → 403, autre boutique → 403) ; boutique/produit inconnu → 404 ; quantité ≤ 0 ou jour mal formé → 400 ; **stock insuffisant → 409, rien n'est stocké, action retentable**. Renvoie `{venteJourId, mouvementId, stockRestant}`. |
+| `stock_count` | Inventaire (v0.4.0) | `{boutiqueId, lignes: [{produitId, quantiteComptee}], jour?: "AAAA-MM-JJ"}` | Crée un `Comptage` (lignes en JSON, jour = aujourd'hui par défaut, auteur = nom de session) + un `MouvementStock` COMPTAGE par ligne dont l'écart ≠ 0 (voir « Convention COMPTAGE » ci-dessous) ; mêmes rôles que `daily_sale` ; lignes vides → 400 ; quantité comptée < 0 → 400. Une ligne sans écart ne crée aucun mouvement. |
+| `stock_adjust` | Inventaire (v0.4.0) | `{boutiqueId, produitId, type: "CASSE"\|"PERIME"\|"RECEPTION"\|"ACHAT_AILLEURS", quantite, motif?}` | Crée un `MouvementStock` du type indiqué ; mêmes rôles que `daily_sale` ; type hors liste ou quantité ≤ 0 → 400 ; **CASSE ou PERIME sans motif → 422** (même règle que l'écart d'encaissement sans motif, action `livraison`). |
 | `paiement` | Choix du paiement (B09) | — (locale seulement) | Aucune : le paiement passe par POST /api/paiements/initier |
 
 **Actions sans charge utile** : elles restent locales et passent
@@ -73,13 +76,36 @@ Pour un diagnostic, `produitsManquants` porte les 5 manques N04
 sont pas des références du catalogue (le serveur stocke ce champ
 tel quel, en JSON).
 
+### Convention COMPTAGE (v0.4.0) — « mise à jour », pas écart
+
+Le stock se dérive du journal `MouvementStock`, jamais d'une table de
+stock (`server/src/lib/stock.ts`, `calculerStocks`) :
+
+- `RECEPTION`, `ACHAT_AILLEURS` : entrée (+quantité) ;
+- `VENTE`, `PERIME`, `CASSE` : sortie (−quantité) ;
+- `COMPTAGE` : **mise à jour** — le mouvement porte la quantité
+  **comptée** (pas l'écart) et le stock du produit est **remplacé** par
+  cette quantité à ce moment du journal ; le motif précise
+  `comptage : attendu X, compté Y`.
+
+C'est la convention déjà appliquée côté mobile
+(`apps/mobile/src/lib/store.ts`, `enregistrerMouvement` : le mode
+« compte » remplace le stock local par la quantité saisie et envoie
+`{type: 'COMPTAGE', quantite}` avec la quantité comptée). L'action
+`stock_count` ne crée donc de mouvement que pour les lignes dont la
+quantité comptée diffère du stock attendu — une ligne sans écart ne
+crée aucun mouvement, et le stock dérivé après le comptage vaut
+exactement la quantité comptée.
+
 ## 4. Endpoints
 
 | Méthode | Route | Rôle | Description |
 |---|---|---|---|
 | POST | `/api/sync` | tous | Une action de la file (`{idempotenceKey, type, payload}`) → `{statut: 'ok'\|'erreur', message, dejaExistante?}` |
 | GET | `/api/sync/etat` | tous | Horodatage serveur, liste de prix en vigueur, dernière commande, nombre de commandes |
-| GET | `/api/sync/pull` | tous | Prix publiés, commandes visibles pour le rôle, tournées (livreur/admin), **allocations visibles pour le rôle (v0.3.0)**, horodatage serveur |
+| GET | `/api/sync/pull` | tous | Prix publiés, commandes visibles pour le rôle, tournées (livreur/admin), **allocations visibles pour le rôle (v0.3.0)**, **inventaire visible pour le rôle (v0.4.0)**, horodatage serveur |
+| GET | `/api/inventaire/:boutiqueId` | boutiquier (sa boutique), admin | Inventaire d'une boutique (v0.4.0) : stock par produit, jours restants, quantité suggérée, alertes, ventes du jour, 20 derniers mouvements — voir §7 |
+| GET | `/api/inventaire` | admin seul | Résumé d'inventaire par boutique (v0.4.0) : ruptures, alertes, ventes du jour, stock total — voir §7 |
 
 ### Allocations dans le pull (v0.3.0)
 
@@ -115,9 +141,11 @@ en-têtes `X-Koroboro-*` en développement seulement (voir `docs/AUTH.md`).
   renvoie `/api` vers `http://localhost:3001`. En production (APK
   Capacitor), définir `VITE_API_URL` vers l'URL du serveur déployé
   (ex. `https://api.koroboro-boutiki.ml`) avant `npm run build`.
-- **Base de données** : SQLite en développement ; PostgreSQL prévu en
-  production (CDC §7.5) — la table `ActionSync` (clé primaire
-  `idempotenceKey`) y fonctionne à l'identique.
+- **Base de données** : **PostgreSQL depuis la v0.4.0** (voir
+  `docs/POSTGRES.md` — développement local, tests, et hébergement à
+  décider par Issa). SQLite n'était utilisé qu'en développement
+  jusqu'à la v0.3.0 ; la table `ActionSync` (clé primaire
+  `idempotenceKey`) fonctionne à l'identique sur PostgreSQL.
 - **Concurrence** : deux téléphones peuvent synchroniser la même
   boutique ; l'idempotence protège des doublons, mais pas des
   conflits de contenu (dernier arrivé gagne pour les mouvements de
@@ -131,4 +159,58 @@ clé deux fois → une seule commande), écart d'encaissement avec/sans
 motif, pull (prix + commandes + horodatage), allocation admin
 (création, idempotence, refus non-admin, charge invalide) et pull des
 allocations par rôle, connexion par e-mail (admin e-mail uniquement,
-boutiquier téléphone ou e-mail).
+boutiquier téléphone ou e-mail), et depuis la v0.4.0 : ventes du jour
+(création + idempotence + stock insuffisant → 409), comptage (écart →
+mouvement COMPTAGE, sans écart → aucun mouvement), ajustement de stock
+(CASSE sans motif → 422, rôle livreur refusé), inventaire par boutique
+et résumé admin, et `inventaire` dans le pull par rôle. Les tests
+tournent sur PostgreSQL (base temporaire par processus, voir
+`docs/POSTGRES.md` §2).
+
+## 7. Inventaire (v0.4.0)
+
+`GET /api/inventaire/:boutiqueId` — **boutiquier (sa boutique
+seulement, autre boutique → 403) ou admin** (livreur/animateur → 403) :
+
+```json
+{
+  "boutiqueId": "B104",
+  "jour": "2026-12-05",
+  "stock": [
+    { "produitId": "P01", "nom": "Riz Gambiaka 50 kg", "image": "…", "quantite": 8, "joursRestants": 4, "quantiteSuggeree": 6, "alerte": "vert" }
+  ],
+  "ventesJour": [{ "produitId": "P01", "nom": "Riz Gambiaka 50 kg", "quantite": 2 }],
+  "totalVentesJour": 2,
+  "mouvements": [ /* 20 derniers MouvementStock, plus récents d'abord */ ]
+}
+```
+
+Calcul (valeurs **EXEMPLE** — DECISIONS.md D2, à confirmer par Issa) :
+
+- `joursRestants` = stock / (ventes VENTE des 14 derniers jours / 14) ;
+  `null` quand il n'y a aucune consommation sur 14 jours ;
+- `quantiteSuggeree` = max(0, arrondi-sup(conso moyenne × 7 − stock)) ;
+- `alerte` : `rupture` si quantité 0, `rouge` si ≤ 1 jour restant,
+  `ambre` si ≤ 3 jours, sinon `vert`.
+
+`GET /api/inventaire` — **admin seul** : un résumé par boutique
+(`{boutiqueId, nom, quartier, produitsEnRupture, produitsAAlerte,
+ventesJourTotal, stockTotal}`).
+
+### Inventaire dans le pull (v0.4.0)
+
+`GET /api/sync/pull` renvoie en plus `inventaire` : un élément par
+boutique visible — **ADMIN** : toutes ; **LIVREUR** : toutes (il les
+livre) ; **BOUTIQUIER** : sa boutique seulement ; **ANIMATEUR** : les
+boutiques de son quartier :
+
+```json
+{
+  "boutiqueId": "B104",
+  "stock": { "P01": 8, "P02": 3 },
+  "ventesJour": [{ "produitId": "P01", "quantite": 2 }]
+}
+```
+
+Le `stock` est dérivé des mouvements (même convention COMPTAGE que
+ci-dessus) et `ventesJour` porte les ventes du jour (table `VenteJour`).
