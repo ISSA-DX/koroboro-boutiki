@@ -1,0 +1,31 @@
+# ---------------------------------------------------------------------------
+# Koroboro Boutiki — base PostgreSQL locale (développement seulement)
+# ---------------------------------------------------------------------------
+# Démarrage :  docker compose up -d
+# Arrêt :      docker compose down   (les données survivent : volume nommé)
+# Les identifiants ci-dessous sont des valeurs DE DÉVELOPPEMENT LOCAL
+# uniquement (base locale, mot de passe local) — jamais en production.
+# La base de test (koroboro_test) est créée par `npm test`, pas ici.
+# ---------------------------------------------------------------------------
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: koroboro-postgres
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: koroboro
+      POSTGRES_PASSWORD: koroboro
+      POSTGRES_DB: koroboro_dev
+    volumes:
+      - koroboro-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U koroboro -d koroboro_dev"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  koroboro-postgres-data:
