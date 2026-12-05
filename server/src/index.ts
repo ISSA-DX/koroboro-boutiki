@@ -1,0 +1,969 @@
+// ---------------------------------------------------------------------------
+// Serveur API Koroboro Boutiki — phase 2 : synchro, auth téléphone + code,
+// paiements (simulation étiquetée), WhatsApp (liens, côté mobile), et
+// endpoints manquants (réception, stock, diagnostics, signalements,
+// publication de prix, finances, notifications).
+// ---------------------------------------------------------------------------
+// Authentification (voir docs/AUTH.md) :
+//   1. Token de session (Bearer) : téléphone + code à 4 chiffres —
+//      POST /api/auth/demander-code puis POST /api/auth/verifier-code.
+//      En dev, le code de test est 1234 (JAMAIS en production).
+//   2. En-têtes X-Koroboro-* : DEV SEULEMENT, refusés en production.
+// Règles de confidentialité appliquées ici (CDC §7.4, DECISIONS.md D7/D8) :
+//   - prix d'achat et marges : admin seul ;
+//   - cahier de crédit : boutiquier propriétaire seul (sauvegarde serveur
+//     seulement, jamais partagé) ;
+//   - livreur : sa tournée et les montants à encaisser seulement —
+//     une commande déjà payée (mobile money) n'apparaît JAMAIS
+//     « À encaisser » (montantAEncaisser = 0, voir lib/commandes.ts) ;
+//   - l'admin ne voit JAMAIS les prix de vente au détail du boutiquier
+//     ni son cahier : ces données n'existent pas dans la base (aucun
+//     champ « prix de détail »), et /api/finances ne renvoie que des
+//     agrégats du réseau (CA gros, marge gros) — jamais par boutique
+//     au détail.
+// ---------------------------------------------------------------------------
+
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { PrismaClient } from '@prisma/client';
+import { emettreSession, hashCode, verifierSession, codeDevAutorise } from './auth.js';
+import { adaptateurPour, libelleStatutPaiement } from './lib/payments.js';
+import {
+  COMMANDE_MINIMALE_FCFA,
+  avecPaiement,
+  confirmerReception,
+  creerCommande,
+  erreurMetier,
+  montantAEncaisser,
+  type ErreurMetier,
+} from './lib/commandes.js';
+import { traiterAction, type ActionSyncRecue } from './lib/sync.js';
+
+const prisma = new PrismaClient();
+export const app = express();
+app.use(express.json());
+
+const PORT = Number(process.env.PORT ?? 3001);
+
+type RoleHeader = 'BOUTIQUIER' | 'ADMIN' | 'LIVREUR' | 'ANIMATEUR';
+const ROLES: RoleHeader[] = ['BOUTIQUIER', 'ADMIN', 'LIVREUR', 'ANIMATEUR'];
+
+declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  namespace Express {
+    interface Request {
+      role?: RoleHeader;
+      boutiqueId?: string;
+      quartier?: string;
+      nom?: string;
+      telephone?: string;
+      /** Vrai si l'identité vient d'un token de session (pas des en-têtes dev). */
+      sessionAuthentifiee?: boolean;
+    }
+  }
+}
+
+/** Lit l'identité : token Bearer d'abord, en-têtes dev ensuite (dev seulement). */
+function lireIdentite(req: Request, res: Response, next: NextFunction) {
+  const auth = req.header('Authorization');
+  if (auth?.startsWith('Bearer ')) {
+    const session = verifierSession(auth.slice('Bearer '.length));
+    if (session) {
+      req.role = session.role;
+      req.boutiqueId = session.boutiqueId ?? undefined;
+      req.quartier = session.quartier ?? undefined;
+      req.nom = session.nom;
+      req.telephone = session.telephone;
+      req.sessionAuthentifiee = true;
+      next();
+      return;
+    }
+    res.status(401).json({ erreur: 'Session invalide ou expirée — reconnectez-vous.' });
+    return;
+  }
+  // DEV SEULEMENT : en-têtes de rôle (refusés en production).
+  if (process.env.NODE_ENV === 'production') {
+    next();
+    return;
+  }
+  const role = req.header('X-Koroboro-Role');
+  if (role && (ROLES as string[]).includes(role)) {
+    req.role = role as RoleHeader;
+  }
+  req.boutiqueId = req.header('X-Koroboro-Boutique');
+  req.quartier = req.header('X-Koroboro-Quartier');
+  next();
+}
+
+function exigerRole(...roles: RoleHeader[]) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (!req.role) {
+      res.status(401).json({ erreur: 'Non connecté — envoyez un token Bearer (ou X-Koroboro-Role, dev seulement).' });
+      return;
+    }
+    if (!roles.includes(req.role)) {
+      res.status(403).json({ erreur: 'Ce rôle ne peut pas voir ces données.' });
+      return;
+    }
+    next();
+  };
+}
+
+/** Enveloppe les erreurs métier (statut HTTP porté par l'erreur). */
+function gererErreur(res: Response, e: unknown) {
+  const err = e as ErreurMetier;
+  if (err.statutHttp) {
+    res.status(err.statutHttp).json({ erreur: err.message, total: err.total, minimum: err.minimum });
+    return;
+  }
+  console.error(e);
+  res.status(500).json({ erreur: 'Erreur serveur.' });
+}
+
+app.use(lireIdentite);
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    statut: 'ok',
+    service: 'koroboro-boutiki-server',
+    version: '0.2.0',
+    base: 'SQLite (dev)',
+    horodatage: new Date().toISOString(),
+    auth: 'token Bearer (téléphone + code) ; en-têtes X-Koroboro-* en dev seulement',
+  });
+});
+
+// --- Authentification téléphone + code ---------------------------------------
+// Étape 1 : demander un code. En développement, le code de test est 1234
+// (renvoyé dans la réponse, DEV SEULEMENT). En production, le code doit
+// être envoyé par SMS via un fournisseur agréé — sans fournisseur
+// configuré, l'endpoint répond 503 (voir docs/AUTH.md).
+app.post('/api/auth/demander-code', async (req, res) => {
+  const { telephone } = req.body as { telephone?: string };
+  if (!telephone) {
+    res.status(400).json({ erreur: 'Numéro de téléphone requis.' });
+    return;
+  }
+  const user = await prisma.user.findUnique({ where: { telephone } });
+  if (!user) {
+    // Ne pas révéler si le numéro existe ou non.
+    res.json({ message: 'Si ce numéro est enregistré, un code vient d’être envoyé.' });
+    return;
+  }
+  if (codeDevAutorise()) {
+    res.json({
+      message: 'Mode développement : le code de test est 1234. Aucun SMS envoyé.',
+      dev: true,
+      codeDev: '1234',
+    });
+    return;
+  }
+  res.status(503).json({ erreur: 'Envoi de SMS non configuré — fournisseur SMS à brancher (voir docs/AUTH.md).' });
+});
+
+// Étape 2 : vérifier le code -> session (token Bearer, 7 jours).
+app.post('/api/auth/verifier-code', async (req, res) => {
+  const { telephone, code } = req.body as { telephone?: string; code?: string };
+  if (!telephone || !code) {
+    res.status(400).json({ erreur: 'Numéro de téléphone et code personnel requis.' });
+    return;
+  }
+  const user = await prisma.user.findUnique({
+    where: { telephone },
+    include: { boutique: true },
+  });
+  if (!user || user.codeHash !== hashCode(code)) {
+    res.status(401).json({ erreur: 'Numéro ou code incorrect.' });
+    return;
+  }
+  const token = emettreSession({
+    telephone: user.telephone,
+    role: user.role,
+    nom: user.nom,
+    boutiqueId: user.boutiqueId,
+    quartier: user.quartier ?? user.boutique?.quartier ?? null,
+  });
+  res.json({
+    token,
+    role: user.role,
+    nom: user.nom,
+    boutiqueId: user.boutiqueId,
+    quartier: user.quartier ?? user.boutique?.quartier ?? null,
+    message: 'Session ouverte pour 7 jours.',
+  });
+});
+
+// Compatibilité socle phase 1 : même vérification, renvoie aussi le token.
+app.post('/api/auth/login', async (req, res) => {
+  const { telephone, code } = req.body as { telephone?: string; code?: string };
+  if (!telephone || !code) {
+    res.status(400).json({ erreur: 'Numéro de téléphone et code personnel requis.' });
+    return;
+  }
+  const user = await prisma.user.findUnique({
+    where: { telephone },
+    include: { boutique: true },
+  });
+  if (!user || user.codeHash !== hashCode(code)) {
+    res.status(401).json({ erreur: 'Numéro ou code incorrect.' });
+    return;
+  }
+  const token = emettreSession({
+    telephone: user.telephone,
+    role: user.role,
+    nom: user.nom,
+    boutiqueId: user.boutiqueId,
+    quartier: user.quartier ?? user.boutique?.quartier ?? null,
+  });
+  res.json({
+    token,
+    role: user.role,
+    nom: user.nom,
+    boutiqueId: user.boutiqueId,
+    quartier: user.quartier ?? user.boutique?.quartier ?? null,
+    message: 'Connexion réussie — utilisez le token Bearer pour les appels suivants.',
+  });
+});
+
+// --- Catalogue et liste de prix ---------------------------------------------
+app.get('/api/produits', async (req, res) => {
+  const liste = await prisma.listePrix.findFirst({ orderBy: { valideDu: 'desc' } });
+  if (!liste) {
+    res.json([]);
+    return;
+  }
+  const prix = await prisma.prix.findMany({
+    where: { listeId: liste.id },
+    include: { produit: true },
+    orderBy: { produit: { nom: 'asc' } },
+  });
+  const admin = req.role === 'ADMIN';
+  res.json(
+    prix.map((p) => ({
+      id: p.produit.id,
+      nom: p.produit.nom,
+      categorie: p.produit.categorie,
+      formatLivraison: p.produit.formatLivraison,
+      formatVente: p.produit.formatVente,
+      image: p.produit.image,
+      enStock: p.enStock,
+      prixVente: p.prixVente,
+      // Prix d'achat : admin seul (CDC §7.4).
+      ...(admin ? { prixAchat: p.prixAchat } : {}),
+      liste: { id: liste.id, label: liste.label, valideDu: liste.valideDu, valideAu: liste.valideAu },
+    })),
+  );
+});
+
+app.get('/api/prix', async (req, res) => {
+  const listes = await prisma.listePrix.findMany({
+    orderBy: { valideDu: 'desc' },
+    include: { prix: { include: { produit: true } } },
+  });
+  const admin = req.role === 'ADMIN';
+  res.json(
+    listes.map((l) => ({
+      id: l.id,
+      label: l.label,
+      valideDu: l.valideDu,
+      valideAu: l.valideAu,
+      publieLe: l.publieLe,
+      prix: l.prix.map((p) => ({
+        produitId: p.produitId,
+        nom: p.produit.nom,
+        prixVente: p.prixVente,
+        ...(admin ? { prixAchat: p.prixAchat } : {}),
+        enStock: p.enStock,
+      })),
+    })),
+  );
+});
+
+// --- Publication de liste de prix (admin, A04/A05) ---------------------------
+app.post('/api/prix/publier', exigerRole('ADMIN'), async (req, res) => {
+  try {
+    const { label, valideDu, valideAu, prix } = req.body as {
+      label?: string;
+      valideDu: string;
+      valideAu: string;
+      prix: { produitId: string; prixVente: number; prixAchat: number; enStock?: boolean }[];
+    };
+    if (!valideDu || !valideAu || !Array.isArray(prix) || prix.length === 0) {
+      res.status(400).json({ erreur: 'Dates de validité et au moins un prix requis.' });
+      return;
+    }
+    const du = new Date(valideDu);
+    const au = new Date(valideAu);
+    if (Number.isNaN(du.getTime()) || Number.isNaN(au.getTime()) || au <= du) {
+      res.status(400).json({ erreur: 'Dates de validité invalides.' });
+      return;
+    }
+    for (const p of prix) {
+      if (!p.produitId || !Number.isInteger(p.prixVente) || p.prixVente <= 0 || !Number.isInteger(p.prixAchat) || p.prixAchat < 0) {
+        res.status(400).json({ erreur: `Prix invalide pour ${p.produitId}.` });
+        return;
+      }
+      const existe = await prisma.produit.findUnique({ where: { id: p.produitId } });
+      if (!existe) {
+        res.status(404).json({ erreur: `Produit introuvable : ${p.produitId}.` });
+        return;
+      }
+    }
+    const liste = await prisma.listePrix.create({
+      data: {
+        label: label ?? `Liste de prix du ${du.toLocaleDateString('fr-FR')}`,
+        valideDu: du,
+        valideAu: au,
+        publiePar: req.nom ?? 'Admin',
+        prix: {
+          create: prix.map((p) => ({
+            produitId: p.produitId,
+            prixVente: p.prixVente,
+            prixAchat: p.prixAchat,
+            enStock: p.enStock ?? true,
+          })),
+        },
+      },
+      include: { prix: { include: { produit: true } } },
+    });
+    res.status(201).json(liste);
+  } catch (e) {
+    gererErreur(res, e);
+  }
+});
+
+// --- Commandes ---------------------------------------------------------------
+app.get('/api/commandes', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR', 'ANIMATEUR'), async (req, res) => {
+  const ou: Record<string, unknown> = {};
+  if (req.role === 'BOUTIQUIER') {
+    if (!req.boutiqueId) {
+      res.status(400).json({ erreur: 'Boutique manquante — connectez-vous avec votre compte boutiquier.' });
+      return;
+    }
+    ou.boutiqueId = req.boutiqueId;
+  }
+  if (req.role === 'ANIMATEUR' && req.quartier) {
+    ou.quartier = req.quartier;
+  }
+  const commandes = await prisma.commande.findMany({
+    where: ou,
+    include: { lignes: true, boutique: true, paiementDetail: true },
+    orderBy: { creeLe: 'desc' },
+  });
+  res.json(commandes.map((c) => avecPaiement(c)));
+});
+
+app.get('/api/commandes/:id', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR'), async (req, res) => {
+  const commandeId = String(req.params.id);
+  const commande = await prisma.commande.findUnique({
+    where: { id: commandeId },
+    include: { lignes: { include: { produit: true } }, boutique: true, livraison: true, paiementDetail: true },
+  });
+  if (!commande) {
+    res.status(404).json({ erreur: 'Commande introuvable.' });
+    return;
+  }
+  if (req.role === 'BOUTIQUIER' && req.boutiqueId !== commande.boutiqueId) {
+    res.status(403).json({ erreur: 'Cette commande appartient à une autre boutique.' });
+    return;
+  }
+  res.json(avecPaiement(commande));
+});
+
+app.post('/api/commandes', exigerRole('BOUTIQUIER'), async (req, res) => {
+  try {
+    const { id, idempotenceKey, boutiqueId, lignes, paiement } = req.body as {
+      id?: string;
+      idempotenceKey?: string;
+      boutiqueId: string;
+      lignes: { produitId: string; quantite: number }[];
+      paiement: 'ESPECES' | 'ORANGE_MONEY' | 'MOOV_MONEY' | 'WAVE';
+    };
+    if (req.boutiqueId && boutiqueId !== req.boutiqueId) {
+      res.status(403).json({ erreur: 'Vous ne pouvez commander que pour votre propre boutique.' });
+      return;
+    }
+    const { commande, dejaExistante } = await creerCommande(prisma, { id, idempotenceKey, boutiqueId, lignes, paiement });
+    res.status(dejaExistante ? 200 : 201).json({ ...avecPaiement(commande), dejaExistante });
+  } catch (e) {
+    gererErreur(res, e);
+  }
+});
+
+// --- Réception par produit (B26) ---------------------------------------------
+app.post('/api/commandes/:id/reception', exigerRole('BOUTIQUIER'), async (req, res) => {
+  try {
+    const commandeId = String(req.params.id);
+    const { lignes } = req.body as { lignes: { produitId: string; quantiteRecue: number }[] };
+    if (!req.boutiqueId) {
+      res.status(400).json({ erreur: 'Boutique manquante — connectez-vous avec votre compte boutiquier.' });
+      return;
+    }
+    const resultat = await confirmerReception(prisma, commandeId, req.boutiqueId, lignes);
+    res.json(resultat);
+  } catch (e) {
+    gererErreur(res, e);
+  }
+});
+
+// --- Mouvements de stock (B23 — quantités seulement, jamais de montants) -----
+app.get('/api/stock/mouvements', exigerRole('BOUTIQUIER', 'ADMIN'), async (req, res) => {
+  const ou: Record<string, unknown> = {};
+  if (req.role === 'BOUTIQUIER') {
+    if (!req.boutiqueId) {
+      res.status(400).json({ erreur: 'Boutique manquante.' });
+      return;
+    }
+    ou.boutiqueId = req.boutiqueId;
+  }
+  if (typeof req.query.boutiqueId === 'string' && req.role === 'ADMIN') ou.boutiqueId = req.query.boutiqueId;
+  if (typeof req.query.produitId === 'string') ou.produitId = req.query.produitId;
+  const mouvements = await prisma.mouvementStock.findMany({
+    where: ou,
+    include: { produit: true, boutique: true },
+    orderBy: { creeLe: 'desc' },
+    take: 200,
+  });
+  // Quantités seulement : aucun montant de vente n'est jamais renvoyé.
+  res.json(mouvements.map((m) => ({
+    id: m.id,
+    boutiqueId: m.boutiqueId,
+    boutiqueNom: m.boutique.nom,
+    produitId: m.produitId,
+    produitNom: m.produit.nom,
+    type: m.type,
+    quantite: m.quantite,
+    motif: m.motif,
+    creeLe: m.creeLe,
+  })));
+});
+
+app.post('/api/stock/mouvements', exigerRole('BOUTIQUIER'), async (req, res) => {
+  try {
+    const { produitId, type, quantite, motif } = req.body as {
+      produitId: string;
+      type: string;
+      quantite: number;
+      motif?: string;
+    };
+    if (!req.boutiqueId) {
+      res.status(400).json({ erreur: 'Boutique manquante.' });
+      return;
+    }
+    const types = ['RECEPTION', 'VENTE', 'PERIME', 'ACHAT_AILLEURS', 'COMPTAGE'];
+    if (!types.includes(type)) {
+      res.status(400).json({ erreur: `Type de mouvement invalide : ${type}.` });
+      return;
+    }
+    if (!Number.isInteger(quantite) || quantite <= 0) {
+      res.status(400).json({ erreur: 'Quantité invalide.' });
+      return;
+    }
+    const produit = await prisma.produit.findUnique({ where: { id: produitId } });
+    if (!produit) {
+      res.status(404).json({ erreur: 'Produit introuvable.' });
+      return;
+    }
+    const m = await prisma.mouvementStock.create({
+      data: {
+        boutiqueId: req.boutiqueId,
+        produitId,
+        type: type as 'RECEPTION' | 'VENTE' | 'PERIME' | 'ACHAT_AILLEURS' | 'COMPTAGE',
+        quantite,
+        motif: motif ?? null,
+      },
+    });
+    res.status(201).json(m);
+  } catch (e) {
+    gererErreur(res, e);
+  }
+});
+
+// --- Paiements (simulation étiquetée, voir docs/PAIEMENTS.md) ---------------
+app.post('/api/paiements/initier', exigerRole('BOUTIQUIER'), async (req, res) => {
+  try {
+    const { commandeId, moyen } = req.body as { commandeId: string; moyen: 'ESPECES' | 'ORANGE_MONEY' | 'MOOV_MONEY' | 'WAVE' };
+    if (!commandeId || !moyen || !['ESPECES', 'ORANGE_MONEY', 'MOOV_MONEY', 'WAVE'].includes(moyen)) {
+      res.status(400).json({ erreur: 'Commande et moyen de paiement requis (ESPECES, ORANGE_MONEY, MOOV_MONEY, WAVE).' });
+      return;
+    }
+    const commande = await prisma.commande.findUnique({
+      where: { id: commandeId },
+      include: { paiementDetail: true },
+    });
+    if (!commande) {
+      res.status(404).json({ erreur: 'Commande introuvable.' });
+      return;
+    }
+    if (req.boutiqueId && commande.boutiqueId !== req.boutiqueId) {
+      res.status(403).json({ erreur: 'Cette commande appartient à une autre boutique.' });
+      return;
+    }
+    if (commande.paiementDetail?.statut === 'PAYE' || commande.paiementDetail?.statut === 'SIMULATION_PAYE') {
+      res.status(409).json({ erreur: 'Cette commande est déjà payée.', paiement: commande.paiementDetail });
+      return;
+    }
+    const adaptateur = adaptateurPour(moyen);
+    const tentative = await adaptateur.initier(commandeId, commande.total);
+    const paiement = await prisma.paiement.upsert({
+      where: { commandeId },
+      create: {
+        commandeId,
+        moyen,
+        montant: commande.total,
+        statut: tentative.statut,
+        simulation: tentative.simulation,
+        reference: tentative.reference,
+      },
+      update: {
+        moyen,
+        statut: tentative.statut,
+        simulation: tentative.simulation,
+        reference: tentative.reference,
+      },
+    });
+    res.status(201).json({
+      ...paiement,
+      libelle: libelleStatutPaiement(paiement.statut, paiement.simulation),
+      message: tentative.message,
+    });
+  } catch (e) {
+    gererErreur(res, e);
+  }
+});
+
+app.get('/api/paiements/:id', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR'), async (req, res) => {
+  const paiement = await prisma.paiement.findUnique({
+    where: { id: String(req.params.id) },
+    include: { commande: true },
+  });
+  if (!paiement) {
+    res.status(404).json({ erreur: 'Paiement introuvable.' });
+    return;
+  }
+  if (req.role === 'BOUTIQUIER' && req.boutiqueId && paiement.commande.boutiqueId !== req.boutiqueId) {
+    res.status(403).json({ erreur: 'Ce paiement appartient à une autre boutique.' });
+    return;
+  }
+  res.json({
+    ...paiement,
+    libelle: libelleStatutPaiement(paiement.statut, paiement.simulation),
+    montantAEncaisser: montantAEncaisser(paiement.montant, paiement),
+  });
+});
+
+// Webhook opérateur : NON branché en phase 2 (aucune clé, aucune URL
+// réelle). Répond 501 tant que l'intégration n'est pas configurée —
+// voir docs/PAIEMENTS.md pour le point d'intégration.
+app.post('/api/paiements/webhook', async (_req, res) => {
+  res.status(501).json({
+    erreur: 'Webhook opérateur non configuré — intégration réelle à brancher (voir docs/PAIEMENTS.md).',
+    simulation: true,
+  });
+});
+
+// --- Boutiques (admin + animateur de quartier) -------------------------------
+app.get('/api/boutiques', exigerRole('ADMIN', 'ANIMATEUR'), async (req, res) => {
+  const ou: Record<string, unknown> = {};
+  if (req.role === 'ANIMATEUR' && req.quartier) ou.quartier = req.quartier;
+  const boutiques = await prisma.boutique.findMany({
+    where: ou,
+    include: { _count: { select: { commandes: true, visites: true } } },
+    orderBy: { id: 'asc' },
+  });
+  res.json(boutiques);
+});
+
+// --- Tournées (livreur + admin) ----------------------------------------------
+// Chaque livraison porte `montantAEncaisser` : 0 si la commande est déjà
+// payée (mobile money), sinon le total. Le livreur ne voit jamais les
+// prix d'achat ni les marges.
+app.get('/api/tournees', exigerRole('LIVREUR', 'ADMIN'), async (_req, res) => {
+  const tournees = await prisma.tournee.findMany({
+    include: {
+      livraisons: {
+        include: {
+          commande: { include: { boutique: true, lignes: true, paiementDetail: true } },
+        },
+      },
+    },
+    orderBy: { jour: 'desc' },
+  });
+  res.json(
+    tournees.map((t) => ({
+      ...t,
+      livraisons: t.livraisons.map((l) => ({
+        ...l,
+        commande: l.commande ? avecPaiement(l.commande) : null,
+        montantAEncaisser: l.commande ? montantAEncaisser(l.commande.total, l.commande.paiementDetail) : 0,
+      })),
+    })),
+  );
+});
+
+// --- Cahier de crédit : boutiquier propriétaire seul --------------------------
+app.get('/api/credits', exigerRole('BOUTIQUIER'), async (req, res) => {
+  if (!req.boutiqueId) {
+    res.status(400).json({ erreur: 'Boutique manquante — connectez-vous avec votre compte boutiquier.' });
+    return;
+  }
+  const comptes = await prisma.compteClient.findMany({
+    where: { boutiqueId: req.boutiqueId },
+    include: { transactions: { orderBy: { creeLe: 'desc' } } },
+  });
+  res.json(
+    comptes.map((c) => ({
+      id: c.id,
+      client: c.client,
+      telephone: c.telephone,
+      dette: c.transactions.reduce((s, t) => s + t.montant, 0),
+      transactions: c.transactions,
+    })),
+  );
+});
+
+// --- Visites animateur --------------------------------------------------------
+app.get('/api/visites', exigerRole('ANIMATEUR', 'ADMIN'), async (req, res) => {
+  const ou: Record<string, unknown> = {};
+  if (req.role === 'ANIMATEUR' && req.quartier) {
+    const boutiques = await prisma.boutique.findMany({ where: { quartier: req.quartier }, select: { id: true } });
+    ou.boutiqueId = { in: boutiques.map((b) => b.id) };
+  }
+  const visites = await prisma.visiteAnimateur.findMany({
+    where: ou,
+    include: { boutique: true },
+    orderBy: { creeLe: 'desc' },
+  });
+  res.json(visites);
+});
+
+app.post('/api/visites/:id/faite', exigerRole('ANIMATEUR'), async (req, res) => {
+  const visite = await prisma.visiteAnimateur.findUnique({ where: { id: String(req.params.id) } });
+  if (!visite) {
+    res.status(404).json({ erreur: 'Visite introuvable.' });
+    return;
+  }
+  const maj = await prisma.visiteAnimateur.update({
+    where: { id: visite.id },
+    data: { statut: 'FAITE', faiteLe: new Date() },
+  });
+  res.json(maj);
+});
+
+// --- Diagnostics animateur (N04/B02) ------------------------------------------
+app.get('/api/diagnostics', exigerRole('ANIMATEUR', 'ADMIN'), async (req, res) => {
+  const ou: Record<string, unknown> = {};
+  if (req.role === 'ANIMATEUR' && req.quartier) {
+    const boutiques = await prisma.boutique.findMany({ where: { quartier: req.quartier }, select: { id: true } });
+    ou.boutiqueId = { in: boutiques.map((b) => b.id) };
+  }
+  if (typeof req.query.boutiqueId === 'string') ou.boutiqueId = req.query.boutiqueId;
+  const diagnostics = await prisma.diagnostic.findMany({
+    where: ou,
+    include: { boutique: true },
+    orderBy: { creeLe: 'desc' },
+    take: 200,
+  });
+  res.json(
+    diagnostics.map((d) => ({
+      id: d.id,
+      boutiqueId: d.boutiqueId,
+      boutiqueNom: d.boutique.nom,
+      quartier: d.boutique.quartier,
+      animateur: d.animateur,
+      produitsManquants: JSON.parse(d.produitsManquants) as unknown,
+      note: d.note,
+      creeLe: d.creeLe,
+    })),
+  );
+});
+
+app.post('/api/diagnostics', exigerRole('ANIMATEUR', 'ADMIN'), async (req, res) => {
+  try {
+    const { boutiqueId, produitsManquants, note } = req.body as {
+      boutiqueId: string;
+      produitsManquants: { produitId: string; motif?: string }[];
+      note?: string;
+    };
+    if (!boutiqueId || !Array.isArray(produitsManquants) || produitsManquants.length === 0) {
+      res.status(400).json({ erreur: 'Boutique et au moins un produit manquant requis.' });
+      return;
+    }
+    const boutique = await prisma.boutique.findUnique({ where: { id: boutiqueId } });
+    if (!boutique) {
+      res.status(404).json({ erreur: 'Boutique introuvable.' });
+      return;
+    }
+    if (req.role === 'ANIMATEUR' && req.quartier && boutique.quartier !== req.quartier) {
+      res.status(403).json({ erreur: 'Cette boutique n’est pas dans votre quartier.' });
+      return;
+    }
+    const d = await prisma.diagnostic.create({
+      data: {
+        boutiqueId,
+        animateur: req.nom ?? 'Animateur',
+        produitsManquants: JSON.stringify(produitsManquants),
+        note: note ?? null,
+      },
+    });
+    res.status(201).json(d);
+  } catch (e) {
+    gererErreur(res, e);
+  }
+});
+
+// --- Signalements livreur ------------------------------------------------------
+app.get('/api/signalements', exigerRole('LIVREUR', 'ADMIN'), async (req, res) => {
+  const ou: Record<string, unknown> = {};
+  if (req.role === 'LIVREUR' && req.nom) ou.livreur = req.nom;
+  const signalements = await prisma.signalement.findMany({
+    where: ou,
+    orderBy: { creeLe: 'desc' },
+    take: 200,
+  });
+  res.json(signalements);
+});
+
+app.post('/api/signalements', exigerRole('LIVREUR'), async (req, res) => {
+  try {
+    const { commandeId, type, message } = req.body as { commandeId?: string; type: string; message: string };
+    if (!type || !message) {
+      res.status(400).json({ erreur: 'Type et message requis.' });
+      return;
+    }
+    const s = await prisma.signalement.create({
+      data: {
+        commandeId: commandeId ?? null,
+        livreur: req.nom ?? 'Livreur',
+        type,
+        message,
+      },
+    });
+    res.status(201).json(s);
+  } catch (e) {
+    gererErreur(res, e);
+  }
+});
+
+app.patch('/api/signalements/:id', exigerRole('ADMIN'), async (req, res) => {
+  const { statut } = req.body as { statut: string };
+  if (statut !== 'OUVERT' && statut !== 'TRAITE') {
+    res.status(400).json({ erreur: 'Statut invalide (OUVERT ou TRAITE).' });
+    return;
+  }
+  const s = await prisma.signalement.findUnique({ where: { id: String(req.params.id) } });
+  if (!s) {
+    res.status(404).json({ erreur: 'Signalement introuvable.' });
+    return;
+  }
+  res.json(await prisma.signalement.update({ where: { id: s.id }, data: { statut: statut as 'OUVERT' | 'TRAITE' } }));
+});
+
+// --- Finances et marges (A11, admin seul, AGRÉGATS seulement) -----------------
+// Ne renvoie JAMAIS de prix de vente au détail du boutiquier ni de cahier
+// de crédit : ces données n'existent pas dans la base. La « marge » ici
+// est la marge du réseau sur ses ventes aux boutiquiers
+// (prix de vente gros − prix d'achat), agrégée par quartier.
+app.get('/api/finances', exigerRole('ADMIN'), async (_req, res) => {
+  const liste = await prisma.listePrix.findFirst({ orderBy: { valideDu: 'desc' } });
+  const prixAchatParProduit = new Map<string, number>();
+  if (liste) {
+    const prix = await prisma.prix.findMany({ where: { listeId: liste.id } });
+    for (const p of prix) prixAchatParProduit.set(p.produitId, p.prixAchat);
+  }
+  const commandes = await prisma.commande.findMany({
+    include: { lignes: true },
+    orderBy: { creeLe: 'desc' },
+  });
+  let chiffreAffaires = 0;
+  let margeTotale = 0;
+  const parQuartier = new Map<string, { chiffreAffaires: number; marge: number; commandes: number }>();
+  for (const c of commandes) {
+    chiffreAffaires += c.total;
+    let margeCommande = 0;
+    for (const l of c.lignes) {
+      const achat = prixAchatParProduit.get(l.produitId);
+      if (achat !== undefined) margeCommande += (l.prix - achat) * l.quantite;
+    }
+    margeTotale += margeCommande;
+    const q = parQuartier.get(c.quartier) ?? { chiffreAffaires: 0, marge: 0, commandes: 0 };
+    q.chiffreAffaires += c.total;
+    q.marge += margeCommande;
+    q.commandes += 1;
+    parQuartier.set(c.quartier, q);
+  }
+  res.json({
+    chiffreAffaires,
+    margeTotale,
+    nombreCommandes: commandes.length,
+    listePrixId: liste?.id ?? null,
+    parQuartier: [...parQuartier.entries()].map(([quartier, v]) => ({ quartier, ...v })),
+    avertissement:
+      'Agrégats du réseau uniquement. Aucun prix de vente au détail du boutiquier ni cahier de crédit n’est exposé ici.',
+  });
+});
+
+// --- Notifications (B16/A13) ---------------------------------------------------
+app.get('/api/notifications', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR', 'ANIMATEUR'), async (req, res) => {
+  const notifications = await prisma.notification.findMany({
+    orderBy: { creeLe: 'desc' },
+    take: 100,
+  });
+  // Visibilité : la notification s'adresse à mon rôle, ou à ma boutique,
+  // ou à tout le monde (ni rôle ni boutique).
+  const visibles = notifications.filter(
+    (n) =>
+      (!n.role && !n.boutiqueId) ||
+      (n.role === req.role) ||
+      (n.boutiqueId && req.boutiqueId && n.boutiqueId === req.boutiqueId),
+  );
+  res.json(visibles);
+});
+
+app.post('/api/notifications', exigerRole('ADMIN'), async (req, res) => {
+  try {
+    const { role, boutiqueId, titre, message } = req.body as {
+      role?: RoleHeader;
+      boutiqueId?: string;
+      titre: string;
+      message: string;
+    };
+    if (!titre || !message) {
+      res.status(400).json({ erreur: 'Titre et message requis.' });
+      return;
+    }
+    if (role && !(ROLES as string[]).includes(role)) {
+      res.status(400).json({ erreur: `Rôle invalide : ${role}.` });
+      return;
+    }
+    const n = await prisma.notification.create({
+      data: { role: role ?? null, boutiqueId: boutiqueId ?? null, titre, message },
+    });
+    res.status(201).json(n);
+  } catch (e) {
+    gererErreur(res, e);
+  }
+});
+
+app.patch('/api/notifications/:id/lue', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR', 'ANIMATEUR'), async (req, res) => {
+  const n = await prisma.notification.findUnique({ where: { id: String(req.params.id) } });
+  if (!n) {
+    res.status(404).json({ erreur: 'Notification introuvable.' });
+    return;
+  }
+  if (n.boutiqueId && req.boutiqueId && n.boutiqueId !== req.boutiqueId) {
+    res.status(403).json({ erreur: 'Cette notification ne vous est pas adressée.' });
+    return;
+  }
+  res.json(await prisma.notification.update({ where: { id: n.id }, data: { lue: true } }));
+});
+
+// --- Synchronisation mobile <-> serveur (voir docs/SYNC.md) -------------------
+// POST /api/sync : UNE action à la fois (FIFO côté mobile). Idempotence
+// par `idempotenceKey` : un second envoi renvoie le résultat stocké.
+app.post('/api/sync', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR', 'ANIMATEUR'), async (req, res) => {
+  try {
+    const action = req.body as ActionSyncRecue;
+    if (!action || typeof action !== 'object' || !action.idempotenceKey || !action.type) {
+      res.status(400).json({ erreur: 'Action invalide : idempotenceKey et type requis.' });
+      return;
+    }
+    const resultat = await traiterAction(prisma, action, {
+      role: req.role ?? '',
+      boutiqueId: req.boutiqueId,
+      quartier: req.quartier,
+      nom: req.nom,
+    });
+    res.status(resultat.statut === 'ok' ? 200 : 422).json(resultat);
+  } catch (e) {
+    gererErreur(res, e);
+  }
+});
+
+// État du serveur pour le mobile : horodatage de la dernière mise à jour
+// (liste de prix publiée, dernière commande) — affiché après la synchro.
+app.get('/api/sync/etat', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR', 'ANIMATEUR'), async (_req, res) => {
+  const liste = await prisma.listePrix.findFirst({ orderBy: { valideDu: 'desc' } });
+  const derniereCommande = await prisma.commande.findFirst({ orderBy: { creeLe: 'desc' } });
+  const nombreCommandes = await prisma.commande.count();
+  res.json({
+    serveurHorodatage: new Date().toISOString(),
+    listePrix: liste
+      ? { id: liste.id, label: liste.label, valideDu: liste.valideDu, valideAu: liste.valideAu, publieLe: liste.publieLe }
+      : null,
+    derniereCommandeLe: derniereCommande?.creeLe ?? null,
+    nombreCommandes,
+    commandeMinimaleFcfa: COMMANDE_MINIMALE_FCFA,
+  });
+});
+
+// Tirage des données à jour (pull) : prix publiés, commandes visibles
+// pour le rôle, tournées, notifications non lues.
+app.get('/api/sync/pull', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR', 'ANIMATEUR'), async (req, res) => {
+  const liste = await prisma.listePrix.findFirst({ orderBy: { valideDu: 'desc' } });
+  const admin = req.role === 'ADMIN';
+  let prix: unknown[] = [];
+  if (liste) {
+    const lignes = await prisma.prix.findMany({
+      where: { listeId: liste.id },
+      include: { produit: true },
+      orderBy: { produit: { nom: 'asc' } },
+    });
+    prix = lignes.map((p) => ({
+      id: p.produit.id,
+      nom: p.produit.nom,
+      categorie: p.produit.categorie,
+      formatLivraison: p.produit.formatLivraison,
+      formatVente: p.produit.formatVente,
+      image: p.produit.image,
+      enStock: p.enStock,
+      prixVente: p.prixVente,
+      ...(admin ? { prixAchat: p.prixAchat } : {}),
+    }));
+  }
+  const ouCommandes: Record<string, unknown> = {};
+  if (req.role === 'BOUTIQUIER' && req.boutiqueId) ouCommandes.boutiqueId = req.boutiqueId;
+  if (req.role === 'ANIMATEUR' && req.quartier) ouCommandes.quartier = req.quartier;
+  const commandes = await prisma.commande.findMany({
+    where: ouCommandes,
+    include: { lignes: { include: { produit: true } }, boutique: true, paiementDetail: true },
+    orderBy: { creeLe: 'desc' },
+    take: 100,
+  });
+  const tournees =
+    req.role === 'LIVREUR' || req.role === 'ADMIN'
+      ? await prisma.tournee.findMany({
+          include: {
+            livraisons: { include: { commande: { include: { boutique: true, lignes: true, paiementDetail: true } } } },
+          },
+          orderBy: { jour: 'desc' },
+          take: 10,
+        })
+      : [];
+  res.json({
+    serveurHorodatage: new Date().toISOString(),
+    listePrix: liste
+      ? { id: liste.id, label: liste.label, valideDu: liste.valideDu, valideAu: liste.valideAu, publieLe: liste.publieLe }
+      : null,
+    prix,
+    commandes: commandes.map((c) => avecPaiement(c)),
+    tournees: tournees.map((t) => ({
+      ...t,
+      livraisons: t.livraisons.map((l) => ({
+        ...l,
+        commande: l.commande ? avecPaiement(l.commande) : null,
+        montantAEncaisser: l.commande ? montantAEncaisser(l.commande.total, l.commande.paiementDetail) : 0,
+      })),
+    })),
+  });
+});
+
+app.use((_req, res) => {
+  res.status(404).json({ erreur: 'Route introuvable.' });
+});
+
+if (process.env.NODE_ENV !== 'test') {
+  app.listen(PORT, () => {
+    console.log(`Koroboro Boutiki — serveur API sur http://localhost:${PORT}`);
+    console.log('Santé : GET /api/health');
+  });
+}

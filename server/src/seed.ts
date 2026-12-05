@@ -1,0 +1,237 @@
+// ---------------------------------------------------------------------------
+// Seed EXEMPLE — Koroboro Boutiki (serveur)
+// ---------------------------------------------------------------------------
+// Mêmes données que l'application mobile (apps/mobile/src/data/seed.ts) :
+// 16 références du cœur d'assortiment avec prix EXEMPLE datés (liste
+// LP-2026-49, valable du 05 au 12 déc. 2026), 3 boutiques fictives,
+// 1 commande graine KB-2026-0147, 1 tournée, 2 comptes de crédit fictifs,
+// 2 visites. AUCUNE donnée réelle.
+// Comptes de test (dev seulement, code 1234 pour tous) :
+//   +223 00 00 00 01 — Boutiquier (Boutique Exemple #104)
+//   +223 00 00 00 02 — Admin central
+//   +223 00 00 00 03 — Livreur (Kalaban Coura)
+//   +223 00 00 00 04 — Animateur (Kalaban Coura)
+// ---------------------------------------------------------------------------
+
+import { PrismaClient } from '@prisma/client';
+import { hashCode } from './auth.js';
+
+const prisma = new PrismaClient();
+
+const PRODUITS = [
+  { id: 'P01', nom: 'Riz Gambiaka 50 kg', categorie: 'Céréales', formatLivraison: 'Sac', formatVente: 'Au kilo et au bol de mesure', image: '/images/produit-01-riz-gambiaka.png', prixVente: 22500, prixAchat: 20000, enStock: true },
+  { id: 'P02', nom: 'Huile Dinor 20 L', categorie: 'Huiles', formatLivraison: 'Bidon', formatVente: 'Au litre, au demi-litre et au verre de mesure', image: '/images/produit-05-huile.png', prixVente: 18500, prixAchat: 16500, enStock: true },
+  { id: 'P03', nom: 'Sucre Sukala 50 kg', categorie: 'Sucre', formatLivraison: 'Sac et carton de morceaux', formatVente: 'Au kilo, au sachet et à la pièce', image: '/images/produit-04-sucre.png', prixVente: 26000, prixAchat: 23500, enStock: true },
+  { id: 'P04', nom: 'Lait Nido 2,5 kg', categorie: 'Laitiers', formatLivraison: 'Carton de boîtes et de sachets', formatVente: 'Boîte, sachet et mesure', image: '/images/produit-06-lait-poudre.png', prixVente: 11200, prixAchat: 10000, enStock: true },
+  { id: 'P05', nom: 'Concentré Tomate 2,2 kg', categorie: 'Conserves', formatLivraison: 'Carton de boîtes', formatVente: 'Boîte et petite boîte', image: '/images/produit-07-tomate.png', prixVente: 3400, prixAchat: 3000, enStock: true },
+  { id: 'P06', nom: 'Thé Achoura (carton 20)', categorie: 'Boissons', formatLivraison: 'Carton de paquets', formatVente: 'Paquet et petit paquet', image: '/images/produit-10-the-vert.png', prixVente: 4800, prixAchat: 4200, enStock: false },
+  { id: 'P07', nom: 'Riz brisure importé 50 kg', categorie: 'Céréales', formatLivraison: 'Sac', formatVente: 'Au kilo et au bol de mesure', image: '/images/produit-02-riz-brisure.png', prixVente: 21000, prixAchat: 19000, enStock: true },
+  { id: 'P08', nom: 'Riz parfumé 25 kg', categorie: 'Céréales', formatLivraison: 'Sac', formatVente: 'Au kilo et au paquet', image: '/images/produit-03-riz-parfume.png', prixVente: 16500, prixAchat: 14800, enStock: true },
+  { id: 'P09', nom: 'Sardines (carton 50 boîtes)', categorie: 'Conserves', formatLivraison: 'Carton de boîtes', formatVente: 'À la boîte', image: '/images/produit-08-sardines.png', prixVente: 12500, prixAchat: 11200, enStock: true },
+  { id: 'P10', nom: 'Cubes de bouillon (carton 24)', categorie: 'Conserves', formatLivraison: 'Carton et boîte de cubes', formatVente: 'À la pièce et au sachet', image: '/images/produit-09-cubes-bouillon.png', prixVente: 4800, prixAchat: 4300, enStock: true },
+  { id: 'P11', nom: 'Café soluble (carton 6)', categorie: 'Boissons', formatLivraison: 'Carton de sachets et de bocaux', formatVente: 'Sachet individuel et bocal', image: '/images/produit-11-cafe-soluble.png', prixVente: 5400, prixAchat: 4800, enStock: true },
+  { id: 'P12', nom: 'Farine de blé 25 kg', categorie: 'Céréales', formatLivraison: 'Sac', formatVente: 'Au kilo et au sachet', image: '/images/produit-12-farine.png', prixVente: 11500, prixAchat: 10300, enStock: true },
+  { id: 'P13', nom: 'Pâtes alimentaires (carton 20)', categorie: 'Céréales', formatLivraison: 'Carton de paquets', formatVente: 'Paquet', image: '/images/produit-13-pates.png', prixVente: 6200, prixAchat: 5500, enStock: true },
+  { id: 'P14', nom: 'Savon de ménage (carton 48)', categorie: 'Hygiène', formatLivraison: 'Carton de pains et de morceaux', formatVente: 'À la pièce', image: '/images/produit-14-savon.png', prixVente: 5800, prixAchat: 5200, enStock: true },
+  { id: 'P15', nom: 'Lessive en poudre (carton 30)', categorie: 'Hygiène', formatLivraison: 'Carton de sachets', formatVente: 'Sachet et mesure', image: '/images/produit-15-lessive.png', prixVente: 4500, prixAchat: 4000, enStock: true },
+  { id: 'P16', nom: 'Couches pour bébé (carton 4 paquets)', categorie: 'Hygiène', formatLivraison: 'Carton de paquets par taille', formatVente: 'Paquet et à la pièce selon les boutiques', image: '/images/produit-16-couches.png', prixVente: 9600, prixAchat: 8600, enStock: true },
+];
+
+const BOUTIQUES = [
+  { id: 'B104', nom: 'Boutique Exemple #104', gerant: 'Gérant Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Kalaban Coura', rccm: 'RCCM-EXEMPLE-104', statut: 'ACTIVE' as const, capacite: '18 m² · Stock sec' },
+  { id: 'B105', nom: 'Boutique Exemple #105', gerant: 'Gérante Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Kalaban Coura', rccm: 'RCCM-EXEMPLE-105', statut: 'ACTIVE' as const, capacite: '15 m² · Stock sec' },
+  { id: 'B106', nom: 'Boutique Exemple #106', gerant: 'Gérant Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Kalaban Coura', rccm: 'RCCM-EXEMPLE-106', statut: 'ACTIVE' as const, capacite: '20 m² · Stock sec' },
+  { id: 'B109', nom: 'Boutique Exemple #109', gerant: 'Gérante Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Sébénikoro', rccm: 'RCCM-EXEMPLE-109', statut: 'ACTIVE' as const, capacite: '14 m² · Stock sec' },
+  { id: 'B112', nom: 'Boutique Exemple #112', gerant: 'Gérant Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Badalabougou', rccm: 'RCCM-EXEMPLE-112', statut: 'EN_ATTENTE' as const, capacite: '22 m² · Zone Sud' },
+];
+
+async function main() {
+  // Nettoyage (ordre : enfants d'abord).
+  await prisma.paiement.deleteMany();
+  await prisma.actionSync.deleteMany();
+  await prisma.notification.deleteMany();
+  await prisma.diagnostic.deleteMany();
+  await prisma.signalement.deleteMany();
+  await prisma.transactionCredit.deleteMany();
+  await prisma.compteClient.deleteMany();
+  await prisma.livraison.deleteMany();
+  await prisma.ligneCommande.deleteMany();
+  await prisma.commande.deleteMany();
+  await prisma.tournee.deleteMany();
+  await prisma.visiteAnimateur.deleteMany();
+  await prisma.mouvementStock.deleteMany();
+  await prisma.prix.deleteMany();
+  await prisma.listePrix.deleteMany();
+  await prisma.user.deleteMany();
+  await prisma.produit.deleteMany();
+  await prisma.boutique.deleteMany();
+
+  for (const b of BOUTIQUES) {
+    await prisma.boutique.create({ data: b });
+  }
+  for (const p of PRODUITS) {
+    const { prixVente, prixAchat, enStock, ...produit } = p;
+    await prisma.produit.create({ data: produit });
+  }
+
+  const liste = await prisma.listePrix.create({
+    data: {
+      id: 'LP-2026-49',
+      label: 'Liste de prix de la semaine (EXEMPLE)',
+      valideDu: new Date('2026-12-05T00:00:00Z'),
+      valideAu: new Date('2026-12-12T23:59:59Z'),
+      publiePar: 'Admin Exemple',
+    },
+  });
+  for (const p of PRODUITS) {
+    await prisma.prix.create({
+      data: { produitId: p.id, listeId: liste.id, prixVente: p.prixVente, prixAchat: p.prixAchat, enStock: p.enStock },
+    });
+  }
+
+  // Commandes graine — alignées sur les graines mobiles (KB-2026-0146 à
+  // 0149) : 0146 livrée (Orange Money, simulation payée), 0147 en route
+  // (espèces), 0148 en route (Orange Money, simulation payée, B105),
+  // 0149 en route (Wave, simulation payée).
+  const commande = await prisma.commande.create({
+    data: {
+      id: 'KB-2026-0147',
+      boutiqueId: 'B104',
+      quartier: 'Kalaban Coura',
+      total: 52000,
+      paiement: 'ESPECES',
+      statut: 'EN_ROUTE',
+      grossiste: 'Grossiste Exemple',
+      livreur: 'Livreur Exemple',
+      creeLe: new Date('2026-12-05T09:15:00Z'),
+      lignes: { create: [{ produitId: 'P03', quantite: 2, prix: 26000 }] },
+    },
+  });
+  await prisma.paiement.create({
+    data: { commandeId: commande.id, moyen: 'ESPECES', montant: 52000, statut: 'EN_ATTENTE', simulation: false, reference: 'ESPECES-KB-2026-0147' },
+  });
+
+  const c0146 = await prisma.commande.create({
+    data: {
+      id: 'KB-2026-0146',
+      boutiqueId: 'B104',
+      quartier: 'Kalaban Coura',
+      total: 29300,
+      paiement: 'ORANGE_MONEY',
+      statut: 'LIVREE',
+      grossiste: 'Grossiste Exemple',
+      livreur: 'Livreur Exemple',
+      creeLe: new Date('2026-11-28T10:40:00Z'),
+      lignes: { create: [{ produitId: 'P01', quantite: 1, prix: 22500 }, { produitId: 'P05', quantite: 2, prix: 3400 }] },
+    },
+  });
+  await prisma.paiement.create({
+    data: { commandeId: c0146.id, moyen: 'ORANGE_MONEY', montant: 29300, statut: 'SIMULATION_PAYE', simulation: true, reference: 'OM-SIM-KB-2026-0146' },
+  });
+
+  const c0148 = await prisma.commande.create({
+    data: {
+      id: 'KB-2026-0148',
+      boutiqueId: 'B105',
+      quartier: 'Kalaban Coura',
+      total: 41000,
+      paiement: 'ORANGE_MONEY',
+      statut: 'EN_ROUTE',
+      grossiste: 'Grossiste Exemple',
+      livreur: 'Livreur Exemple',
+      creeLe: new Date('2026-12-05T09:40:00Z'),
+      lignes: { create: [{ produitId: 'P01', quantite: 1, prix: 22500 }, { produitId: 'P02', quantite: 1, prix: 18500 }] },
+    },
+  });
+  await prisma.paiement.create({
+    data: { commandeId: c0148.id, moyen: 'ORANGE_MONEY', montant: 41000, statut: 'SIMULATION_PAYE', simulation: true, reference: 'OM-SIM-KB-2026-0148' },
+  });
+
+  const c0149 = await prisma.commande.create({
+    data: {
+      id: 'KB-2026-0149',
+      boutiqueId: 'B104',
+      quartier: 'Kalaban Coura',
+      total: 26600,
+      paiement: 'WAVE',
+      statut: 'EN_ROUTE',
+      grossiste: 'Grossiste Exemple',
+      livreur: 'Livreur Exemple',
+      creeLe: new Date('2026-12-05T10:05:00Z'),
+      lignes: { create: [{ produitId: 'P04', quantite: 1, prix: 11200 }, { produitId: 'P10', quantite: 2, prix: 4800 }, { produitId: 'P14', quantite: 1, prix: 5800 }] },
+    },
+  });
+  await prisma.paiement.create({
+    data: { commandeId: c0149.id, moyen: 'WAVE', montant: 26600, statut: 'SIMULATION_PAYE', simulation: true, reference: 'WAVE-SIM-KB-2026-0149' },
+  });
+
+  const tournee = await prisma.tournee.create({
+    data: {
+      jour: new Date('2026-12-12T08:00:00Z'),
+      quartier: 'Kalaban Coura',
+      livreur: 'Livreur Exemple',
+      grossiste: 'Grossiste Exemple',
+    },
+  });
+  await prisma.livraison.create({
+    data: { commandeId: commande.id, tourneeId: tournee.id, statut: 'A_LIVRER', montantEncaisse: null },
+  });
+  await prisma.livraison.create({
+    data: { commandeId: c0148.id, tourneeId: tournee.id, statut: 'A_LIVRER', montantEncaisse: null },
+  });
+  await prisma.livraison.create({
+    data: { commandeId: c0149.id, tourneeId: tournee.id, statut: 'A_LIVRER', montantEncaisse: null },
+  });
+
+  // Cahier de crédit (EXEMPLE) : 2 clients fictifs.
+  const c1 = await prisma.compteClient.create({
+    data: { boutiqueId: 'B104', client: 'Cliente Exemple A', telephone: '00 00 00 00 (exemple)' },
+  });
+  await prisma.transactionCredit.create({
+    data: { compteId: c1.id, montant: 7500, note: 'Crédit du 03 déc. (EXEMPLE)', creeLe: new Date('2026-12-03T10:00:00Z') },
+  });
+  const c2 = await prisma.compteClient.create({
+    data: { boutiqueId: 'B104', client: 'Client Exemple B', telephone: '00 00 00 00 (exemple)' },
+  });
+  await prisma.transactionCredit.create({
+    data: { compteId: c2.id, montant: 12000, note: 'Crédit du 04 déc. (EXEMPLE)', creeLe: new Date('2026-12-04T11:00:00Z') },
+  });
+
+  // Visites de l'animateur (EXEMPLE) — alignées sur les graines mobiles.
+  // Ids explicites V1–V4 (et non cuid) : les actions 'visite' de la file
+  // mobile (POST /api/sync) référencent ces ids — phase finale.
+  await prisma.visiteAnimateur.create({
+    data: { id: 'V1', boutiqueId: 'B104', animateur: 'Animateur Exemple', motif: 'Alerte stock bas (Huile Dinor)', statut: 'A_FAIRE' },
+  });
+  await prisma.visiteAnimateur.create({
+    data: { id: 'V2', boutiqueId: 'B109', animateur: 'Animateur Exemple', motif: 'Suivi formation 3-taps', statut: 'FAITE', faiteLe: new Date('2026-12-04T15:00:00Z') },
+  });
+  await prisma.visiteAnimateur.create({
+    data: { id: 'V3', boutiqueId: 'B105', animateur: 'Animateur Exemple', motif: 'Diagnostic des manques — nouvelle boutique', statut: 'A_FAIRE' },
+  });
+  await prisma.visiteAnimateur.create({
+    data: { id: 'V4', boutiqueId: 'B106', animateur: 'Animateur Exemple', motif: 'Suivi — première commande', statut: 'A_FAIRE' },
+  });
+
+  // Comptes de test (dev seulement — code 1234 pour tous).
+  const codeHash = hashCode('1234');
+  await prisma.user.createMany({
+    data: [
+      { telephone: '+22300000001', codeHash, role: 'BOUTIQUIER', nom: 'Boutiquier Exemple', boutiqueId: 'B104' },
+      { telephone: '+22300000002', codeHash, role: 'ADMIN', nom: 'Admin Exemple' },
+      { telephone: '+22300000003', codeHash, role: 'LIVREUR', nom: 'Livreur Exemple', quartier: 'Kalaban Coura' },
+      { telephone: '+22300000004', codeHash, role: 'ANIMATEUR', nom: 'Animateur Exemple', quartier: 'Kalaban Coura' },
+    ],
+  });
+
+  console.log('Seed EXEMPLE terminé : 16 produits, 5 boutiques, 1 liste de prix, 4 commandes, 1 tournée, 2 crédits, 4 visites, 4 comptes de test.');
+}
+
+main()
+  .catch((e) => {
+    console.error(e);
+    process.exit(1);
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });
