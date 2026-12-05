@@ -1,0 +1,1681 @@
+// ---------------------------------------------------------------------------
+// Écrans métier ADMIN — Koroboro Boutiki (phase 2)
+// ---------------------------------------------------------------------------
+// A01 tableau de bord, A02/A03 commandes + validation en masse, A04/A05
+// liste de prix hebdomadaire (brouillon / publication / journal / aperçu),
+// A06/A07 tournées + bon de préparation, A09 fiche boutique, A11 finances
+// et rapprochement, A12 fournisseurs & litiges, A13 notifications, et le
+// menu admin qui relie les sections hors barre de navigation.
+// Logique reprise du prototype corrigé d'Issa (243/243 tests). Toutes les
+// données sont EXEMPLE et étiquetées. L'admin travaille en ligne uniquement :
+// sans internet, les actions admin sont bloquées (pas de file hors ligne
+// côté admin) — les brouillons restent modifiables localement.
+// Règle de confidentialité (prototype, D8) : l'admin ne voit JAMAIS le prix
+// de vente au détail du boutiquier, ni sa marge de revente, ni son cahier
+// de crédit. Cette règle est affichée à l'écran.
+// ---------------------------------------------------------------------------
+
+import { useMemo, useState } from 'react';
+import { LISTE_PRIX, PRODUITS, REGLES, TOURNEE, pastilleStock } from '../data/seed';
+import type { Boutique, StatutCommande, Visite } from '../data/seed';
+import { fcfa } from '../lib/format';
+import type { useMagasin } from '../lib/store';
+import { fusionnerCommandes, useAdmin } from '../lib/adminStore';
+import type { ArretTournee, TourneeCreee } from '../lib/adminStore';
+import {
+  DIAGNOSTICS_GRAINE,
+  FOURNISSEURS_EXEMPLE,
+  GROSSISTES_EXEMPLE,
+  JOURS_LIVRAISON_EXEMPLE,
+  LIVREURS_EXEMPLE,
+  LITIGE_STATUT_LABEL,
+  LITIGE_TYPE_LABEL,
+  PRELEVEMENT_ETAT_TAUX,
+  SEUILS_J90,
+  STOCKS_DECLARES,
+  achatCommande,
+  alertesRuptureParQuartier,
+  encaisseCommande,
+  joursRestants,
+  margeCommande,
+  quantiteRecommandee,
+  statutCommandeClasse,
+  statutCommandeLabel,
+  stockDeclare,
+  tauxRupture,
+} from '../data/admin';
+import type { Litige, StatutLitige } from '../data/admin';
+import { BandeauExemple, BarreSynchro } from '../components/ui';
+
+type Magasin = ReturnType<typeof useMagasin>;
+type Admin = ReturnType<typeof useAdmin>;
+
+const MOTIFS_REFUS = [
+  'Rupture chez le grossiste',
+  'Montant sous le minimum (20 000 FCFA)',
+  'Doublon',
+  'Autre',
+];
+
+function Synchro({ magasin }: { magasin: Magasin }) {
+  return (
+    <div>
+      <BarreSynchro
+        enLigne={magasin.enLigne}
+        derniereSynchro={magasin.etat.derniereSynchro}
+        enAttente={magasin.enAttente}
+        onSynchroniser={magasin.synchroniserMaintenant}
+      />
+      {!magasin.enLigne && (
+        <div className="bandeau-exemple">
+          Vous êtes hors ligne — les actions admin demandent internet (pas de
+          file hors ligne côté admin). Les brouillons restent modifiables.
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Rappel affiché sur les écrans admin (règle du prototype corrigé, D8). */
+function RegleConfidentialite() {
+  return (
+    <div className="bandeau-info" style={{ border: '1px solid #14532d' }}>
+      <strong>Règle de confidentialité (loi APDP).</strong> L’admin voit les
+      dossiers, les commandes et les quantités de stock. Il ne voit JAMAIS le
+      prix de vente au détail du boutiquier, ni sa marge de revente, ni son
+      cahier de crédit. Les stocks sont affichés en quantités seulement.
+    </div>
+  );
+}
+
+function Kpi(props: { label: string; valeur: string; sous: string; alerte?: boolean }) {
+  return (
+    <div className="carte" style={{ marginBottom: 0 }}>
+      <div className="etiquette">{props.label}</div>
+      <div style={{ fontSize: 24, fontWeight: 800, color: props.alerte ? '#b91c1c' : '#14532d' }}>
+        {props.valeur}
+      </div>
+      <div className="etiquette">{props.sous}</div>
+    </div>
+  );
+}
+
+function CritereJ90(props: { label: string; valeur: string; atteint: boolean }) {
+  return (
+    <div className="ligne" style={{ padding: '10px 0', borderBottom: '1px solid #d9d9d9' }}>
+      <span>{props.label}</span>
+      <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <strong>{props.valeur}</strong>
+        <span className={`pastille ${props.atteint ? 'pastille-ok' : 'pastille-ambre'}`}>
+          {props.atteint ? 'Atteint' : 'À surveiller'}
+        </span>
+      </span>
+    </div>
+  );
+}
+
+/** Copie un texte (WhatsApp) : presse-papiers si possible, sinon sélection manuelle. */
+async function copierTexte(texte: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(texte);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Statut effectif d'une boutique (approbation admin comprise). */
+function statutBoutique(b: Boutique, admin: Admin): 'active' | 'en_attente' {
+  if (b.statut === 'active') return 'active';
+  return admin.etat.boutiquesApprouvees.includes(b.id) ? 'active' : 'en_attente';
+}
+
+/** Produits d'une boutique en rupture ou à surveiller (quantités seulement).
+ *  Sans stock déclaré, rien n'est listé (aucune alerte inventée). */
+function manquesStockBoutique(boutiqueId: string): { nom: string; detail: string }[] {
+  const out: { nom: string; detail: string }[] = [];
+  PRODUITS.forEach((p) => {
+    const stock = stockDeclare(boutiqueId, p);
+    if (stock === null) return;
+    if (stock <= 0 || !p.enStock) {
+      out.push({ nom: p.nom, detail: 'En rupture (stock 0)' });
+    } else {
+      const jours = joursRestants(p, stock);
+      if (jours <= REGLES.seuilAmbreJours) {
+        out.push({ nom: p.nom, detail: `Bientôt en rupture · ${Math.floor(jours)} jour(s) de stock` });
+      }
+    }
+  });
+  return out;
+}
+
+/* --- Notifications admin (A13) : construites depuis l'état du réseau ----- */
+export interface NotificationAdmin {
+  id: string;
+  type: 'commande' | 'stock' | 'ecart' | 'litige' | 'diagnostic' | 'boutique';
+  titre: string;
+  detail: string;
+  date: string;
+}
+
+export const NOTIF_TYPE_LABEL: Record<NotificationAdmin['type'], string> = {
+  commande: 'Commande',
+  stock: 'Stock',
+  ecart: 'Écart',
+  litige: 'Litige',
+  diagnostic: 'Diagnostic',
+  boutique: 'Boutique',
+};
+
+export function construireNotifications(magasin: Magasin, admin: Admin): NotificationAdmin[] {
+  const notifs: NotificationAdmin[] = [];
+  const commandes = fusionnerCommandes(magasin.etat.commandes, admin.etat);
+  commandes
+    .filter((c) => c.statut === 'en_attente')
+    .forEach((c) => {
+      notifs.push({
+        id: `notif-cmd-${c.id}`,
+        type: 'commande',
+        titre: `Nouvelle commande à valider — ${c.id}`,
+        detail: `${c.boutiqueNom} · ${c.quartier} · ${fcfa(c.total)} · ${c.lignes.map((l) => `${l.quantite} × ${l.nom}`).join(', ')}`,
+        date: c.creeLe,
+      });
+    });
+  PRODUITS.forEach((p) => {
+    const enRupture = !p.enStock || admin.etat.rupture[p.id];
+    const pastille = pastilleStock(p);
+    if (enRupture) {
+      notifs.push({
+        id: `notif-rupt-${p.id}`,
+        type: 'stock',
+        titre: `Rupture : ${p.nom}`,
+        detail: 'Référence en rupture — à commander chez le grossiste.',
+        date: 'Aujourd’hui',
+      });
+    } else if (pastille.niveau !== 'ok') {
+      notifs.push({
+        id: `notif-stock-${p.id}`,
+        type: 'stock',
+        titre: `Bientôt en rupture : ${p.nom}`,
+        detail: pastille.label,
+        date: 'Aujourd’hui',
+      });
+    }
+  });
+  commandes
+    .filter((c) => c.statut === 'livree' && c.paiement === 'especes' && c.total - encaisseCommande(c) !== 0)
+    .forEach((c) => {
+      notifs.push({
+        id: `notif-ecart-${c.id}`,
+        type: 'ecart',
+        titre: `Écart d’encaissement — ${fcfa(c.total - encaisseCommande(c))} sur ${c.id}`,
+        detail: `Attendu ${fcfa(c.total)} · Encaissé ${fcfa(encaisseCommande(c))}${c.motifEcart ? ` · Motif : ${c.motifEcart}` : ''} — vérifier avec le livreur.`,
+        date: c.creeLe,
+      });
+    });
+  admin.etat.litiges
+    .filter((l) => l.statut !== 'cloture')
+    .forEach((l) => {
+      notifs.push({
+        id: `notif-lit-${l.id}`,
+        type: 'litige',
+        titre: `${LITIGE_TYPE_LABEL[l.type]} — ${l.produit} (${l.commandeId})`,
+        detail: `${l.boutiqueNom} · ${l.quartier} · Attendu ${l.attendu} · Reçu ${l.recu} · Abîmé ${l.abime} · Manquant ${l.manquant} · Statut : ${LITIGE_STATUT_LABEL[l.statut]}`,
+        date: l.date,
+      });
+    });
+  DIAGNOSTICS_GRAINE.forEach((d) => {
+    notifs.push({
+      id: `notif-diag-${d.id}`,
+      type: 'diagnostic',
+      titre: `Diagnostic remonté — ${d.boutiqueNom}`,
+      detail: `${d.quartier} · Manques : ${d.manques.join(' ; ')} (${d.date}, ${d.animateur})`,
+      date: d.date,
+    });
+  });
+  magasin.boutiques
+    .filter((b) => statutBoutique(b, admin) === 'en_attente')
+    .forEach((b) => {
+      notifs.push({
+        id: `notif-bout-${b.id}`,
+        type: 'boutique',
+        titre: `Dossier en attente — ${b.nom}`,
+        detail: `${b.quartier} · ${b.gerant} · RCCM ${b.rccm} — à approuver et intégrer.`,
+        date: 'En attente',
+      });
+    });
+  return notifs;
+}
+
+/* --- Tableau de bord admin (A01) ------------------------------------------ */
+export function AccueilAdmin({ magasin, onNaviguer }: { magasin: Magasin; onNaviguer?: (onglet: string) => void }) {
+  const admin = useAdmin();
+  const commandes = fusionnerCommandes(magasin.etat.commandes, admin.etat);
+  const enAttente = commandes.filter((c) => c.statut === 'en_attente');
+  const actives = magasin.boutiques.filter((b) => statutBoutique(b, admin) === 'active').length;
+  const enAttenteBoutiques = magasin.boutiques.length - actives;
+  const alertes = alertesRuptureParQuartier(magasin.boutiques);
+  const nbRuptures = alertes.reduce((s, a) => s + a.ruptures.length, 0);
+  const nbASurveiller = alertes.reduce((s, a) => s + a.aSurveiller.length, 0);
+  const livrees = commandes.filter((c) => c.statut === 'livree');
+  const margeJour = livrees.reduce((s, c) => s + margeCommande(c), 0);
+  const especesLivrees = livrees.filter((c) => c.paiement === 'especes');
+  const attendu = especesLivrees.reduce((s, c) => s + c.total, 0);
+  const encaisse = especesLivrees.reduce((s, c) => s + encaisseCommande(c), 0);
+  const ecart = attendu - encaisse;
+  const litigesOuverts = admin.etat.litiges.filter((l) => l.statut !== 'cloture').length;
+
+  return (
+    <div className="page">
+      <Synchro magasin={magasin} />
+      <h1>Tableau de bord</h1>
+      <p className="etiquette">Pilote — données EXEMPLE · Semaine {LISTE_PRIX.valideDu} → {LISTE_PRIX.valideAu}.</p>
+      <RegleConfidentialite />
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
+        <Kpi label="Commandes du jour" valeur={`${commandes.length} commande(s)`} sous={`${enAttente.length} en attente de validation`} />
+        <Kpi label="Boutiques actives" valeur={`${actives} / ${magasin.boutiques.length}`} sous={`${enAttenteBoutiques} dossier(s) en attente`} />
+        <Kpi label="Alertes rupture" valeur={`${nbASurveiller} produit(s) à surveiller`} sous={`${nbRuptures} en rupture de stock`} alerte={nbRuptures > 0} />
+        <Kpi label="Marge du jour" valeur={fcfa(margeJour)} sous="Ventes livrées moins achats (EXEMPLE)" />
+        <Kpi label="Écart d’encaissement (espèces)" valeur={fcfa(ecart)} sous={ecart === 0 ? 'Aucun écart — tout est encaissé.' : 'À vérifier avec le livreur.'} alerte={ecart !== 0} />
+        <Kpi label="Écarts de réception" valeur={`${litigesOuverts} litige(s) ouvert(s)`} sous="Manquants ou abîmés signalés par les boutiquiers" alerte={litigesOuverts > 0} />
+      </div>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Alertes rupture par quartier</h3>
+        {alertes.map((a) => (
+          <div key={a.quartier} style={{ marginBottom: 8 }}>
+            <strong>{a.quartier}</strong>
+            {a.ruptures.length > 0 && <p className="etiquette" style={{ color: '#b91c1c', fontWeight: 700 }}>En rupture : {a.ruptures.join(', ')}</p>}
+            {a.aSurveiller.length > 0 && <p className="etiquette">À surveiller : {a.aSurveiller.join(', ')}</p>}
+            {a.sansDonnees.length > 0 && <p className="etiquette">Sans stock déclaré : {a.sansDonnees.join(', ')} (aucune donnée — pas d’alerte inventée).</p>}
+            {a.ruptures.length === 0 && a.aSurveiller.length === 0 && a.sansDonnees.length === 0 && <p className="etiquette">Aucune alerte.</p>}
+          </div>
+        ))}
+        <p className="etiquette">Seuils (EXEMPLE — à confirmer) : alerte à {REGLES.seuilAmbreJours} jours de stock, rupture à {REGLES.seuilRougeJours} jour.</p>
+      </div>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Règles du pilote (EXEMPLE — à confirmer)</h3>
+        <p>Fenêtre de commande : jusqu’à {REGLES.fermetureCommandeJour} {REGLES.fermetureCommandeHeure}</p>
+        <p>Jour de livraison : {REGLES.jourLivraison}</p>
+        <p>Commande minimale : {fcfa(REGLES.commandeMinimaleFcfa)}</p>
+        <p>Couverture cible : {REGLES.couvertureJours} jours · Fenêtre de consommation : {REGLES.fenetreConsommationJours} jours</p>
+      </div>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Critères d’arrêt du pilote (J+90)</h3>
+        <p className="etiquette">
+          Moins de 30 boutiques actives après 2 mois · marge par commande
+          inférieure au coût de livraison · plus de 10 % de commandes en
+          rupture ou en retard. Le détail des 5 critères mesurés est dans
+          Finances.
+        </p>
+      </div>
+
+      {onNaviguer && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('commandes')}>
+            Voir les commandes à valider ({enAttente.length})
+          </button>
+          <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('finances')}>
+            Voir les finances et les critères J+90
+          </button>
+          <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('notifications')}>
+            Voir les notifications
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* --- Commandes admin (A02/A03) + validation en masse + bon (A06/A07) ------ */
+export function CommandesAdmin({ magasin }: { magasin: Magasin }) {
+  const admin = useAdmin();
+  const commandes = fusionnerCommandes(magasin.etat.commandes, admin.etat);
+  const [filtreBoutique, setFiltreBoutique] = useState('');
+  const [filtreStatut, setFiltreStatut] = useState('');
+  const [filtreQuartier, setFiltreQuartier] = useState('');
+  const [selection, setSelection] = useState<string[]>([]);
+  const [motifRefus, setMotifRefus] = useState(MOTIFS_REFUS[0]);
+  const [message, setMessage] = useState<string | null>(null);
+  const [texteBon, setTexteBon] = useState<string | null>(null);
+  const [copieOk, setCopieOk] = useState(false);
+
+  const enAttente = commandes.filter((c) => c.statut === 'en_attente');
+  const filtrees = commandes.filter((c) => {
+    if (filtreBoutique && c.boutiqueId !== filtreBoutique) return false;
+    if (filtreStatut && c.statut !== filtreStatut) return false;
+    if (filtreQuartier && c.quartier !== filtreQuartier) return false;
+    return true;
+  });
+  const parQuartier = new Map<string, number>();
+  commandes.forEach((c) => parQuartier.set(c.quartier, (parQuartier.get(c.quartier) ?? 0) + 1));
+  const quartiers = [...new Set(commandes.map((c) => c.quartier))];
+
+  // Bon de préparation consolidé : commandes à préparer (en attente + confirmées).
+  const aPreparer = commandes.filter((c) => c.statut === 'en_attente' || c.statut === 'confirmee');
+  const bonParReference = new Map<string, { nom: string; quantite: number; quartiers: string[] }>();
+  const bonParQuartier = new Map<string, Map<string, { nom: string; quantite: number }>>();
+  aPreparer.forEach((c) => {
+    c.lignes.forEach((l) => {
+      const ref = bonParReference.get(l.produitId) ?? { nom: l.nom, quantite: 0, quartiers: [] };
+      ref.quantite += l.quantite;
+      if (!ref.quartiers.includes(c.quartier)) ref.quartiers.push(c.quartier);
+      bonParReference.set(l.produitId, ref);
+      const parQ = bonParQuartier.get(c.quartier) ?? new Map();
+      const entree = parQ.get(l.produitId) ?? { nom: l.nom, quantite: 0 };
+      entree.quantite += l.quantite;
+      parQ.set(l.produitId, entree);
+      bonParQuartier.set(c.quartier, parQ);
+    });
+  });
+
+  function basculerSelection(id: string) {
+    setSelection((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  }
+
+  function toutCocher() {
+    setSelection(enAttente.map((c) => c.id));
+  }
+
+  function validerSelection() {
+    if (!magasin.enLigne) {
+      setMessage('Connexion internet requise — la validation admin ne se fait pas hors ligne.');
+      return;
+    }
+    const cibles = selection.filter((id) => {
+      const c = commandes.find((x) => x.id === id);
+      return c && c.statut === 'en_attente';
+    });
+    if (cibles.length === 0) {
+      setMessage('Aucune commande cochée — cochez au moins une commande en attente avant de valider.');
+      return;
+    }
+    const statuts = { ...admin.etat.statuts };
+    const livreurCommande = { ...admin.etat.livreurCommande };
+    const grossisteCommande = { ...admin.etat.grossisteCommande };
+    cibles.forEach((id) => {
+      statuts[id] = 'en_route';
+      livreurCommande[id] = livreurCommande[id] ?? LIVREURS_EXEMPLE[0];
+      grossisteCommande[id] = grossisteCommande[id] ?? GROSSISTES_EXEMPLE[0];
+    });
+    admin.mettreAJour({ statuts, livreurCommande, grossisteCommande });
+    setSelection((s) => s.filter((id) => !cibles.includes(id)));
+    setMessage(`${cibles.length} commande(s) validée(s) ensemble : ${cibles.join(', ')} — livreur ${LIVREURS_EXEMPLE[0]}, grossiste ${GROSSISTES_EXEMPLE[0]}.`);
+    magasin.enregistrerAction('Validation en masse', `${cibles.length} commande(s) validée(s) : ${cibles.join(', ')}`);
+  }
+
+  function refuserSelection() {
+    if (!magasin.enLigne) {
+      setMessage('Connexion internet requise — le refus admin ne se fait pas hors ligne.');
+      return;
+    }
+    const cibles = selection.filter((id) => {
+      const c = commandes.find((x) => x.id === id);
+      return c && c.statut === 'en_attente';
+    });
+    if (cibles.length === 0) {
+      setMessage('Aucune commande cochée — cochez au moins une commande en attente avant de refuser.');
+      return;
+    }
+    const statuts = { ...admin.etat.statuts };
+    const motif = { ...admin.etat.motifRefus };
+    cibles.forEach((id) => {
+      statuts[id] = 'refusee';
+      motif[id] = motifRefus;
+    });
+    admin.mettreAJour({ statuts, motifRefus: motif });
+    setSelection((s) => s.filter((id) => !cibles.includes(id)));
+    setMessage(`${cibles.length} commande(s) refusée(s) : ${cibles.join(', ')} — motif : ${motifRefus}. Le boutiquier en est informé.`);
+    magasin.enregistrerAction('Refus en masse', `${cibles.length} commande(s) refusée(s) : ${cibles.join(', ')} — ${motifRefus}`);
+  }
+
+  function validerUne(id: string) {
+    if (!magasin.enLigne) {
+      setMessage('Connexion internet requise — la validation admin ne se fait pas hors ligne.');
+      return;
+    }
+    admin.mettreAJour({
+      statuts: { ...admin.etat.statuts, [id]: 'en_route' },
+      livreurCommande: { ...admin.etat.livreurCommande, [id]: LIVREURS_EXEMPLE[0] },
+      grossisteCommande: { ...admin.etat.grossisteCommande, [id]: GROSSISTES_EXEMPLE[0] },
+    });
+    setMessage(`Commande ${id} validée — livreur ${LIVREURS_EXEMPLE[0]}, grossiste ${GROSSISTES_EXEMPLE[0]}.`);
+    magasin.enregistrerAction('Validation commande', `Commande ${id} validée`);
+  }
+
+  function preparerTexteBon() {
+    const lignes = [...bonParReference.values()].map((r) => `${r.nom} x${r.quantite}`).join(', ');
+    const texte = `Bon de préparation Koroboro (EXEMPLE) — semaine ${admin.etat.validiteDu} → ${admin.etat.validiteAu}. À acheter chez ${GROSSISTES_EXEMPLE[0]} : ${lignes || 'rien pour l’instant'}.`;
+    setTexteBon(texte);
+    setCopieOk(false);
+    magasin.enregistrerAction('Bon de préparation', 'Bon de préparation préparé pour WhatsApp (EXEMPLE)');
+  }
+
+  async function copierBon() {
+    if (!texteBon) return;
+    const ok = await copierTexte(texteBon);
+    setCopieOk(ok);
+    if (!ok) setMessage('Copie automatique impossible — sélectionnez le texte dans le champ et copiez-le vous-même.');
+  }
+
+  return (
+    <div className="page">
+      <Synchro magasin={magasin} />
+      <h1>Commandes</h1>
+      <p className="etiquette">Validation en masse et regroupement par quartier — données EXEMPLE.</p>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Regroupement par quartier</h3>
+        {[...parQuartier.entries()].map(([q, n]) => (
+          <div className="ligne" key={q}><span>{q}</span><strong>{n} commande(s)</strong></div>
+        ))}
+      </div>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Bon de préparation consolidé (A07)</h3>
+        <p className="etiquette">Quantités totales à acheter chez le grossiste (commandes en attente et confirmées).</p>
+        {bonParReference.size === 0 ? (
+          <p>Aucune commande à préparer — le bon est vide.</p>
+        ) : (
+          <div>
+            <h3>Par référence</h3>
+            <ul className="liste-simple">
+              {[...bonParReference.values()].map((r) => (
+                <li key={r.nom}>
+                  <div className="ligne"><span>{r.nom}</span><strong>× {r.quantite}</strong></div>
+                  <div className="etiquette">Quartiers : {r.quartiers.join(', ')}</div>
+                </li>
+              ))}
+            </ul>
+            <h3>Par quartier</h3>
+            {[...bonParQuartier.entries()].map(([q, refs]) => (
+              <div key={q} style={{ marginBottom: 8 }}>
+                <strong>{q}</strong>
+                {[...refs.values()].map((r) => (
+                  <div className="ligne" key={r.nom}><span>{r.nom}</span><strong>× {r.quantite}</strong></div>
+                ))}
+              </div>
+            ))}
+            <button type="button" className="btn btn-primaire" disabled={!magasin.enLigne} onClick={preparerTexteBon}>
+              Partager le bon au grossiste (WhatsApp)
+            </button>
+            {texteBon && (
+              <div className="bandeau-info" style={{ marginTop: 12 }}>
+                <p><strong>Message WhatsApp prêt (numéro EXEMPLE) — copiez ce texte :</strong></p>
+                <p>{texteBon}</p>
+                <input type="text" readOnly value={texteBon} aria-label="Texte WhatsApp à copier" />
+                <button type="button" className="btn btn-secondaire" onClick={copierBon}>Copier le texte</button>
+                {copieOk && <p><strong>Copié — collez-le dans WhatsApp.</strong></p>}
+                <p className="etiquette">Aucun numéro réel : l’envoi se fait depuis votre propre compte WhatsApp.</p>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Filtres</h3>
+        <label>
+          Boutique
+          <select value={filtreBoutique} onChange={(e) => setFiltreBoutique(e.target.value)}>
+            <option value="">Toutes les boutiques</option>
+            {magasin.boutiques.map((b) => (
+              <option key={b.id} value={b.id}>{b.nom} — {b.quartier}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Statut
+          <select value={filtreStatut} onChange={(e) => setFiltreStatut(e.target.value as StatutCommande | '')}>
+            <option value="">Tous les statuts</option>
+            {(['en_attente', 'confirmee', 'preparee', 'en_route', 'livree', 'refusee'] as StatutCommande[]).map((s) => (
+              <option key={s} value={s}>{statutCommandeLabel(s)}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Quartier
+          <select value={filtreQuartier} onChange={(e) => setFiltreQuartier(e.target.value)}>
+            <option value="">Tous les quartiers</option>
+            {quartiers.map((q) => (
+              <option key={q} value={q}>{q}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Validation en masse</h3>
+        <p className="etiquette">{enAttente.length} commande(s) en attente de validation. Cochez une ou plusieurs commandes, puis validez ou refusez-les ensemble.</p>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+          <button type="button" className="btn btn-secondaire btn-petit" onClick={toutCocher} disabled={enAttente.length === 0}>
+            Tout cocher ({enAttente.length})
+          </button>
+          <button type="button" className="btn btn-secondaire btn-petit" onClick={() => setSelection([])} disabled={selection.length === 0}>
+            Tout décocher
+          </button>
+        </div>
+        <label>
+          Motif de refus (si refus groupé)
+          <select value={motifRefus} onChange={(e) => setMotifRefus(e.target.value)}>
+            {MOTIFS_REFUS.map((m) => (
+              <option key={m} value={m}>{m}</option>
+            ))}
+          </select>
+        </label>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <button type="button" className="btn btn-primaire" onClick={validerSelection} disabled={!magasin.enLigne || selection.length === 0}>
+            Valider la sélection ({selection.length})
+          </button>
+          <button type="button" className="btn btn-secondaire" onClick={refuserSelection} disabled={!magasin.enLigne || selection.length === 0}>
+            Refuser la sélection ({selection.length})
+          </button>
+        </div>
+        {message && <p style={{ marginTop: 12 }}><strong>{message}</strong></p>}
+      </div>
+
+      {filtrees.length === 0 && <p>Aucune commande ne correspond à ces filtres.</p>}
+      {filtrees.map((c) => (
+        <div className="carte" key={c.id}>
+          <div className="ligne">
+            <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              {c.statut === 'en_attente' && (
+                <input
+                  type="checkbox"
+                  checked={selection.includes(c.id)}
+                  onChange={() => basculerSelection(c.id)}
+                  aria-label={`Cocher la commande ${c.id}`}
+                  style={{ minHeight: 24, width: 24 }}
+                />
+              )}
+              <strong>{c.id}</strong>
+            </span>
+            <span className={`pastille ${statutCommandeClasse(c.statut)}`}>{statutCommandeLabel(c.statut)}</span>
+          </div>
+          <p className="etiquette">{c.boutiqueNom} · {c.quartier} · {c.creeLe}</p>
+          <p>{c.lignes.map((l) => `${l.quantite} × ${l.nom}`).join(', ')}</p>
+          <div className="ligne"><span>Total</span><span className="total">{fcfa(c.total)}</span></div>
+          <p className="etiquette">
+            Paiement : {c.paiement === 'especes' ? 'Espèces à la livraison' : c.paiement === 'orange_money' ? 'Orange Money' : c.paiement === 'moov_money' ? 'Moov Money' : 'Wave'}
+            {' · '}Grossiste : {c.grossiste} · Livreur : {c.livreur}
+          </p>
+          {(c.statut === 'livree' || c.statut === 'en_route' || c.statut === 'confirmee') && (
+            <p className="etiquette">Marge (EXEMPLE) : {fcfa(margeCommande(c))} (vente {fcfa(c.total)} − achat {fcfa(achatCommande(c))})</p>
+          )}
+          {c.statut === 'refusee' && admin.etat.motifRefus[c.id] && (
+            <p className="etiquette">Motif du refus : {admin.etat.motifRefus[c.id]}</p>
+          )}
+          {c.statut === 'en_attente' && (
+            <button type="button" className="btn btn-primaire" disabled={!magasin.enLigne} onClick={() => validerUne(c.id)}>
+              Valider et préparer la livraison
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* --- Catalogue & prix admin (A04/A05) : brouillon, publication, journal -- */
+export function PrixAdmin({ magasin }: { magasin: Magasin }) {
+  const admin = useAdmin();
+  const [brouillons, setBrouillons] = useState<Record<string, { vente: string; achat: string }>>(() => {
+    const init: Record<string, { vente: string; achat: string }> = {};
+    PRODUITS.forEach((p) => {
+      const b = admin.etat.brouillon[p.id] ?? { vente: p.prixVente, achat: p.prixAchat };
+      init[p.id] = { vente: String(b.vente), achat: String(b.achat) };
+    });
+    return init;
+  });
+  const [validiteDu, setValiditeDu] = useState(admin.etat.validiteDu);
+  const [validiteAu, setValiditeAu] = useState(admin.etat.validiteAu);
+  const [message, setMessage] = useState<string | null>(null);
+  const [messageValidite, setMessageValidite] = useState<string | null>(null);
+
+  function enregistrerBrouillon(id: string, vente: number, achat: number) {
+    admin.mettreAJour({ brouillon: { ...admin.etat.brouillon, [id]: { vente, achat } } });
+  }
+
+  function ajuster(id: string, delta: number) {
+    const courant = parseInt(brouillons[id]?.vente ?? '0', 10);
+    const base = Number.isFinite(courant) ? courant : PRODUITS.find((p) => p.id === id)?.prixVente ?? 0;
+    const nouveau = Math.max(1000, base + delta);
+    const achat = parseInt(brouillons[id]?.achat ?? '0', 10) || 0;
+    setBrouillons((b) => ({ ...b, [id]: { vente: String(nouveau), achat: String(achat) } }));
+    enregistrerBrouillon(id, nouveau, achat);
+  }
+
+  function saisir(id: string, champ: 'vente' | 'achat', valeur: string) {
+    setBrouillons((b) => ({ ...b, [id]: { ...b[id], [champ]: valeur } }));
+  }
+
+  function validerSaisie(id: string) {
+    const vente = parseInt(brouillons[id]?.vente ?? '', 10);
+    const achat = parseInt(brouillons[id]?.achat ?? '', 10);
+    const ref = PRODUITS.find((p) => p.id === id);
+    const venteOk = Number.isFinite(vente) && vente >= 1000 ? vente : ref?.prixVente ?? 0;
+    const achatOk = Number.isFinite(achat) && achat >= 0 ? achat : ref?.prixAchat ?? 0;
+    setBrouillons((b) => ({ ...b, [id]: { vente: String(venteOk), achat: String(achatOk) } }));
+    enregistrerBrouillon(id, venteOk, achatOk);
+  }
+
+  function basculerRupture(id: string) {
+    if (!magasin.enLigne) {
+      setMessage('Connexion internet requise — le marquage de rupture ne se fait pas hors ligne.');
+      return;
+    }
+    const rupture = { ...admin.etat.rupture, [id]: !admin.etat.rupture[id] };
+    admin.mettreAJour({ rupture });
+    const produit = PRODUITS.find((p) => p.id === id);
+    magasin.enregistrerAction(
+      'Rupture',
+      `${produit?.nom ?? id} : ${rupture[id] ? 'marqué en rupture' : 'remis en stock'}`,
+    );
+  }
+
+  function dupliquer() {
+    const copies: Record<string, { vente: string; achat: string }> = {};
+    PRODUITS.forEach((p) => {
+      const pub = admin.etat.publie[p.id] ?? { vente: p.prixVente, achat: p.prixAchat };
+      copies[p.id] = { vente: String(pub.vente), achat: String(pub.achat) };
+    });
+    setBrouillons(copies);
+    admin.mettreAJour({ brouillon: admin.etat.publie });
+    setMessage('Brouillon dupliqué depuis la liste publiée.');
+  }
+
+  function publier() {
+    if (!magasin.enLigne) {
+      setMessage('Connexion internet requise — la publication ne se fait pas hors ligne.');
+      return;
+    }
+    const publie: Record<string, { vente: number; achat: number }> = {};
+    let modifies = 0;
+    for (const p of PRODUITS) {
+      const vente = parseInt(brouillons[p.id]?.vente ?? '', 10);
+      const achat = parseInt(brouillons[p.id]?.achat ?? '', 10);
+      if (!Number.isFinite(vente) || vente < 1000) {
+        setMessage(`Prix invalide pour ${p.nom} : le prix de vente doit être d’au moins 1 000 FCFA.`);
+        return;
+      }
+      if (!Number.isFinite(achat) || achat < 0 || achat >= vente) {
+        setMessage(`Prix invalide pour ${p.nom} : le prix d’achat doit être inférieur au prix de vente.`);
+        return;
+      }
+      publie[p.id] = { vente, achat };
+      const ancien = admin.etat.publie[p.id];
+      if (!ancien || ancien.vente !== vente || ancien.achat !== achat) modifies += 1;
+    }
+    const semaine = `${validiteDu} → ${validiteAu}`;
+    const entree = {
+      id: `PUB-${Date.now()}`,
+      semaine,
+      publieLe: 'Aujourd’hui',
+      note: `Liste publiée — ${modifies} prix modifié(s), 16 références (EXEMPLE)`,
+    };
+    admin.mettreAJour({ publie, journalPrix: [entree, ...admin.etat.journalPrix] });
+    setMessage(`Liste publiée — ${modifies} prix modifié(s). C’est désormais cette liste que voient les boutiquiers (valable du ${validiteDu} au ${validiteAu}).`);
+    magasin.enregistrerAction('Publication liste de prix', `Liste publiée (${semaine}) — ${modifies} prix modifié(s)`);
+  }
+
+  function modifierValidite() {
+    if (!validiteDu.trim() || !validiteAu.trim()) {
+      setMessageValidite('Indiquez les deux dates de validité.');
+      return;
+    }
+    admin.mettreAJour({ validiteDu: validiteDu.trim(), validiteAu: validiteAu.trim() });
+    setMessageValidite(`Validité modifiée : du ${validiteDu.trim()} au ${validiteAu.trim()}.`);
+  }
+
+  const apercu = PRODUITS.map((p) => {
+    const pub = admin.etat.publie[p.id] ?? { vente: p.prixVente, achat: p.prixAchat };
+    return `${p.nom} ${fcfa(pub.vente)}`;
+  }).join(' · ');
+
+  return (
+    <div className="page">
+      <Synchro magasin={magasin} />
+      <h1>Catalogue &amp; prix</h1>
+      <BandeauExemple />
+      <p className="etiquette">
+        Les boutons ±500 F et la saisie ne modifient que le <strong>brouillon</strong>.
+        Seule la publication rend les prix visibles par le boutiquier — et elle
+        est journalisée. Les prix d’achat ne sont visibles que par l’admin.
+      </p>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Dates de validité de la liste ({LISTE_PRIX.id})</h3>
+        <label>
+          Du
+          <input type="text" value={validiteDu} onChange={(e) => setValiditeDu(e.target.value)} />
+        </label>
+        <label>
+          Au
+          <input type="text" value={validiteAu} onChange={(e) => setValiditeAu(e.target.value)} />
+        </label>
+        <button type="button" className="btn btn-secondaire" onClick={modifierValidite}>
+          Modifier la validité
+        </button>
+        {messageValidite && <p style={{ marginTop: 12 }}><strong>{messageValidite}</strong></p>}
+        <p className="etiquette">Aucun prix sans sa date de validité (règle CDC n° 6). Chaque prix publié porte ces dates.</p>
+      </div>
+
+      <div className="bandeau-info" style={{ border: '1px solid #14532d' }}>
+        <p><strong>Aperçu « vu par le boutiquier »</strong> — valable du {admin.etat.validiteDu} au {admin.etat.validiteAu}</p>
+        <p>{apercu}</p>
+        <p className="etiquette">Le boutiquier voit les noms et les prix de vente, sans prix d’achat ni marge.</p>
+      </div>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 12 }}>
+        <button type="button" className="btn btn-primaire" disabled={!magasin.enLigne} onClick={publier}>
+          Publier la liste de la semaine
+        </button>
+        <button type="button" className="btn btn-secondaire" onClick={dupliquer}>
+          Dupliquer la semaine précédente
+        </button>
+      </div>
+      {message && (
+        <div className="bandeau-info"><strong>{message}</strong></div>
+      )}
+
+      {PRODUITS.map((p) => {
+        const brouillon = brouillons[p.id] ?? { vente: String(p.prixVente), achat: String(p.prixAchat) };
+        const publie = admin.etat.publie[p.id] ?? { vente: p.prixVente, achat: p.prixAchat };
+        const venteNum = parseInt(brouillon.vente, 10);
+        const achatNum = parseInt(brouillon.achat, 10);
+        const marge = Number.isFinite(venteNum) && Number.isFinite(achatNum) ? venteNum - achatNum : 0;
+        const enRupture = !p.enStock || admin.etat.rupture[p.id] === true;
+        return (
+          <div className="carte" key={p.id}>
+            <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+              <img src={p.image} alt={p.nom} style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 12 }} />
+              <div style={{ flex: 1 }}>
+                <div style={{ fontWeight: 700 }}>{p.nom}</div>
+                <div className="etiquette">{p.categorie} · {p.formatLivraison}</div>
+                <p className="etiquette">
+                  Publié : {fcfa(publie.vente)} · Achat : {fcfa(publie.achat)} (EXEMPLE) · Marge publiée : {fcfa(publie.vente - publie.achat)}
+                </p>
+              </div>
+            </div>
+            <label>
+              Prix de vente — brouillon (FCFA)
+              <input
+                type="number"
+                min={1000}
+                step={100}
+                value={brouillon.vente}
+                onChange={(e) => saisir(p.id, 'vente', e.target.value)}
+                onBlur={() => validerSaisie(p.id)}
+              />
+            </label>
+            <label>
+              Prix d’achat — brouillon, admin seul (FCFA)
+              <input
+                type="number"
+                min={0}
+                step={100}
+                value={brouillon.achat}
+                onChange={(e) => saisir(p.id, 'achat', e.target.value)}
+                onBlur={() => validerSaisie(p.id)}
+              />
+            </label>
+            <p><strong>Marge du brouillon : {fcfa(marge)}</strong></p>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-secondaire btn-petit" onClick={() => ajuster(p.id, -500)}>−500 F (brouillon)</button>
+              <button type="button" className="btn btn-secondaire btn-petit" onClick={() => ajuster(p.id, 500)}>+500 F (brouillon)</button>
+              <button
+                type="button"
+                className="btn btn-secondaire btn-petit"
+                disabled={!magasin.enLigne}
+                onClick={() => basculerRupture(p.id)}
+              >
+                {enRupture ? 'Rupture — remettre en stock' : 'En stock — marquer en rupture'}
+              </button>
+            </div>
+          </div>
+        );
+      })}
+
+      <h2>Journal des publications</h2>
+      {admin.etat.journalPrix.map((h) => (
+        <div className="carte" key={h.id}>
+          <p><strong>Semaine {h.semaine}</strong> — publiée le {h.publieLe}</p>
+          <p className="etiquette">{h.note}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* --- Tournées admin (A06/A07) : création + bon par tournée ---------------- */
+export function TourneesAdmin({ magasin }: { magasin: Magasin }) {
+  const admin = useAdmin();
+  const commandes = fusionnerCommandes(magasin.etat.commandes, admin.etat);
+  const [livreur, setLivreur] = useState(LIVREURS_EXEMPLE[0]);
+  const [grossiste, setGrossiste] = useState(GROSSISTES_EXEMPLE[0]);
+  const [jour, setJour] = useState(JOURS_LIVRAISON_EXEMPLE[0]);
+  const [selection, setSelection] = useState<string[]>(() =>
+    commandes.filter((c) => c.statut === 'confirmee').map((c) => c.id),
+  );
+  const [ordre, setOrdre] = useState<string[]>(() =>
+    commandes.filter((c) => c.statut === 'confirmee').map((c) => c.id),
+  );
+  const [message, setMessage] = useState<string | null>(null);
+
+  const enAttente = commandes.filter((c) => c.statut === 'en_attente');
+  const eligibles = commandes.filter(
+    (c) => (c.statut === 'confirmee' || c.statut === 'en_route') && !admin.etat.affectations[c.id],
+  );
+  const totalEncaisser = TOURNEE.arrets.reduce((s, a) => s + a.montant, 0);
+
+  function basculerCommande(id: string) {
+    setSelection((s) => {
+      const next = s.includes(id) ? s.filter((x) => x !== id) : [...s, id];
+      setOrdre((o) => {
+        const base = o.filter((x) => next.includes(x));
+        next.forEach((x) => {
+          if (!base.includes(x)) base.push(x);
+        });
+        return base;
+      });
+      return next;
+    });
+  }
+
+  function deplacer(id: string, direction: -1 | 1) {
+    setOrdre((o) => {
+      const index = o.indexOf(id);
+      const cible = index + direction;
+      if (index < 0 || cible < 0 || cible >= o.length) return o;
+      const copie = [...o];
+      const [retire] = copie.splice(index, 1);
+      copie.splice(cible, 0, retire);
+      return copie;
+    });
+  }
+
+  function creerTournee() {
+    if (!magasin.enLigne) {
+      setMessage('Connexion internet requise — la création de tournée ne se fait pas hors ligne.');
+      return;
+    }
+    const ids = ordre.filter((id) => selection.includes(id));
+    if (ids.length === 0) {
+      setMessage('Aucune commande sélectionnée — cochez au moins une commande validée.');
+      return;
+    }
+    const arrets: ArretTournee[] = ids.map((id) => {
+      const c = commandes.find((x) => x.id === id);
+      return {
+        commandeId: id,
+        boutiqueNom: c?.boutiqueNom ?? id,
+        quartier: c?.quartier ?? '',
+        montant: c?.total ?? 0,
+        lignes: (c?.lignes ?? []).map((l) => ({ produitId: l.produitId, nom: l.nom, quantite: l.quantite })),
+      };
+    });
+    const total = arrets.reduce((s, a) => s + a.montant, 0);
+    const idTournee = `T-${admin.etat.prochaineTournee}`;
+    const tournee: TourneeCreee = { id: idTournee, jour, livreur, grossiste, arrets, total };
+    const affectations = { ...admin.etat.affectations };
+    ids.forEach((id) => {
+      affectations[id] = idTournee;
+    });
+    admin.mettreAJour({
+      tournees: [...admin.etat.tournees, tournee],
+      affectations,
+      prochaineTournee: admin.etat.prochaineTournee + 1,
+    });
+    setSelection([]);
+    setOrdre([]);
+    setMessage(`Tournée ${idTournee} créée — ${ids.length} arrêt(s), ${jour}, livreur ${livreur}, grossiste ${grossiste}, total à encaisser ${fcfa(total)}.`);
+    magasin.enregistrerAction('Création tournée', `Tournée ${idTournee} créée (${ids.length} arrêt(s), ${jour})`);
+  }
+
+  /** Quantités recommandées pour une boutique (ruptures d'abord, A18). */
+  function recommandations(boutiqueId: string): { nom: string; quantite: number; detail: string }[] {
+    return PRODUITS.map((p) => {
+      const stock = stockDeclare(boutiqueId, p);
+      if (stock === null) return null; // Aucun stock déclaré : pas de recommandation inventée.
+      const reco = quantiteRecommandee(p, stock);
+      if (reco <= 0) return null;
+      return {
+        nom: p.nom,
+        quantite: reco,
+        detail: `stock ${stock} · ${Math.floor(joursRestants(p, stock))} jour(s) restant(s) — couvrir ${REGLES.couvertureJours} jours`,
+      };
+    }).filter((r): r is { nom: string; quantite: number; detail: string } => r !== null);
+  }
+
+  return (
+    <div className="page">
+      <Synchro magasin={magasin} />
+      <h1>Tournées</h1>
+      <p className="etiquette">Données EXEMPLE — jour de livraison : {REGLES.jourLivraison}.</p>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Tournée du {TOURNEE.jour} (EXEMPLE)</h3>
+        <p>Quartier : {TOURNEE.quartier}</p>
+        <p>Livreur : {TOURNEE.livreur} · Grossiste : {TOURNEE.grossiste}</p>
+        <p>Arrêts : {TOURNEE.arrets.length} · À encaisser : <strong>{fcfa(totalEncaisser)}</strong></p>
+        <ul className="liste-simple">
+          {TOURNEE.arrets.map((a) => (
+            <li key={a.commandeId}>
+              <div className="ligne">
+                <span>{a.boutiqueNom} ({a.quartier})</span>
+                <strong>{fcfa(a.montant)}</strong>
+              </div>
+              <div className="etiquette">Commande {a.commandeId}</div>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Créer une tournée (A06)</h3>
+        <p className="etiquette">
+          Regroupe les commandes validées. {enAttente.length > 0 && `${enAttente.length} commande(s) en attente doivent d’abord être validée(s) (onglet Commandes).`}
+        </p>
+        <label>
+          Livreur (choix dans la liste)
+          <select value={livreur} onChange={(e) => setLivreur(e.target.value)}>
+            {LIVREURS_EXEMPLE.map((l) => (
+              <option key={l} value={l}>{l}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Grossiste (choix dans la liste)
+          <select value={grossiste} onChange={(e) => setGrossiste(e.target.value)}>
+            {GROSSISTES_EXEMPLE.map((g) => (
+              <option key={g} value={g}>{g}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Jour de livraison
+          <select value={jour} onChange={(e) => setJour(e.target.value)}>
+            {JOURS_LIVRAISON_EXEMPLE.map((j) => (
+              <option key={j} value={j}>{j}</option>
+            ))}
+          </select>
+        </label>
+
+        <h3>Commandes validées à regrouper</h3>
+        {eligibles.length === 0 && <p>Aucune commande validée disponible — tout est déjà en tournée ou en attente de validation.</p>}
+        {eligibles.map((c) => (
+          <div className="carte" key={c.id} style={{ marginBottom: 8 }}>
+            <div className="ligne">
+              <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input
+                  type="checkbox"
+                  checked={selection.includes(c.id)}
+                  onChange={() => basculerCommande(c.id)}
+                  aria-label={`Inclure la commande ${c.id} dans la tournée`}
+                  style={{ minHeight: 24, width: 24 }}
+                />
+                <strong>{c.id}</strong>
+              </span>
+              <span className={`pastille ${statutCommandeClasse(c.statut)}`}>{statutCommandeLabel(c.statut)}</span>
+            </div>
+            <p className="etiquette">{c.boutiqueNom} · {c.quartier} · {fcfa(c.total)}</p>
+            <p className="etiquette">{c.lignes.map((l) => `${l.quantite} × ${l.nom}`).join(', ')}</p>
+            {selection.includes(c.id) && (
+              <div>
+                <p><strong>Quantités recommandées pour cette boutique :</strong></p>
+                {recommandations(c.boutiqueId).length === 0 ? (
+                  <p className="etiquette">Stock suffisant — aucune quantité recommandée.</p>
+                ) : (
+                  <ul className="liste-simple">
+                    {recommandations(c.boutiqueId).map((r) => (
+                      <li key={r.nom}>
+                        <div className="ligne"><span>{r.nom}</span><strong>+{r.quantite}</strong></div>
+                        <div className="etiquette">{r.detail}</div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        ))}
+
+        {selection.length > 0 && (
+          <div>
+            <h3>Ordre des arrêts</h3>
+            <p className="etiquette">L’ordre ci-dessous est l’ordre de passage du livreur. Utilisez les flèches pour le changer.</p>
+            <ol>
+              {ordre.filter((id) => selection.includes(id)).map((id, index, liste) => {
+                const c = commandes.find((x) => x.id === id);
+                return (
+                  <li key={id} style={{ marginBottom: 8 }}>
+                    <div className="ligne">
+                      <span>{c?.boutiqueNom ?? id} ({c?.quartier ?? ''})</span>
+                      <span style={{ display: 'flex', gap: 4 }}>
+                        <button type="button" className="btn btn-secondaire btn-petit" disabled={index === 0} onClick={() => deplacer(id, -1)} aria-label="Monter cet arrêt">↑</button>
+                        <button type="button" className="btn btn-secondaire btn-petit" disabled={index === liste.length - 1} onClick={() => deplacer(id, 1)} aria-label="Descendre cet arrêt">↓</button>
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        )}
+
+        <button type="button" className="btn btn-primaire" disabled={!magasin.enLigne} onClick={creerTournee}>
+          Créer la tournée avec {selection.length} commande(s)
+        </button>
+        {message && <p style={{ marginTop: 12 }}><strong>{message}</strong></p>}
+      </div>
+
+      <h2>Tournées créées</h2>
+      {admin.etat.tournees.length === 0 && <p>Aucune tournée créée pour l’instant.</p>}
+      {admin.etat.tournees.map((t) => {
+        const bon = new Map<string, { nom: string; quantite: number }>();
+        t.arrets.forEach((a) => {
+          a.lignes.forEach((l) => {
+            const e = bon.get(l.produitId) ?? { nom: l.nom, quantite: 0 };
+            e.quantite += l.quantite;
+            bon.set(l.produitId, e);
+          });
+        });
+        return (
+          <div className="carte" key={t.id}>
+            <div className="ligne"><strong>Tournée {t.id} — {t.jour}</strong><span className="total">{fcfa(t.total)}</span></div>
+            <p className="etiquette">Livreur : {t.livreur} · Grossiste : {t.grossiste} · {t.arrets.length} arrêt(s)</p>
+            <ol>
+              {t.arrets.map((a) => (
+                <li key={a.commandeId} style={{ marginBottom: 8 }}>
+                  <div className="ligne"><span>{a.boutiqueNom} ({a.quartier})</span><strong>{fcfa(a.montant)}</strong></div>
+                  <div className="etiquette">Commande {a.commandeId} — {a.lignes.map((l) => `${l.quantite} × ${l.nom}`).join(', ')}</div>
+                </li>
+              ))}
+            </ol>
+            <h3>Bon de préparation de cette tournée</h3>
+            {bon.size === 0 ? (
+              <p className="etiquette">Rien à acheter.</p>
+            ) : (
+              <ul className="liste-simple">
+                {[...bon.values()].map((l) => (
+                  <li key={l.nom}><div className="ligne"><span>{l.nom}</span><strong>× {l.quantite}</strong></div></li>
+                ))}
+              </ul>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* --- Boutiques admin (A08/A09) : liste + fiche boutique ------------------- */
+export function BoutiquesAdmin({ magasin }: { magasin: Magasin }) {
+  const admin = useAdmin();
+  const commandes = fusionnerCommandes(magasin.etat.commandes, admin.etat);
+  const [selectionnee, setSelectionnee] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  function approuver(boutiqueId: string) {
+    if (!magasin.enLigne) {
+      setMessage('Connexion internet requise — l’approbation ne se fait pas hors ligne.');
+      return;
+    }
+    admin.mettreAJour({ boutiquesApprouvees: [...admin.etat.boutiquesApprouvees, boutiqueId] });
+    const b = magasin.boutiques.find((x) => x.id === boutiqueId);
+    setMessage(`${b?.nom ?? boutiqueId} approuvée et intégrée (aucun crédit-stock accordé — Phase 3, décision à confirmer par Issa).`);
+    magasin.enregistrerAction('Approbation boutique', `${b?.nom ?? boutiqueId} approuvée et intégrée`);
+  }
+
+  function planifierVisite(boutiqueId: string) {
+    if (!magasin.enLigne) {
+      setMessage('Connexion internet requise — la planification de visite ne se fait pas hors ligne.');
+      return;
+    }
+    const b = magasin.boutiques.find((x) => x.id === boutiqueId);
+    if (!b) return;
+    const visite: Visite = {
+      id: `V${Date.now()}`,
+      boutiqueId: b.id,
+      boutiqueNom: b.nom,
+      quartier: b.quartier,
+      motif: 'Visite de suivi planifiée par l’admin',
+      statut: 'a_faire',
+    };
+    admin.mettreAJour({ visitesPlanifiees: [visite, ...admin.etat.visitesPlanifiees] });
+    setMessage(`Visite de suivi planifiée pour ${b.nom} (animateur du quartier ${b.quartier}).`);
+    magasin.enregistrerAction('Visite planifiée', `Visite de suivi planifiée pour ${b.nom}`);
+  }
+
+  if (selectionnee) {
+    const b = magasin.boutiques.find((x) => x.id === selectionnee);
+    if (!b) {
+      setSelectionnee(null);
+      return null;
+    }
+    const statut = statutBoutique(b, admin);
+    const visites = [
+      ...magasin.visites.filter((v) => v.boutiqueId === b.id),
+      ...admin.etat.visitesPlanifiees.filter((v) => v.boutiqueId === b.id),
+    ];
+    const diagnostics = DIAGNOSTICS_GRAINE.filter((d) => d.boutiqueId === b.id);
+    const commandesBoutique = commandes.filter((c) => c.boutiqueId === b.id);
+    const manques = manquesStockBoutique(b.id);
+    const stockDeclareInfo = STOCKS_DECLARES[b.id];
+    return (
+      <div className="page">
+        <Synchro magasin={magasin} />
+        <button type="button" className="btn btn-secondaire" onClick={() => { setSelectionnee(null); setMessage(null); }}>
+          ← Retour à la liste des boutiques
+        </button>
+        <h1 style={{ marginTop: 16 }}>Fiche boutique — {b.nom}</h1>
+        <p className="etiquette">Données EXEMPLE — aucune donnée réelle.</p>
+        <RegleConfidentialite />
+        {message && <div className="bandeau-info"><strong>{message}</strong></div>}
+
+        <div className="carte">
+          <h3 style={{ marginTop: 0 }}>Conditions de la boutique</h3>
+          <div className="ligne"><span>Statut</span><strong>{statut === 'active' ? 'Active' : 'En attente'}</strong></div>
+          <div className="ligne"><span>Quartier</span><span>{b.quartier}</span></div>
+          <div className="ligne"><span>Gérant(e)</span><span>{b.gerant}</span></div>
+          <div className="ligne"><span>Téléphone</span><span>{b.telephone}</span></div>
+          <div className="ligne"><span>RCCM</span><span>{b.rccm}</span></div>
+          <div className="ligne"><span>Capacité</span><span>{b.capacite}</span></div>
+          {stockDeclareInfo && (
+            <p className="etiquette">
+              Stock déclaré : dernière mise à jour {stockDeclareInfo.maj}
+              {stockDeclareInfo.joursDepuisMaj > 7 ? ' — À vérifier (plus de 7 jours sans mise à jour)' : ''}.
+            </p>
+          )}
+          {statut === 'en_attente' && (
+            <button type="button" className="btn btn-primaire" disabled={!magasin.enLigne} onClick={() => approuver(b.id)}>
+              Approuver et intégrer
+            </button>
+          )}
+        </div>
+
+        <div className="carte">
+          <h3 style={{ marginTop: 0 }}>Ce qui lui manque</h3>
+          {diagnostics.length === 0 && manques.length === 0 && <p>Rien de signalé pour l’instant.</p>}
+          {diagnostics.map((d) => (
+            <div key={d.id} style={{ marginBottom: 8 }}>
+              <p><strong>Diagnostic du {d.date} ({d.animateur})</strong></p>
+              <ul>
+                {d.manques.map((m) => (<li key={m}>{m}</li>))}
+              </ul>
+              {d.note && <p className="etiquette">{d.note}</p>}
+            </div>
+          ))}
+          {manques.length > 0 && (
+            <div>
+              <p><strong>Stock déclaré (quantités seulement) :</strong></p>
+              <ul>
+                {manques.map((m) => (<li key={m.nom}><strong>{m.nom}</strong> — {m.detail}</li>))}
+              </ul>
+            </div>
+          )}
+        </div>
+
+        <div className="carte">
+          <h3 style={{ marginTop: 0 }}>Historique des visites de l’animateur</h3>
+          {visites.length === 0 && <p>Aucune visite enregistrée.</p>}
+          <ul className="liste-simple">
+            {visites.map((v) => (
+              <li key={v.id}>
+                <div className="ligne">
+                  <span>{v.motif}</span>
+                  <span className={`pastille ${v.statut === 'faite' ? 'pastille-ok' : 'pastille-ambre'}`}>
+                    {v.statut === 'faite' ? 'Faite' : 'À faire'}
+                  </span>
+                </div>
+                <div className="etiquette">{v.quartier}</div>
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="btn btn-secondaire" disabled={!magasin.enLigne} onClick={() => planifierVisite(b.id)}>
+            Planifier une visite de suivi
+          </button>
+        </div>
+
+        <div className="carte">
+          <h3 style={{ marginTop: 0 }}>Diagnostic remonté du terrain</h3>
+          {diagnostics.length === 0 ? (
+            <p>Aucun diagnostic enregistré pour cette boutique.</p>
+          ) : (
+            diagnostics.map((d) => (
+              <div key={d.id}>
+                <p>{d.manques.join(' ; ')}</p>
+                <p className="etiquette">{d.date} · {d.animateur} · {d.quartier}</p>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="carte">
+          <h3 style={{ marginTop: 0 }}>Historique des commandes</h3>
+          {commandesBoutique.length === 0 && <p>Aucune commande.</p>}
+          <ul className="liste-simple">
+            {commandesBoutique.map((c) => (
+              <li key={c.id}>
+                <div className="ligne">
+                  <span>{c.id} — {c.creeLe}</span>
+                  <span className={`pastille ${statutCommandeClasse(c.statut)}`}>{statutCommandeLabel(c.statut)}</span>
+                </div>
+                <div className="etiquette">{c.lignes.map((l) => `${l.quantite} × ${l.nom}`).join(', ')}</div>
+                <div className="ligne"><span>Total</span><strong>{fcfa(c.total)}</strong></div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="page">
+      <Synchro magasin={magasin} />
+      <h1>Boutiques affiliées</h1>
+      <p className="etiquette">Données EXEMPLE — aucune donnée réelle.</p>
+      <RegleConfidentialite />
+      {message && <div className="bandeau-info"><strong>{message}</strong></div>}
+      {magasin.boutiques.map((b) => {
+        const statut = statutBoutique(b, admin);
+        return (
+          <div className="carte" key={b.id}>
+            <div className="ligne">
+              <strong>{b.nom}</strong>
+              <span className={`pastille ${statut === 'active' ? 'pastille-ok' : 'pastille-ambre'}`}>
+                {statut === 'active' ? 'Active' : 'En attente'}
+              </span>
+            </div>
+            <p className="etiquette">{b.quartier} · {b.gerant} · {b.telephone}</p>
+            <p className="etiquette">RCCM : {b.rccm} · {b.capacite}</p>
+            <p className="etiquette">
+              Commandes : {commandes.filter((c) => c.boutiqueId === b.id).length} ·
+              Visites : {magasin.visites.filter((v) => v.boutiqueId === b.id).length + admin.etat.visitesPlanifiees.filter((v) => v.boutiqueId === b.id).length} ·
+              Diagnostics : {DIAGNOSTICS_GRAINE.filter((d) => d.boutiqueId === b.id).length}
+            </p>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-secondaire btn-petit" onClick={() => setSelectionnee(b.id)}>
+                Voir la fiche boutique
+              </button>
+              {statut === 'en_attente' && (
+                <button type="button" className="btn btn-primaire btn-petit" disabled={!magasin.enLigne} onClick={() => approuver(b.id)}>
+                  Approuver et intégrer
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* --- Finances admin (A11) : marge, recettes, rapprochement, J+90 --------- */
+export function FinancesAdmin({ magasin }: { magasin: Magasin }) {
+  const admin = useAdmin();
+  const commandes = fusionnerCommandes(magasin.etat.commandes, admin.etat);
+  const [coutLabel, setCoutLabel] = useState('');
+  const [coutMontant, setCoutMontant] = useState('');
+  const [coutErreur, setCoutErreur] = useState<string | null>(null);
+
+  const livrees = commandes.filter((c) => c.statut === 'livree');
+  const venteTot = livrees.reduce((s, c) => s + c.total, 0);
+  const achatTot = livrees.reduce((s, c) => s + achatCommande(c), 0);
+  const margeBrute = venteTot - achatTot;
+  const recettes = { especes: 0, orange_money: 0, moov_money: 0, wave: 0 };
+  livrees.forEach((c) => {
+    recettes[c.paiement] = (recettes[c.paiement] ?? 0) + c.total;
+  });
+  const coutsTot = admin.etat.couts.reduce((s, c) => s + c.montant, 0);
+  const especesLivrees = livrees.filter((c) => c.paiement === 'especes');
+  const attendu = especesLivrees.reduce((s, c) => s + c.total, 0);
+  const encaisse = especesLivrees.reduce((s, c) => s + encaisseCommande(c), 0);
+  const ecart = attendu - encaisse;
+  const especesEncaissees = livrees
+    .filter((c) => c.paiement === 'especes')
+    .reduce((s, c) => s + encaisseCommande(c), 0);
+  const prelevement = Math.round(especesEncaissees * PRELEVEMENT_ETAT_TAUX);
+  const margeNette = margeBrute - coutsTot - prelevement;
+  const produitsEffectifs = PRODUITS.map((p) => ({ ...p, enStock: p.enStock && !admin.etat.rupture[p.id] }));
+  const taux = tauxRupture(produitsEffectifs);
+  const nbRuptures = produitsEffectifs.filter((p) => !p.enStock).length;
+  const termCount = livrees.length;
+  const recommandes = 0; // Recommandes (réachat) — suivi en Marche 3, 0 au socle.
+
+  function ajouterCout() {
+    if (!magasin.enLigne) {
+      setCoutErreur('Connexion internet requise — l’ajout de coût ne se fait pas hors ligne.');
+      return;
+    }
+    const montant = parseInt(coutMontant, 10);
+    if (!coutLabel.trim()) {
+      setCoutErreur('Indiquez le libellé du coût.');
+      return;
+    }
+    if (!Number.isFinite(montant) || montant < 1) {
+      setCoutErreur('Indiquez un montant en FCFA (au moins 1 FCFA).');
+      return;
+    }
+    const cout = { id: `COUT-${Date.now()}`, label: coutLabel.trim(), montant };
+    admin.mettreAJour({ couts: [...admin.etat.couts, cout] });
+    setCoutLabel('');
+    setCoutMontant('');
+    setCoutErreur(null);
+    magasin.enregistrerAction('Coût ajouté', `${cout.label} — ${fcfa(cout.montant)}`);
+  }
+
+  return (
+    <div className="page">
+      <Synchro magasin={magasin} />
+      <h1>Finances &amp; recettes</h1>
+      <p className="etiquette">Tous les montants sont fictifs (EXEMPLE). Prix d’achat EXEMPLE par référence.</p>
+      <RegleConfidentialite />
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
+        <Kpi label="Ventes livrées" valeur={fcfa(venteTot)} sous={`${livrees.length} commande(s) livrée(s)`} />
+        <Kpi label="Marge brute (vente − achat)" valeur={fcfa(margeBrute)} sous="Avant coûts et prélèvement" />
+        <Kpi label="Marge nette (après coûts et prélèvement)" valeur={fcfa(margeNette)} sous="Marge brute − coûts − prélèvement État 1 %" alerte={margeNette <= 0} />
+        <Kpi label="Taux de rupture" valeur={`${taux} %`} sous={`${nbRuptures} / ${produitsEffectifs.length} références en rupture`} alerte={taux >= SEUILS_J90.tauxRuptureMaxPct} />
+      </div>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Marge par commande livrée</h3>
+        {livrees.length === 0 && <p>Aucune commande livrée pour l’instant — la marge apparaîtra ici.</p>}
+        {livrees.map((c) => (
+          <div className="ligne" key={c.id} style={{ padding: '8px 0', borderBottom: '1px solid #d9d9d9' }}>
+            <span>{c.id} · {c.boutiqueNom}</span>
+            <span>Vente {fcfa(c.total)} · Achat {fcfa(achatCommande(c))} (EXEMPLE) · <strong>Marge {fcfa(margeCommande(c))}</strong></span>
+          </div>
+        ))}
+      </div>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Recettes par moyen de paiement</h3>
+        <div className="ligne"><span>Espèces (à la livraison)</span><strong>{fcfa(recettes.especes)}</strong></div>
+        <div className="ligne"><span>Orange Money</span><strong>{fcfa(recettes.orange_money)}</strong></div>
+        <div className="ligne"><span>Moov Money</span><strong>{fcfa(recettes.moov_money)}</strong></div>
+        <div className="ligne"><span>Wave</span><strong>{fcfa(recettes.wave)}</strong></div>
+      </div>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Espèces : attendu et reçu</h3>
+        <p>Attendu : {fcfa(attendu)} · Encaissé par le livreur : {fcfa(encaisse)}</p>
+        {ecart !== 0 ? (
+          <p style={{ color: '#b91c1c', fontWeight: 700 }}>Écart : {fcfa(ecart)} — Vérifier avec le livreur.</p>
+        ) : (
+          <p style={{ color: '#14532d', fontWeight: 700 }}>Écart : 0 FCFA — aucun écart.</p>
+        )}
+        {especesLivrees.filter((c) => c.total - encaisseCommande(c) !== 0).map((c) => (
+          <p className="etiquette" key={c.id}>
+            {c.id} : attendu {fcfa(c.total)}, encaissé {fcfa(encaisseCommande(c))}
+            {c.motifEcart ? ` — motif : ${c.motifEcart}` : ''}
+          </p>
+        ))}
+      </div>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Coûts du pilote (EXEMPLE)</h3>
+        {admin.etat.couts.map((c) => (
+          <div className="ligne" key={c.id}><span>{c.label}</span><strong>{fcfa(c.montant)}</strong></div>
+        ))}
+        <p>Prélèvement État 1 % sur retraits espèces (EXEMPLE) : {fcfa(prelevement)} · Total coûts : {fcfa(coutsTot)}</p>
+        <label>
+          Libellé du coût
+          <input type="text" value={coutLabel} onChange={(e) => setCoutLabel(e.target.value)} placeholder="Libellé du coût (exemple)" />
+        </label>
+        <label>
+          Montant (FCFA)
+          <input type="number" min={1} value={coutMontant} onChange={(e) => setCoutMontant(e.target.value)} placeholder="Montant FCFA" />
+        </label>
+        <button type="button" className="btn btn-primaire" disabled={!magasin.enLigne} onClick={ajouterCout}>
+          Ajouter le coût
+        </button>
+        {coutErreur && <p style={{ color: '#b91c1c', marginTop: 8 }}>{coutErreur}</p>}
+      </div>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Critères d’arrêt du pilote à J+90</h3>
+        <CritereJ90 label="Marge nette positive" valeur={`${fcfa(margeNette)} (EXEMPLE)`} atteint={margeNette > 0} />
+        <CritereJ90 label="Taux de rupture inférieur à 10 %" valeur={`${taux} % (${nbRuptures} / ${produitsEffectifs.length} références)`} atteint={taux < SEUILS_J90.tauxRuptureMaxPct} />
+        <CritereJ90 label={`Commandes terminées — seuil ${SEUILS_J90.commandesTerminees} (EXEMPLE)`} valeur={`${termCount} commande(s)`} atteint={termCount >= SEUILS_J90.commandesTerminees} />
+        <CritereJ90 label={`Recommandes (réachat) — seuil ${SEUILS_J90.recommandes} (EXEMPLE)`} valeur={`${recommandes} recommande(s)`} atteint={recommandes >= SEUILS_J90.recommandes} />
+        <CritereJ90 label="Écart d’encaissement égal à 0" valeur={`${fcfa(ecart)} (EXEMPLE)`} atteint={ecart === 0} />
+        <p className="etiquette" style={{ marginTop: 12 }}>
+          Rappel du business plan (D1) : moins de 30 boutiques actives après
+          2 mois · marge par commande inférieure au coût de livraison · plus
+          de 10 % de commandes en rupture ou en retard.
+        </p>
+      </div>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Règles du pilote (EXEMPLE — à confirmer par Issa)</h3>
+        <p>Fenêtre de commande : jusqu’à {REGLES.fermetureCommandeJour} {REGLES.fermetureCommandeHeure} · Jour de livraison fixe : {REGLES.jourLivraison} · Commande minimale : {fcfa(REGLES.commandeMinimaleFcfa)}.</p>
+        <p>Couverture cible : {REGLES.couvertureJours} jours · Fenêtre de consommation : {REGLES.fenetreConsommationJours} jours · Seuils d’alerte : {REGLES.seuilAmbreJours} jours (ambre) / {REGLES.seuilRougeJours} jour (rouge).</p>
+      </div>
+    </div>
+  );
+}
+
+/* --- Fournisseurs & registre des litiges (A12) ----------------------------- */
+export function FournisseursAdmin({ magasin }: { magasin: Magasin }) {
+  const admin = useAdmin();
+  const [filtre, setFiltre] = useState<'tous' | StatutLitige>('tous');
+  const [message, setMessage] = useState<string | null>(null);
+
+  const litiges = admin.etat.litiges.filter((l) => filtre === 'tous' || l.statut === filtre);
+  const ouverts = admin.etat.litiges.filter((l) => l.statut !== 'cloture').length;
+
+  function changerStatut(litige: Litige, nouveau: StatutLitige) {
+    if (!magasin.enLigne) {
+      setMessage('Connexion internet requise — le suivi des litiges ne se fait pas hors ligne.');
+      return;
+    }
+    admin.mettreAJour({
+      litiges: admin.etat.litiges.map((l) => (l.id === litige.id ? { ...l, statut: nouveau } : l)),
+    });
+    setMessage(`Litige ${litige.id} (${litige.produit}) : statut « ${LITIGE_STATUT_LABEL[nouveau]} ».`);
+    magasin.enregistrerAction('Litige suivi', `${litige.id} (${litige.produit}) → ${LITIGE_STATUT_LABEL[nouveau]}`);
+  }
+
+  return (
+    <div className="page">
+      <Synchro magasin={magasin} />
+      <h1>Fournisseurs &amp; litiges</h1>
+      <p className="etiquette">Données EXEMPLE.</p>
+      <div className="bandeau-info">
+        Le réseau n’a pas de stock propre : aucun entrepôt, aucun inventaire du
+        réseau (CDC §3). Les achats se font chez les grossistes ci-dessous.
+      </div>
+      {message && <div className="bandeau-info"><strong>{message}</strong></div>}
+
+      <h2>Grossistes (EXEMPLE)</h2>
+      {FOURNISSEURS_EXEMPLE.map((f) => (
+        <div className="carte" key={f.id}>
+          <div className="ligne"><strong>{f.nom}</strong><span className="pastille pastille-ok">Fournisseur</span></div>
+          <p className="etiquette">{f.zone} · {f.specialite}</p>
+          <p className="etiquette">Contact : {f.telephone}</p>
+        </div>
+      ))}
+
+      <h2>Registre des litiges ({ouverts} ouvert(s))</h2>
+      <p className="etiquette">Litiges issus des réceptions (colis abîmé ou manquant, signalés par les boutiquiers ou les livreurs). Suivis jusqu’à leur clôture : remplacement ou avoir.</p>
+      <label>
+        Filtrer par statut
+        <select value={filtre} onChange={(e) => setFiltre(e.target.value as 'tous' | StatutLitige)}>
+          <option value="tous">Tous les litiges</option>
+          {(['signale', 'remplace', 'avoir', 'cloture'] as StatutLitige[]).map((s) => (
+            <option key={s} value={s}>{LITIGE_STATUT_LABEL[s]}</option>
+          ))}
+        </select>
+      </label>
+      {litiges.length === 0 && <p>Aucun litige dans cette catégorie.</p>}
+      {litiges.map((l) => (
+        <div className="carte" key={l.id}>
+          <div className="ligne">
+            <strong>{l.id} — {LITIGE_TYPE_LABEL[l.type]}</strong>
+            <span className={`pastille ${l.statut === 'cloture' ? 'pastille-ok' : l.statut === 'signale' ? 'pastille-rouge' : 'pastille-ambre'}`}>
+              {LITIGE_STATUT_LABEL[l.statut]}
+            </span>
+          </div>
+          <p>{l.produit} — commande {l.commandeId}</p>
+          <p className="etiquette">{l.boutiqueNom} · {l.quartier} · {l.date}</p>
+          <p className="etiquette">Attendu : {l.attendu} · Reçu conforme : {l.recu} · Abîmé : {l.abime} · Manquant : {l.manquant}</p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {l.statut === 'signale' && (
+              <button type="button" className="btn btn-primaire btn-petit" disabled={!magasin.enLigne} onClick={() => changerStatut(l, 'remplace')}>
+                Marquer remplacé
+              </button>
+            )}
+            {(l.statut === 'signale' || l.statut === 'remplace') && (
+              <button type="button" className="btn btn-secondaire btn-petit" disabled={!magasin.enLigne} onClick={() => changerStatut(l, 'avoir')}>
+                Accorder un avoir
+              </button>
+            )}
+            {(l.statut === 'remplace' || l.statut === 'avoir') && (
+              <button type="button" className="btn btn-secondaire btn-petit" disabled={!magasin.enLigne} onClick={() => changerStatut(l, 'cloture')}>
+                Clôturer
+              </button>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* --- Notifications admin (A13) --------------------------------------------- */
+export function NotificationsAdmin({ magasin }: { magasin: Magasin }) {
+  const admin = useAdmin();
+  const [filtre, setFiltre] = useState<'tous' | NotificationAdmin['type']>('tous');
+  const notifs = useMemo(() => construireNotifications(magasin, admin), [magasin, admin]);
+  const nonLues = notifs.filter((n) => !admin.etat.notifsLues.includes(n.id));
+  const affichees = notifs.filter((n) => filtre === 'tous' || n.type === filtre);
+  const types = ['commande', 'stock', 'ecart', 'litige', 'diagnostic', 'boutique'] as const;
+
+  function marquerLue(id: string) {
+    if (admin.etat.notifsLues.includes(id)) return;
+    admin.mettreAJour({ notifsLues: [...admin.etat.notifsLues, id] });
+  }
+
+  function toutMarquerLu() {
+    admin.mettreAJour({ notifsLues: notifs.map((n) => n.id) });
+  }
+
+  return (
+    <div className="page">
+      <Synchro magasin={magasin} />
+      <h1>Notifications</h1>
+      <p className="etiquette">
+        {notifs.length} notification(s) · {nonLues.length} non lue(s) — nouvelles
+        commandes, alertes stock, écarts, litiges, diagnostics.
+      </p>
+      <button type="button" className="btn btn-secondaire" disabled={nonLues.length === 0} onClick={toutMarquerLu}>
+        Tout marquer comme lu
+      </button>
+      <div className="chips" style={{ marginTop: 12 }}>
+        <button
+          type="button"
+          className={`chip ${filtre === 'tous' ? 'actif' : ''}`}
+          onClick={() => setFiltre('tous')}
+        >
+          Toutes ({notifs.length})
+        </button>
+        {types.map((t) => {
+          const n = notifs.filter((x) => x.type === t).length;
+          if (n === 0) return null;
+          return (
+            <button
+              key={t}
+              type="button"
+              className={`chip ${filtre === t ? 'actif' : ''}`}
+              onClick={() => setFiltre(t)}
+            >
+              {NOTIF_TYPE_LABEL[t]} ({n})
+            </button>
+          );
+        })}
+      </div>
+      {affichees.length === 0 && <p>Aucune notification dans cette catégorie.</p>}
+      {affichees.map((n) => {
+        const lue = admin.etat.notifsLues.includes(n.id);
+        return (
+          <div className="carte" key={n.id} style={lue ? { opacity: 0.75 } : { border: '2px solid #14532d' }}>
+            <div className="ligne">
+              <span className={`pastille ${n.type === 'ecart' || n.type === 'litige' ? 'pastille-rouge' : n.type === 'stock' ? 'pastille-ambre' : 'pastille-ok'}`}>
+                {NOTIF_TYPE_LABEL[n.type]}
+              </span>
+              <span className="etiquette">{n.date}</span>
+            </div>
+            <p style={{ fontWeight: lue ? 400 : 700, marginTop: 8 }}>{n.titre}</p>
+            <p className="etiquette">{n.detail}</p>
+            {!lue && (
+              <button type="button" className="btn btn-secondaire btn-petit" onClick={() => marquerLue(n.id)}>
+                Marquer comme lu
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* --- Menu admin : sections hors barre de navigation ------------------------ */
+export function MenuAdmin({ magasin, onNaviguer }: { magasin: Magasin; onNaviguer: (onglet: string) => void }) {
+  const admin = useAdmin();
+  const commandes = fusionnerCommandes(magasin.etat.commandes, admin.etat);
+  const enAttente = commandes.filter((c) => c.statut === 'en_attente').length;
+  const notifs = useMemo(() => construireNotifications(magasin, admin), [magasin, admin]);
+  const nonLues = notifs.filter((n) => !admin.etat.notifsLues.includes(n.id)).length;
+  const litigesOuverts = admin.etat.litiges.filter((l) => l.statut !== 'cloture').length;
+  const especesLivrees = commandes.filter((c) => c.statut === 'livree' && c.paiement === 'especes');
+  const ecart = especesLivrees.reduce((s, c) => s + c.total, 0) - especesLivrees.reduce((s, c) => s + encaisseCommande(c), 0);
+
+  return (
+    <div className="page">
+      <Synchro magasin={magasin} />
+      <h1>Menu admin</h1>
+      <p className="etiquette">Toutes les sections de l’admin central — données EXEMPLE.</p>
+      <RegleConfidentialite />
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Finances &amp; marges</h3>
+        <p className="etiquette">Marge par commande et globale, recettes par moyen de paiement, coûts, prélèvement État 1 %, rapprochement des encaissements, critères d’arrêt J+90.</p>
+        <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('finances')}>
+          Ouvrir les finances{ecart !== 0 ? ` — écart ${fcfa(ecart)} à vérifier` : ''}
+        </button>
+      </div>
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Fournisseurs &amp; litiges</h3>
+        <p className="etiquette">Grossistes du pilote et registre des litiges (colis abîmé ou manquant) issus des réceptions.</p>
+        <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('fournisseurs')}>
+          Ouvrir fournisseurs &amp; litiges ({litigesOuverts} ouvert(s))
+        </button>
+      </div>
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Notifications</h3>
+        <p className="etiquette">Nouvelles commandes, alertes stock, écarts, diagnostics remontés du terrain.</p>
+        <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('notifications')}>
+          Ouvrir les notifications ({nonLues} non lue(s))
+        </button>
+      </div>
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Commandes en attente</h3>
+        <p className="etiquette">{enAttente} commande(s) en attente de validation.</p>
+        <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('commandes')}>
+          Voir les commandes
+        </button>
+      </div>
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Règles du pilote (EXEMPLE — à confirmer)</h3>
+        <p>Fenêtre de commande : jusqu’à {REGLES.fermetureCommandeJour} {REGLES.fermetureCommandeHeure}</p>
+        <p>Jour de livraison : {REGLES.jourLivraison}</p>
+        <p>Commande minimale : {fcfa(REGLES.commandeMinimaleFcfa)}</p>
+        <p>Seuils d’alerte stock : {REGLES.seuilAmbreJours} jours (ambre) / {REGLES.seuilRougeJours} jour (rouge)</p>
+      </div>
+    </div>
+  );
+}

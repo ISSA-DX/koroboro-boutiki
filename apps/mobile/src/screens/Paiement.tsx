@@ -1,0 +1,181 @@
+// ---------------------------------------------------------------------------
+// Choix du paiement — Koroboro Boutiki (phase 2)
+// ---------------------------------------------------------------------------
+// Écran de choix du moyen de paiement à la livraison, à brancher sur la
+// confirmation de commande (B09) : Orange Money D'ABORD (défaut Q1),
+// puis Moov Money, Wave, et espèces à la livraison.
+// ÉTAT ACTUEL — SIMULATION CLAIREMENT ÉTIQUETÉE : tant que l'intégration
+// opérateur réelle n'est pas branchée (voir docs/PAIEMENTS.md), les
+// paiements mobile money sont des SIMULATIONS — le bandeau
+// « SIMULATION — pas un vrai paiement » s'affiche à l'écran et le statut
+// renvoyé par le serveur est SIMULATION_PAYE. Aucun argent ne bouge.
+// Une commande payée (même en simulation) n'apparaît plus
+// « À encaisser » chez le livreur : le serveur renvoie
+// montantAEncaisser = 0.
+// ---------------------------------------------------------------------------
+
+import { useState } from 'react';
+import { fcfa } from '../lib/format';
+import { ErreurApi, appelApi, type SessionMobile } from '../lib/api';
+import type { useMagasin } from '../lib/store';
+
+type Magasin = ReturnType<typeof useMagasin>;
+
+export type MoyenPaiementMobile = 'ORANGE_MONEY' | 'MOOV_MONEY' | 'WAVE' | 'ESPECES';
+
+const MOYENS: { id: MoyenPaiementMobile; label: string; detail: string }[] = [
+  { id: 'ORANGE_MONEY', label: 'Orange Money', detail: 'Paiement mobile à la livraison — opérateur par défaut.' },
+  { id: 'MOOV_MONEY', label: 'Moov Money', detail: 'Paiement mobile à la livraison.' },
+  { id: 'WAVE', label: 'Wave', detail: 'Paiement mobile à la livraison.' },
+  { id: 'ESPECES', label: 'Espèces à la livraison', detail: 'Vous payez le livreur en espèces, à la réception.' },
+];
+
+interface PaiementInitie {
+  id: string;
+  statut: string;
+  simulation: boolean;
+  libelle: string;
+  message: string;
+  reference: string | null;
+}
+
+/**
+ * Choix du paiement, branché sur la confirmation de commande (B09,
+ * phase finale). Le moyen choisi au panier est pré-sélectionné
+ * (moyenInitial). La création de commande a DÉJÀ initié le paiement
+ * côté serveur (SIMULATION_PAYE pour le mobile money, EN_ATTENTE pour
+ * les espèces) : initier de nouveau un mobile money renvoie 409
+ * « déjà payée » — ce n'est pas une erreur, on relit alors la commande
+ * (GET /api/commandes/:id) pour afficher son état de paiement réel.
+ */
+export function ChoixPaiement(props: {
+  magasin: Magasin;
+  commandeId: string;
+  montant: number;
+  moyenInitial?: MoyenPaiementMobile;
+  onTermine?: (paiement: PaiementInitie | null) => void;
+}) {
+  const { magasin, commandeId, montant, moyenInitial, onTermine } = props;
+  const [moyen, setMoyen] = useState<MoyenPaiementMobile>(moyenInitial ?? 'ORANGE_MONEY');
+  const [resultat, setResultat] = useState<PaiementInitie | null>(null);
+  const [message, setMessage] = useState('');
+  const [chargement, setChargement] = useState(false);
+
+  const session: SessionMobile | null = magasin.etat.session;
+  const estMobileMoney = moyen !== 'ESPECES';
+
+  async function confirmer() {
+    setChargement(true);
+    setMessage('');
+    try {
+      const paiement = await appelApi<PaiementInitie>('/paiements/initier', {
+        methode: 'POST',
+        corps: { commandeId, moyen },
+        ctx: session
+          ? { session }
+          : { roleDev: magasin.etat.role ?? undefined, boutiqueDev: magasin.etat.boutiqueId },
+      });
+      setResultat(paiement);
+      magasin.enregistrerAction(
+        'paiement',
+        `Paiement ${commandeId} : ${paiement.libelle} — ${fcfa(montant)}`,
+      );
+      onTermine?.(paiement);
+    } catch (e) {
+      // 409 « déjà payée » : le paiement a été initié à la création de la
+      // commande (mobile money = SIMULATION_PAYE). On relit la commande
+      // pour afficher son état réel au lieu d'une erreur.
+      if (e instanceof ErreurApi && e.statut === 409) {
+        try {
+          const ctx = session
+            ? { session }
+            : { roleDev: magasin.etat.role ?? undefined, boutiqueDev: magasin.etat.boutiqueId };
+          const commandeServeur = await appelApi<{
+            statutPaiement: string;
+            paiementSimulation: boolean;
+            paiementLibelle: string;
+            paiementDetail: { id: string; reference: string | null } | null;
+          }>(`/commandes/${commandeId}`, { ctx });
+          const dejaPaye: PaiementInitie = {
+            id: commandeServeur.paiementDetail?.id ?? commandeId,
+            statut: commandeServeur.statutPaiement,
+            simulation: commandeServeur.paiementSimulation,
+            libelle: commandeServeur.paiementLibelle,
+            message:
+              commandeServeur.statutPaiement === 'SIMULATION_PAYE'
+                ? 'Paiement mobile money enregistré (SIMULATION — pas un vrai paiement). Aucun argent n’a bougé.'
+                : commandeServeur.paiementLibelle,
+            reference: commandeServeur.paiementDetail?.reference ?? null,
+          };
+          setResultat(dejaPaye);
+          onTermine?.(dejaPaye);
+          return;
+        } catch {
+          // La relecture a échoué : on affiche le message du 409.
+        }
+      }
+      setMessage(e instanceof Error ? e.message : 'Impossible d’initier le paiement.');
+      onTermine?.(null);
+    } finally {
+      setChargement(false);
+    }
+  }
+
+  return (
+    <div className="page">
+      <h1>Choix du paiement</h1>
+      <p className="etiquette">
+        Commande {commandeId} · Total à payer : <strong>{fcfa(montant)}</strong>
+      </p>
+
+      {estMobileMoney && (
+        <div className="bandeau-exemple">
+          SIMULATION — pas un vrai paiement. Aucun argent ne bouge tant que
+          l’intégration Orange Money / Moov Money / Wave n’est pas branchée.
+        </div>
+      )}
+
+      {MOYENS.map((m) => (
+        <div className="carte" key={m.id}>
+          <label style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+            <input
+              type="radio"
+              name="moyen-paiement"
+              checked={moyen === m.id}
+              onChange={() => setMoyen(m.id)}
+              style={{ minHeight: 24, width: 24, marginTop: 4 }}
+            />
+            <span>
+              <strong>{m.label}</strong>
+              <span className="etiquette" style={{ display: 'block' }}>
+                {m.detail}
+              </span>
+            </span>
+          </label>
+        </div>
+      ))}
+
+      {resultat ? (
+        <div className="carte carte-verte">
+          <h3 style={{ marginTop: 0 }}>{resultat.libelle}</h3>
+          <p>{resultat.message}</p>
+          {resultat.reference && <p className="etiquette">Référence : {resultat.reference}</p>}
+          {resultat.statut === 'EN_ATTENTE' && (
+            <p className="etiquette">À payer en espèces au livreur, à la réception de la commande.</p>
+          )}
+        </div>
+      ) : (
+        <button type="button" className="btn btn-primaire" onClick={confirmer} disabled={chargement}>
+          {chargement ? 'En cours…' : `Confirmer — ${fcfa(montant)}`}
+        </button>
+      )}
+
+      {message && <div className="bandeau-info espacement-haut">{message}</div>}
+
+      <p className="etiquette centre">
+        Aucune carte bancaire. Le paiement se fait à la livraison, en espèces
+        ou en mobile money (Orange Money, Moov Money, Wave).
+      </p>
+    </div>
+  );
+}
