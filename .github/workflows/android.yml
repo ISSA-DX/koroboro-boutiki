@@ -1,0 +1,74 @@
+# Build APK Android (debug) — Koroboro Boutiki
+# ---------------------------------------------------------------------------
+# Pourquoi ce workflow existe : le build Gradle local est impossible dans la
+# VM de développement Muse (le sandbox intercepte le TCP loopback de la JVM —
+# le daemon Gradle échoue avec « Unexpected type tag 109 found »). Le build
+# Android se fait donc ici, sur GitHub Actions, comme pour Yobou.
+#
+# Déclenchement : manuel (workflow_dispatch) ou sur un tag v* (ex.
+# v0.2.0-android). L'APK debug est signé avec la clé debug générée par
+# Gradle — il suffit pour les tests sur le Pixel 9a d'Issa. Une version
+# release signée avec le vrai keystore viendra plus tard (keystore à créer
+# par Issa, jamais commité).
+#
+# Prérequis : le dépôt GitHub doit contenir apps/mobile (avec
+# package-lock.json et android/gradlew). Aucun secret n'est nécessaire pour
+# le build debug.
+name: Build APK Android (debug)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Installer Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+
+      - name: Installer le JDK Temurin 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Installer le SDK Android
+        uses: android-actions/setup-android@v3
+
+      - name: Installer les dépendances web
+        working-directory: apps/mobile
+        run: npm ci
+
+      - name: Construire l'app web
+        working-directory: apps/mobile
+        run: npm run build
+
+      # Sync Android uniquement : le sync iOS exige macOS + CocoaPods et
+      # n'est pas nécessaire pour l'APK. Les assets web copiés par ce sync
+      # ne sont pas commités (apps/mobile/android/app/src/main/assets/).
+      - name: Synchroniser Capacitor (Android)
+        working-directory: apps/mobile
+        run: npx cap sync android
+
+      # `bash gradlew` (et non `./gradlew`) : le push par snapshot GitHub
+      # ne préserve pas le bit exécutable de gradlew.
+      - name: Construire l'APK debug
+        working-directory: apps/mobile/android
+        run: bash gradlew assembleDebug --no-daemon
+
+      - name: Publier l'APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: koroboro-boutiki-debug-apk
+          path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
