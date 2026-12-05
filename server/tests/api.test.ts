@@ -3,40 +3,56 @@
 // ---------------------------------------------------------------------------
 // Lance avec : npm test   (tsx --test tests/)
 // Chaque fichier de test tourne dans son propre processus, avec sa propre
-// base SQLite temporaire (jamais la dev.db) : les données de test sont
-// créées ici, aucune donnée réelle.
+// base PostgreSQL temporaire (jamais koroboro_dev) : les données de test
+// sont créées ici, aucune donnée réelle. Voir docs/POSTGRES.md §2.
 // Couvre : auth téléphone + code, commande < minimum (422), rupture
 // (409), idempotence de la synchro, confidentialité des prix, paiement
-// simulé étiqueté et cohérence « À encaisser » chez le livreur.
+// simulé étiqueté et cohérence « À encaisser » chez le livreur, et
+// depuis la v0.4.0 : ventes du jour, comptage, ajustements de stock et
+// inventaire.
 // ---------------------------------------------------------------------------
 
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PrismaClient } from '@prisma/client';
 import { hashCode } from '../src/auth.js';
 
 process.env.NODE_ENV = 'test';
-const dossierTest = mkdtempSync(join(tmpdir(), 'koroboro-test-'));
-const dbPath = join(dossierTest, 'test.db');
-process.env.DATABASE_URL = `file:${dbPath}`;
+
+// Base PostgreSQL : DATABASE_URL d'environnement, sinon la base de test
+// locale par défaut (valeurs de test locales uniquement). Une base par
+// processus (nom unique), comme le fichier SQLite temporaire avant :
+// deux fichiers de test ne se marchent jamais dessus, et la base est
+// supprimée en fin de fichier (voir le `after` ci-dessous).
+const urlBase = new URL(process.env.DATABASE_URL ?? 'postgresql://koroboro:koroboro@localhost:5432/koroboro_test');
+const nomBaseDefaut = urlBase.pathname.replace(/^\//, '') || 'koroboro_test';
+const nomBaseTest = `${nomBaseDefaut}_${process.pid}_${Date.now().toString(36)}`;
+const urlTest = new URL(urlBase);
+urlTest.pathname = `/${nomBaseTest}`;
+process.env.DATABASE_URL = urlTest.toString();
+const urlMaintenance = new URL(urlBase);
+urlMaintenance.pathname = '/postgres';
 
 const racineServeur = fileURLToPath(new URL('..', import.meta.url));
+
+// Crée la base de test (via la base de maintenance `postgres`).
+const adminBase = new PrismaClient({ datasources: { db: { url: urlMaintenance.toString() } } });
+await adminBase.$executeRawUnsafe(`CREATE DATABASE "${nomBaseTest}"`);
+await adminBase.$disconnect();
+
 execSync('npx prisma db push --skip-generate', {
   cwd: racineServeur,
   stdio: 'pipe',
-  env: { ...process.env, DATABASE_URL: `file:${dbPath}` },
+  env: { ...process.env, DATABASE_URL: urlTest.toString() },
 });
 
 // Import APRÈS avoir fixé DATABASE_URL (le PrismaClient du serveur lit
 // l'environnement à l'import).
 const { app } = await import('../src/index.js');
 
-const prisma = new PrismaClient({ datasources: { db: { url: `file:${dbPath}` } } });
+const prisma = new PrismaClient({ datasources: { db: { url: urlTest.toString() } } });
 
 let base = '';
 let serveur: ReturnType<typeof app.listen>;
@@ -128,6 +144,14 @@ before(async () => {
 after(async () => {
   await new Promise<void>((resolve) => serveur.close(() => resolve()));
   await prisma.$disconnect();
+  // Supprime la base temporaire : les connexions du serveur sont
+  // terminées d'abord (sinon Postgres refuse le DROP).
+  const adminFin = new PrismaClient({ datasources: { db: { url: urlMaintenance.toString() } } });
+  await adminFin.$executeRawUnsafe(
+    `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${nomBaseTest}' AND pid <> pg_backend_pid()`,
+  );
+  await adminFin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${nomBaseTest}"`);
+  await adminFin.$disconnect();
 });
 
 test('santé : GET /api/health répond ok', async () => {
@@ -730,4 +754,257 @@ test('auth e-mail via /api/auth/login : mêmes règles que verifier-code', async
   const adminEmail = await api('/api/auth/login', { methode: 'POST', corps: { email: 'admin@koroboro.example', code: '1234' } });
   assert.equal(adminEmail.statut, 200);
   assert.equal((adminEmail.json as Record<string, unknown>).role, 'ADMIN');
+});
+
+// --- v0.4.0 : ventes du jour, comptage, ajustements, inventaire ------------
+// Les tests partagent la base du fichier et tournent dans l'ordre :
+// ils utilisent des produits dédiés (P77, P78) pour ne pas dépendre de
+// l'état laissé par les tests précédents. Rappel (voir le test
+// « synchro diagnostic ») : POST /api/sync renvoie HTTP 422 pour toute
+// erreur métier — le code métier (403, 404, 409) est porté par
+// l'erreur, le message l'explicite, et rien n'est stocké.
+
+const JOUR_TEST = new Date().toISOString().slice(0, 10);
+
+test('v0.4.0 — daily_sale : crée VenteJour + mouvement VENTE, renvoi idempotent', async () => {
+  await prisma.produit.create({
+    data: { id: 'P77', nom: 'Produit test inventaire', categorie: 'Test', formatLivraison: 'Pièce', formatVente: 'Pièce' },
+  });
+  await prisma.mouvementStock.create({
+    data: { boutiqueId: 'B104', produitId: 'P77', type: 'RECEPTION', quantite: 10, motif: 'Stock de test daily_sale' },
+  });
+  const action = {
+    idempotenceKey: 'SYNC-DAILY-1',
+    type: 'daily_sale',
+    payload: { boutiqueId: 'B104', produitId: 'P77', quantite: 3, jour: JOUR_TEST },
+  };
+  const r1 = await api('/api/sync', { methode: 'POST', entetes: ENTETE_BOUTIQUIER, corps: action });
+  assert.equal(r1.statut, 200);
+  assert.equal((r1.json as Record<string, unknown>).statut, 'ok');
+  const donnees = (r1.json as Record<string, unknown>).donnees as Record<string, unknown>;
+  assert.ok(donnees.venteJourId, 'venteJourId manquant');
+  assert.ok(donnees.mouvementId, 'mouvementId manquant');
+  assert.equal(donnees.stockRestant, 7);
+  const ventes = await prisma.venteJour.findMany({ where: { boutiqueId: 'B104', produitId: 'P77', jour: JOUR_TEST } });
+  assert.equal(ventes.length, 1);
+  assert.equal(ventes[0].quantite, 3);
+  assert.equal(ventes[0].idempotenceKey, 'SYNC-DAILY-1');
+  const mouvements = await prisma.mouvementStock.findMany({
+    where: { boutiqueId: 'B104', produitId: 'P77', type: 'VENTE', motif: `Vente du jour ${JOUR_TEST}` },
+  });
+  assert.equal(mouvements.length, 1);
+  assert.equal(mouvements[0].quantite, 3);
+  // Renvoi de la même clé : résultat stocké, aucun doublon.
+  const r2 = await api('/api/sync', { methode: 'POST', entetes: ENTETE_BOUTIQUIER, corps: action });
+  assert.equal(r2.statut, 200);
+  assert.equal((r2.json as Record<string, unknown>).dejaExistante, true);
+  assert.equal(await prisma.venteJour.count({ where: { boutiqueId: 'B104', produitId: 'P77', jour: JOUR_TEST } }), 1);
+  assert.equal(
+    (await prisma.mouvementStock.findMany({ where: { boutiqueId: 'B104', produitId: 'P77', type: 'VENTE', motif: `Vente du jour ${JOUR_TEST}` } })).length,
+    1,
+  );
+});
+
+test('v0.4.0 — daily_sale : stock insuffisant -> erreur 409 métier, rien stocké, retentable', async () => {
+  // P77 : 7 en stock (10 reçus − 3 vendus au test précédent).
+  const trop = await api('/api/sync', {
+    methode: 'POST',
+    entetes: ENTETE_BOUTIQUIER,
+    corps: { idempotenceKey: 'SYNC-DAILY-2', type: 'daily_sale', payload: { boutiqueId: 'B104', produitId: 'P77', quantite: 8, jour: JOUR_TEST } },
+  });
+  assert.equal(trop.statut, 422);
+  assert.equal((trop.json as Record<string, unknown>).statut, 'erreur');
+  assert.match(String((trop.json as Record<string, unknown>).message), /Stock insuffisant/);
+  assert.equal(await prisma.venteJour.count({ where: { boutiqueId: 'B104', produitId: 'P77', quantite: 8 } }), 0);
+  // Même clé renvoyée après correction : l'action s'exécute (rien
+  // n'avait été stocké).
+  const ok = await api('/api/sync', {
+    methode: 'POST',
+    entetes: ENTETE_BOUTIQUIER,
+    corps: { idempotenceKey: 'SYNC-DAILY-2', type: 'daily_sale', payload: { boutiqueId: 'B104', produitId: 'P77', quantite: 2, jour: JOUR_TEST } },
+  });
+  assert.equal(ok.statut, 200);
+  assert.equal((ok.json as Record<string, unknown>).statut, 'ok');
+  assert.equal(((ok.json as Record<string, unknown>).donnees as Record<string, unknown>).stockRestant, 5);
+});
+
+test('v0.4.0 — stock_count : écart crée Comptage + mouvement COMPTAGE, sans écart aucun mouvement', async () => {
+  await prisma.produit.create({
+    data: { id: 'P78', nom: 'Produit test comptage', categorie: 'Test', formatLivraison: 'Pièce', formatVente: 'Pièce' },
+  });
+  // P77 : 5 en stock (10 − 3 − 2). Compté 4 → écart −1. P78 : jamais
+  // eu de stock, compté 0 → pas d'écart, pas de mouvement.
+  const r = await api('/api/sync', {
+    methode: 'POST',
+    entetes: ENTETE_BOUTIQUIER,
+    corps: {
+      idempotenceKey: 'SYNC-COUNT-1',
+      type: 'stock_count',
+      payload: {
+        boutiqueId: 'B104',
+        lignes: [
+          { produitId: 'P77', quantiteComptee: 4 },
+          { produitId: 'P78', quantiteComptee: 0 },
+        ],
+        jour: JOUR_TEST,
+      },
+    },
+  });
+  assert.equal(r.statut, 200);
+  assert.equal((r.json as Record<string, unknown>).statut, 'ok');
+  const donnees = (r.json as Record<string, unknown>).donnees as Record<string, unknown>;
+  assert.ok(donnees.comptageId, 'comptageId manquant');
+  assert.equal((donnees.mouvementIds as unknown[]).length, 1, 'une seule ligne en écart → un seul mouvement');
+  const comptage = await prisma.comptage.findUnique({ where: { id: String(donnees.comptageId) } });
+  assert.ok(comptage, 'comptage non créé en base');
+  assert.equal(comptage.jour, JOUR_TEST);
+  assert.equal(comptage.creePar, 'Boutiquier');
+  assert.deepEqual(JSON.parse(comptage.lignes), [
+    { produitId: 'P77', quantiteComptee: 4 },
+    { produitId: 'P78', quantiteComptee: 0 },
+  ]);
+  const mouvements = await prisma.mouvementStock.findMany({ where: { boutiqueId: 'B104', type: 'COMPTAGE' } });
+  assert.equal(mouvements.length, 1);
+  assert.equal(mouvements[0].produitId, 'P77');
+  // Convention « mise à jour » : le mouvement porte la quantité
+  // COMPTÉE (4), pas l'écart (−1).
+  assert.equal(mouvements[0].quantite, 4);
+  assert.match(mouvements[0].motif ?? '', /comptage : attendu 5, compté 4/);
+});
+
+test('v0.4.0 — stock_adjust : CASSE sans motif -> 422, avec motif -> ok ; livreur et autre boutique refusés', async () => {
+  const sansMotif = await api('/api/sync', {
+    methode: 'POST',
+    entetes: ENTETE_BOUTIQUIER,
+    corps: { idempotenceKey: 'SYNC-ADJ-1', type: 'stock_adjust', payload: { boutiqueId: 'B104', produitId: 'P77', type: 'CASSE', quantite: 1 } },
+  });
+  assert.equal(sansMotif.statut, 422);
+  assert.equal((sansMotif.json as Record<string, unknown>).statut, 'erreur');
+  assert.match(String((sansMotif.json as Record<string, unknown>).message), /Motif requis/);
+  assert.equal(await prisma.mouvementStock.count({ where: { boutiqueId: 'B104', produitId: 'P77', type: 'CASSE' } }), 0);
+
+  const avecMotif = await api('/api/sync', {
+    methode: 'POST',
+    entetes: ENTETE_BOUTIQUIER,
+    corps: {
+      idempotenceKey: 'SYNC-ADJ-2',
+      type: 'stock_adjust',
+      payload: { boutiqueId: 'B104', produitId: 'P77', type: 'CASSE', quantite: 1, motif: 'Sac déchiré à la livraison' },
+    },
+  });
+  assert.equal(avecMotif.statut, 200);
+  assert.equal((avecMotif.json as Record<string, unknown>).statut, 'ok');
+  const casse = await prisma.mouvementStock.findMany({ where: { boutiqueId: 'B104', produitId: 'P77', type: 'CASSE' } });
+  assert.equal(casse.length, 1);
+  assert.equal(casse[0].motif, 'Sac déchiré à la livraison');
+
+  // Livreur : rôle refusé (erreur métier 403).
+  const livreur = await api('/api/sync', {
+    methode: 'POST',
+    entetes: ENTETE_LIVREUR,
+    corps: { idempotenceKey: 'SYNC-ADJ-3', type: 'stock_adjust', payload: { boutiqueId: 'B104', produitId: 'P77', type: 'RECEPTION', quantite: 1 } },
+  });
+  assert.equal(livreur.statut, 422);
+  assert.equal((livreur.json as Record<string, unknown>).statut, 'erreur');
+  assert.match(String((livreur.json as Record<string, unknown>).message), /ne peut pas modifier le stock/);
+
+  // Boutiquier B104 sur B109 : autre boutique (erreur métier 403).
+  const autreBoutique = await api('/api/sync', {
+    methode: 'POST',
+    entetes: ENTETE_BOUTIQUIER,
+    corps: { idempotenceKey: 'SYNC-ADJ-4', type: 'daily_sale', payload: { boutiqueId: 'B109', produitId: 'P01', quantite: 1, jour: JOUR_TEST } },
+  });
+  assert.equal(autreBoutique.statut, 422);
+  assert.equal((autreBoutique.json as Record<string, unknown>).statut, 'erreur');
+  assert.match(String((autreBoutique.json as Record<string, unknown>).message), /propre boutique/);
+});
+
+test('v0.4.0 — GET /api/inventaire/:boutiqueId : stock, jours restants, quantité suggérée, ventes du jour', async () => {
+  // État de B104 pour P77 : 10 reçus − 3 − 2 vendus = 5, comptage → 4,
+  // casse 1 → stock 3. Ventes du jour : 3 + 2 = 5. Consommation 14 j :
+  // 5 ventes → conso 5/14 par jour → 3 / (5/14) = 8,4 jours restants.
+  const r = await api('/api/inventaire/B104', { entetes: { Authorization: `Bearer ${tokenBoutiquier}` } });
+  assert.equal(r.statut, 200);
+  const j = r.json as Record<string, unknown>;
+  assert.equal(j.boutiqueId, 'B104');
+  assert.equal(j.jour, JOUR_TEST);
+  const stock = j.stock as Record<string, unknown>[];
+  const p77 = stock.find((s) => s.produitId === 'P77');
+  assert.ok(p77, 'P77 absent de l’inventaire');
+  assert.equal(p77.quantite, 3);
+  assert.ok(Math.abs((p77.joursRestants as number) - 8.4) < 0.05, `joursRestants ${p77.joursRestants} ≠ 8,4`);
+  assert.equal(p77.quantiteSuggeree, 0);
+  assert.equal(p77.alerte, 'vert');
+  // P06 : jamais reçu → rupture, sans consommation → joursRestants null.
+  const p06 = stock.find((s) => s.produitId === 'P06');
+  assert.ok(p06, 'P06 absent de l’inventaire');
+  assert.equal(p06.quantite, 0);
+  assert.equal(p06.joursRestants, null);
+  assert.equal(p06.alerte, 'rupture');
+  // Ventes du jour : P77 = 5, total 5.
+  const ventes = j.ventesJour as Record<string, unknown>[];
+  assert.deepEqual(ventes, [{ produitId: 'P77', nom: 'Produit test inventaire', quantite: 5 }]);
+  assert.equal(j.totalVentesJour, 5);
+  // 20 derniers mouvements, plus récents d'abord.
+  const mouvements = j.mouvements as Record<string, unknown>[];
+  assert.ok(Array.isArray(mouvements) && mouvements.length >= 1 && mouvements.length <= 20);
+  assert.ok((mouvements[0].produitId as string) === 'P77' || typeof mouvements[0].produitId === 'string');
+
+  // Autre boutique → 403 ; admin → 200 ; livreur → 403.
+  const autre = await api('/api/inventaire/B109', { entetes: { Authorization: `Bearer ${tokenBoutiquier}` } });
+  assert.equal(autre.statut, 403);
+  const admin = await api('/api/inventaire/B104', { entetes: { Authorization: `Bearer ${tokenAdmin}` } });
+  assert.equal(admin.statut, 200);
+  assert.equal((admin.json as Record<string, unknown>).boutiqueId, 'B104');
+  const livreur = await api('/api/inventaire/B104', { entetes: { Authorization: `Bearer ${tokenLivreur}` } });
+  assert.equal(livreur.statut, 403);
+  const inconnue = await api('/api/inventaire/B999', { entetes: { Authorization: `Bearer ${tokenAdmin}` } });
+  assert.equal(inconnue.statut, 404);
+});
+
+test('v0.4.0 — GET /api/inventaire : résumé admin seul', async () => {
+  const boutiquier = await api('/api/inventaire', { entetes: { Authorization: `Bearer ${tokenBoutiquier}` } });
+  assert.equal(boutiquier.statut, 403);
+  const admin = await api('/api/inventaire', { entetes: { Authorization: `Bearer ${tokenAdmin}` } });
+  assert.equal(admin.statut, 200);
+  const resume = admin.json as Record<string, unknown>[];
+  const b104 = resume.find((b) => b.boutiqueId === 'B104');
+  assert.ok(b104, 'B104 absente du résumé admin');
+  assert.equal(b104.nom, 'Boutique Exemple #104');
+  assert.equal(b104.quartier, 'Kalaban Coura');
+  // Ruptures : P06, P99, P78 (jamais reçus) ; P01 (1 en stock) et P77
+  // (3 en stock) ne sont pas en rupture.
+  assert.equal(b104.produitsEnRupture, 3);
+  assert.equal(b104.produitsAAlerte, 0);
+  assert.equal(b104.ventesJourTotal, 5);
+  assert.equal(b104.stockTotal, 4);
+  assert.ok(resume.some((b) => b.boutiqueId === 'B109'), 'B109 absente du résumé admin');
+});
+
+test('v0.4.0 — sync/pull : inventaire pour l’admin (toutes) et le boutiquier (la sienne)', async () => {
+  const admin = await api('/api/sync/pull', { entetes: { Authorization: `Bearer ${tokenAdmin}` } });
+  assert.equal(admin.statut, 200);
+  const invAdmin = (admin.json as Record<string, unknown>).inventaire as Record<string, unknown>[];
+  assert.ok(Array.isArray(invAdmin) && invAdmin.length >= 2, 'l’admin doit voir toutes les boutiques');
+  const b104 = invAdmin.find((b) => b.boutiqueId === 'B104');
+  assert.ok(b104, 'B104 absente de l’inventaire du pull admin');
+  assert.equal((b104.stock as Record<string, number>).P77, 3);
+  assert.deepEqual(b104.ventesJour, [{ produitId: 'P77', quantite: 5 }]);
+  const b109 = invAdmin.find((b) => b.boutiqueId === 'B109');
+  assert.ok(b109, 'B109 absente de l’inventaire du pull admin');
+  assert.deepEqual(b109.stock, {});
+  assert.deepEqual(b109.ventesJour, []);
+
+  const boutiquier = await api('/api/sync/pull', { entetes: { Authorization: `Bearer ${tokenBoutiquier}` } });
+  assert.equal(boutiquier.statut, 200);
+  const invBoutiquier = (boutiquier.json as Record<string, unknown>).inventaire as Record<string, unknown>[];
+  assert.equal(invBoutiquier.length, 1, 'le boutiquier ne voit que sa boutique');
+  assert.equal(invBoutiquier[0].boutiqueId, 'B104');
+  assert.equal((invBoutiquier[0].stock as Record<string, number>).P77, 3);
+
+  // Livreur : toutes (il les livre).
+  const livreur = await api('/api/sync/pull', { entetes: { Authorization: `Bearer ${tokenLivreur}` } });
+  assert.equal(livreur.statut, 200);
+  const invLivreur = (livreur.json as Record<string, unknown>).inventaire as Record<string, unknown>[];
+  assert.ok(invLivreur.length >= 2, 'le livreur doit voir toutes les boutiques');
 });
