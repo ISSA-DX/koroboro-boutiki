@@ -8,9 +8,11 @@
 // 2 visites. AUCUNE donnée réelle.
 // Comptes de test (dev seulement, code 1234 pour tous) :
 //   +223 00 00 00 01 — Boutiquier (Boutique Exemple #104)
-//   +223 00 00 00 02 — Admin central
-//   +223 00 00 00 03 — Livreur (Kalaban Coura)
-//   +223 00 00 00 04 — Animateur (Kalaban Coura)
+//     — aussi joignable par e-mail : boutiquier@koroboro.example
+//   +223 00 00 00 02 — Admin central — e-mail professionnel UNIQUEMENT :
+//     admin@koroboro.example (connexion par téléphone refusée, v0.3.0)
+//   +223 00 00 00 03 — Livreur (Kalaban Coura) — téléphone uniquement
+//   +223 00 00 00 04 — Animateur (Kalaban Coura) — téléphone uniquement
 // ---------------------------------------------------------------------------
 
 import { PrismaClient } from '@prisma/client';
@@ -217,8 +219,8 @@ async function main() {
   const codeHash = hashCode('1234');
   await prisma.user.createMany({
     data: [
-      { telephone: '+22300000001', codeHash, role: 'BOUTIQUIER', nom: 'Boutiquier Exemple', boutiqueId: 'B104' },
-      { telephone: '+22300000002', codeHash, role: 'ADMIN', nom: 'Admin Exemple' },
+      { telephone: '+22300000001', email: 'boutiquier@koroboro.example', codeHash, role: 'BOUTIQUIER', nom: 'Boutiquier Exemple', boutiqueId: 'B104' },
+      { telephone: '+22300000002', email: 'admin@koroboro.example', codeHash, role: 'ADMIN', nom: 'Admin Exemple' },
       { telephone: '+22300000003', codeHash, role: 'LIVREUR', nom: 'Livreur Exemple', quartier: 'Kalaban Coura' },
       { telephone: '+22300000004', codeHash, role: 'ANIMATEUR', nom: 'Animateur Exemple', quartier: 'Kalaban Coura' },
     ],

@@ -5,8 +5,11 @@
 // publication de prix, finances, notifications).
 // ---------------------------------------------------------------------------
 // Authentification (voir docs/AUTH.md) :
-//   1. Token de session (Bearer) : téléphone + code à 4 chiffres —
-//      POST /api/auth/demander-code puis POST /api/auth/verifier-code.
+//   1. Token de session (Bearer) : téléphone OU e-mail + code à 4
+//      chiffres — POST /api/auth/demander-code puis
+//      POST /api/auth/verifier-code. Admin : e-mail professionnel
+//      uniquement ; livreur/animateur : téléphone uniquement ;
+//      boutiquier : téléphone ou e-mail (v0.3.0, voir docs/AUTH.md).
 //      En dev, le code de test est 1234 (JAMAIS en production).
 //   2. En-têtes X-Koroboro-* : DEV SEULEMENT, refusés en production.
 // Règles de confidentialité appliquées ici (CDC §7.4, DECISIONS.md D7/D8) :
@@ -56,6 +59,8 @@ declare global {
       quartier?: string;
       nom?: string;
       telephone?: string;
+      /** E-mail professionnel de session (connexion par e-mail, v0.3.0). */
+      email?: string;
       /** Vrai si l'identité vient d'un token de session (pas des en-têtes dev). */
       sessionAuthentifiee?: boolean;
     }
@@ -73,6 +78,7 @@ function lireIdentite(req: Request, res: Response, next: NextFunction) {
       req.quartier = session.quartier ?? undefined;
       req.nom = session.nom;
       req.telephone = session.telephone;
+      req.email = session.email;
       req.sessionAuthentifiee = true;
       next();
       return;
@@ -91,6 +97,7 @@ function lireIdentite(req: Request, res: Response, next: NextFunction) {
   }
   req.boutiqueId = req.header('X-Koroboro-Boutique');
   req.quartier = req.header('X-Koroboro-Quartier');
+  req.email = req.header('X-Koroboro-Email');
   next();
 }
 
@@ -128,100 +135,134 @@ app.get('/api/health', (_req, res) => {
     version: '0.2.0',
     base: 'SQLite (dev)',
     horodatage: new Date().toISOString(),
-    auth: 'token Bearer (téléphone + code) ; en-têtes X-Koroboro-* en dev seulement',
+    auth: 'token Bearer (téléphone ou e-mail + code) ; en-têtes X-Koroboro-* en dev seulement',
   });
 });
 
-// --- Authentification téléphone + code ---------------------------------------
+// --- Authentification téléphone OU e-mail + code ---------------------------
+// Règles d'identifiant (v0.3.0, voir docs/AUTH.md) :
+//   - ADMIN : e-mail professionnel uniquement (pas de téléphone) ;
+//   - LIVREUR / ANIMATEUR : téléphone uniquement (pas d'e-mail) ;
+//   - BOUTIQUIER : téléphone OU e-mail personnel.
+// L'e-mail est cherché sans tenir compte de la casse (minuscules +
+// espaces rognés). La réponse de session renvoie `email` quand le
+// compte en a un (le mobile le lit).
+
+/** Cherche l'utilisateur par téléphone ou par e-mail (insensible à la casse). */
+async function trouverUtilisateur(telephone?: string, email?: string) {
+  if (telephone) {
+    return prisma.user.findUnique({ where: { telephone }, include: { boutique: true } });
+  }
+  if (email) {
+    const normalise = email.trim().toLowerCase();
+    const exact = await prisma.user.findFirst({ where: { email: normalise }, include: { boutique: true } });
+    if (exact) return exact;
+    // Repli insensible à la casse (l'égalité SQLite est sensible à la casse).
+    const tous = await prisma.user.findMany({ include: { boutique: true } });
+    return tous.find((u) => u.email?.toLowerCase() === normalise) ?? null;
+  }
+  return null;
+}
+
+/** Renvoie le message de refus si l'identifiant ne convient pas au rôle, sinon null. */
+function verifierRegleIdentifiant(role: string, parEmail: boolean): string | null {
+  if (role === 'ADMIN' && !parEmail) return 'La connexion admin se fait par e-mail professionnel uniquement.';
+  if ((role === 'LIVREUR' || role === 'ANIMATEUR') && parEmail) return 'Ce compte se connecte par numéro de téléphone.';
+  return null;
+}
+
+/** Émet la session et construit le corps de réponse d'authentification. */
+function ouvrirSession(user: NonNullable<Awaited<ReturnType<typeof trouverUtilisateur>>>, message: string) {
+  const token = emettreSession({
+    telephone: user.telephone ?? undefined,
+    email: user.email ?? undefined,
+    role: user.role,
+    nom: user.nom,
+    boutiqueId: user.boutiqueId,
+    quartier: user.quartier ?? user.boutique?.quartier ?? null,
+  });
+  return {
+    token,
+    role: user.role,
+    nom: user.nom,
+    boutiqueId: user.boutiqueId,
+    quartier: user.quartier ?? user.boutique?.quartier ?? null,
+    ...(user.email ? { email: user.email } : {}),
+    message,
+  };
+}
+
 // Étape 1 : demander un code. En développement, le code de test est 1234
 // (renvoyé dans la réponse, DEV SEULEMENT). En production, le code doit
-// être envoyé par SMS via un fournisseur agréé — sans fournisseur
-// configuré, l'endpoint répond 503 (voir docs/AUTH.md).
+// être envoyé par SMS (téléphone) ou par e-mail via un fournisseur agréé
+// — sans fournisseur configuré, l'endpoint répond 503 (voir docs/AUTH.md).
 app.post('/api/auth/demander-code', async (req, res) => {
-  const { telephone } = req.body as { telephone?: string };
-  if (!telephone) {
-    res.status(400).json({ erreur: 'Numéro de téléphone requis.' });
+  const { telephone, email } = req.body as { telephone?: string; email?: string };
+  if (!telephone && !email) {
+    res.status(400).json({ erreur: 'Numéro de téléphone ou e-mail professionnel requis.' });
     return;
   }
-  const user = await prisma.user.findUnique({ where: { telephone } });
+  const user = await trouverUtilisateur(telephone, email);
   if (!user) {
-    // Ne pas révéler si le numéro existe ou non.
-    res.json({ message: 'Si ce numéro est enregistré, un code vient d’être envoyé.' });
+    // Ne pas révéler si l'identifiant existe ou non.
+    res.json({ message: 'Si cet identifiant est enregistré, un code vient d’être envoyé.' });
     return;
   }
   if (codeDevAutorise()) {
     res.json({
-      message: 'Mode développement : le code de test est 1234. Aucun SMS envoyé.',
+      message: 'Mode développement : le code de test est 1234. Aucun SMS ni e-mail envoyé.',
       dev: true,
       codeDev: '1234',
     });
     return;
   }
-  res.status(503).json({ erreur: 'Envoi de SMS non configuré — fournisseur SMS à brancher (voir docs/AUTH.md).' });
+  res.status(503).json({ erreur: 'Envoi de code non configuré — fournisseur SMS / e-mail à brancher (voir docs/AUTH.md).' });
 });
 
 // Étape 2 : vérifier le code -> session (token Bearer, 7 jours).
 app.post('/api/auth/verifier-code', async (req, res) => {
-  const { telephone, code } = req.body as { telephone?: string; code?: string };
-  if (!telephone || !code) {
-    res.status(400).json({ erreur: 'Numéro de téléphone et code personnel requis.' });
+  const { telephone, email, code } = req.body as { telephone?: string; email?: string; code?: string };
+  if ((!telephone && !email) || !code) {
+    res.status(400).json({ erreur: 'Numéro de téléphone ou e-mail professionnel, et code personnel requis.' });
     return;
   }
-  const user = await prisma.user.findUnique({
-    where: { telephone },
-    include: { boutique: true },
-  });
+  const parEmail = !!email;
+  const user = await trouverUtilisateur(telephone, email);
+  if (user) {
+    const refus = verifierRegleIdentifiant(user.role, parEmail);
+    if (refus) {
+      res.status(400).json({ erreur: refus });
+      return;
+    }
+  }
   if (!user || user.codeHash !== hashCode(code)) {
-    res.status(401).json({ erreur: 'Numéro ou code incorrect.' });
+    res.status(401).json({ erreur: 'Identifiant ou code incorrect.' });
     return;
   }
-  const token = emettreSession({
-    telephone: user.telephone,
-    role: user.role,
-    nom: user.nom,
-    boutiqueId: user.boutiqueId,
-    quartier: user.quartier ?? user.boutique?.quartier ?? null,
-  });
-  res.json({
-    token,
-    role: user.role,
-    nom: user.nom,
-    boutiqueId: user.boutiqueId,
-    quartier: user.quartier ?? user.boutique?.quartier ?? null,
-    message: 'Session ouverte pour 7 jours.',
-  });
+  res.json(ouvrirSession(user, 'Session ouverte pour 7 jours.'));
 });
 
 // Compatibilité socle phase 1 : même vérification, renvoie aussi le token.
 app.post('/api/auth/login', async (req, res) => {
-  const { telephone, code } = req.body as { telephone?: string; code?: string };
-  if (!telephone || !code) {
-    res.status(400).json({ erreur: 'Numéro de téléphone et code personnel requis.' });
+  const { telephone, email, code } = req.body as { telephone?: string; email?: string; code?: string };
+  if ((!telephone && !email) || !code) {
+    res.status(400).json({ erreur: 'Numéro de téléphone ou e-mail professionnel, et code personnel requis.' });
     return;
   }
-  const user = await prisma.user.findUnique({
-    where: { telephone },
-    include: { boutique: true },
-  });
+  const parEmail = !!email;
+  const user = await trouverUtilisateur(telephone, email);
+  if (user) {
+    const refus = verifierRegleIdentifiant(user.role, parEmail);
+    if (refus) {
+      res.status(400).json({ erreur: refus });
+      return;
+    }
+  }
   if (!user || user.codeHash !== hashCode(code)) {
-    res.status(401).json({ erreur: 'Numéro ou code incorrect.' });
+    res.status(401).json({ erreur: 'Identifiant ou code incorrect.' });
     return;
   }
-  const token = emettreSession({
-    telephone: user.telephone,
-    role: user.role,
-    nom: user.nom,
-    boutiqueId: user.boutiqueId,
-    quartier: user.quartier ?? user.boutique?.quartier ?? null,
-  });
-  res.json({
-    token,
-    role: user.role,
-    nom: user.nom,
-    boutiqueId: user.boutiqueId,
-    quartier: user.quartier ?? user.boutique?.quartier ?? null,
-    message: 'Connexion réussie — utilisez le token Bearer pour les appels suivants.',
-  });
+  res.json(ouvrirSession(user, 'Connexion réussie — utilisez le token Bearer pour les appels suivants.'));
 });
 
 // --- Catalogue et liste de prix ---------------------------------------------
@@ -872,6 +913,8 @@ app.post('/api/sync', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR', 'ANIMATEUR'),
       boutiqueId: req.boutiqueId,
       quartier: req.quartier,
       nom: req.nom,
+      telephone: req.telephone,
+      email: req.email,
     });
     res.status(resultat.statut === 'ok' ? 200 : 422).json(resultat);
   } catch (e) {
@@ -939,6 +982,45 @@ app.get('/api/sync/pull', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR', 'ANIMATEU
           take: 10,
         })
       : [];
+  // Allocations (v0.3.0) : PREVUE ou EN_TOURNEE, filtrées par rôle —
+  // ADMIN tout, LIVREUR tout (il les livre), BOUTIQUIER sa boutique,
+  // ANIMATEUR les boutiques de son quartier.
+  const allocationsBrutes = await prisma.allocation.findMany({
+    where: { statut: { in: ['PREVUE', 'EN_TOURNEE'] } },
+    include: { boutique: true },
+    orderBy: { creeLe: 'desc' },
+  });
+  const allocationsVisibles = allocationsBrutes.filter((a) => {
+    if (req.role === 'ADMIN' || req.role === 'LIVREUR') return true;
+    if (req.role === 'BOUTIQUIER') return !!req.boutiqueId && a.boutiqueId === req.boutiqueId;
+    if (req.role === 'ANIMATEUR') return !!req.quartier && a.boutique.quartier === req.quartier;
+    return false;
+  });
+  const produits = await prisma.produit.findMany();
+  const nomProduit = new Map(produits.map((p) => [p.id, p.nom]));
+  const allocations = allocationsVisibles.map((a) => {
+    let lignesBrutes: { produitId: string; quantite: number }[] = [];
+    try {
+      lignesBrutes = JSON.parse(a.lignes) as { produitId: string; quantite: number }[];
+    } catch {
+      lignesBrutes = [];
+    }
+    return {
+      id: a.id,
+      boutiqueId: a.boutiqueId,
+      boutiqueNom: a.boutique.nom,
+      quartier: a.boutique.quartier,
+      lignes: lignesBrutes.map((l) => ({
+        produitId: l.produitId,
+        nom: nomProduit.get(l.produitId) ?? l.produitId,
+        quantite: l.quantite,
+      })),
+      jour: a.jour,
+      livreur: a.livreur,
+      grossiste: a.grossiste,
+      statut: a.statut,
+    };
+  });
   res.json({
     serveurHorodatage: new Date().toISOString(),
     listePrix: liste
@@ -946,6 +1028,7 @@ app.get('/api/sync/pull', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR', 'ANIMATEU
       : null,
     prix,
     commandes: commandes.map((c) => avecPaiement(c)),
+    allocations,
     tournees: tournees.map((t) => ({
       ...t,
       livraisons: t.livraisons.map((l) => ({

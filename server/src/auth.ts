@@ -23,7 +23,10 @@ export function hashCode(code: string): string {
 }
 
 export interface SessionPayload {
-  telephone: string;
+  /** Téléphone (connexion par téléphone) — absent si connexion par e-mail. */
+  telephone?: string;
+  /** E-mail professionnel (connexion par e-mail, v0.3.0) — absent si connexion par téléphone. */
+  email?: string;
   role: 'BOUTIQUIER' | 'ADMIN' | 'LIVREUR' | 'ANIMATEUR';
   nom: string;
   boutiqueId?: string | null;
@@ -66,7 +69,7 @@ export function verifierSession(token: string): SessionPayload | null {
     const b = Buffer.from(attendue);
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
     const payload = JSON.parse(Buffer.from(donnees, 'base64url').toString('utf8')) as SessionPayload;
-    if (!payload.role || !payload.telephone || payload.exp < Math.floor(Date.now() / 1000)) return null;
+    if (!payload.role || (!payload.telephone && !payload.email) || payload.exp < Math.floor(Date.now() / 1000)) return null;
     return payload;
   } catch {
     return null;
