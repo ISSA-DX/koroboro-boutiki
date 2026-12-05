@@ -93,10 +93,14 @@ before(async () => {
   const codeHash = hashCode('1234');
   await prisma.user.createMany({
     data: [
-      { telephone: '+22300000001', codeHash, role: 'BOUTIQUIER', nom: 'Boutiquier Test', boutiqueId: 'B104' },
-      { telephone: '+22300000002', codeHash, role: 'ADMIN', nom: 'Admin Test' },
+      { telephone: '+22300000001', email: 'boutiquier@koroboro.example', codeHash, role: 'BOUTIQUIER', nom: 'Boutiquier Test', boutiqueId: 'B104' },
+      { telephone: '+22300000002', email: 'admin@koroboro.example', codeHash, role: 'ADMIN', nom: 'Admin Test' },
       { telephone: '+22300000003', codeHash, role: 'LIVREUR', nom: 'Livreur Test', quartier: 'Kalaban Coura' },
     ],
+  });
+  // Deuxième boutique (autre quartier) pour le filtrage des allocations.
+  await prisma.boutique.create({
+    data: { id: 'B109', nom: 'Boutique Exemple #109', gerant: 'Gérante Exemple', telephone: '00 00 00 00', quartier: 'Sébénikoro', statut: 'ACTIVE' },
   });
 
   serveur = app.listen(0);
@@ -105,14 +109,15 @@ before(async () => {
   const port = typeof adresse === 'object' && adresse ? adresse.port : 0;
   base = `http://127.0.0.1:${port}`;
 
-  // Sessions par token (auth téléphone + code).
-  for (const [tel, cible] of [
-    ['+22300000001', 'boutiquier'],
-    ['+22300000002', 'admin'],
-    ['+22300000003', 'livreur'],
+  // Sessions par token (auth téléphone + code, sauf l'admin : e-mail
+  // professionnel uniquement depuis la v0.3.0).
+  for (const [identifiant, cible] of [
+    [{ telephone: '+22300000001' }, 'boutiquier'],
+    [{ email: 'admin@koroboro.example' }, 'admin'],
+    [{ telephone: '+22300000003' }, 'livreur'],
   ] as const) {
-    const r = await api('/api/auth/verifier-code', { methode: 'POST', corps: { telephone: tel, code: '1234' } });
-    assert.equal(r.statut, 200, `connexion ${tel} : ${r.texte}`);
+    const r = await api('/api/auth/verifier-code', { methode: 'POST', corps: { ...identifiant, code: '1234' } });
+    assert.equal(r.statut, 200, `connexion ${JSON.stringify(identifiant)} : ${r.texte}`);
     const token = (r.json as Record<string, unknown>).token as string;
     if (cible === 'boutiquier') tokenBoutiquier = token;
     if (cible === 'admin') tokenAdmin = token;
@@ -502,4 +507,227 @@ test('synchro livraison : écart sans motif -> erreur 422, commande non livrée'
   assert.equal((r.json as Record<string, unknown>).statut, 'erreur');
   const commande = await prisma.commande.findUnique({ where: { id: 'KB-TEST-ECART2' } });
   assert.notEqual(commande?.statut, 'LIVREE');
+});
+
+// --- v0.3.0 : allocations + connexion par e-mail -----------------------------
+
+test('allocation admin : créée par synchro, persistée, idempotente (même clé -> une seule ligne)', async () => {
+  const action = {
+    idempotenceKey: 'SYNC-ALLOC-1',
+    type: 'allocation',
+    payload: {
+      allocationId: 'AL-TEST-1',
+      boutiqueId: 'B104',
+      lignes: [
+        { produitId: 'P01', quantite: 2 },
+        { produitId: 'P06', quantite: 1 },
+      ],
+      jour: '2026-12-12',
+      livreur: 'Livreur Test',
+      grossiste: 'Grossiste Exemple',
+    },
+  };
+  const r1 = await api('/api/sync', { methode: 'POST', entetes: ENTETE_ADMIN, corps: action });
+  assert.equal(r1.statut, 200);
+  assert.equal((r1.json as Record<string, unknown>).statut, 'ok');
+  assert.match(String((r1.json as Record<string, unknown>).message), /AL-TEST-1/);
+  const enBase = await prisma.allocation.findUnique({ where: { id: 'AL-TEST-1' } });
+  assert.ok(enBase, 'allocation non créée en base');
+  assert.equal(enBase.boutiqueId, 'B104');
+  assert.equal(enBase.jour, '2026-12-12');
+  assert.equal(enBase.livreur, 'Livreur Test');
+  assert.equal(enBase.grossiste, 'Grossiste Exemple');
+  assert.equal(enBase.statut, 'PREVUE');
+  assert.deepEqual(JSON.parse(enBase.lignes), [
+    { produitId: 'P01', quantite: 2 },
+    { produitId: 'P06', quantite: 1 },
+  ]);
+  const r2 = await api('/api/sync', { methode: 'POST', entetes: ENTETE_ADMIN, corps: action });
+  assert.equal(r2.statut, 200);
+  assert.equal((r2.json as Record<string, unknown>).dejaExistante, true);
+  const lignes = await prisma.allocation.findMany({ where: { id: 'AL-TEST-1' } });
+  assert.equal(lignes.length, 1);
+});
+
+test('allocation : boutiquier refusé (403) ; charge invalide -> erreur', async () => {
+  const base = {
+    allocationId: 'AL-TEST-REFUS',
+    boutiqueId: 'B104',
+    lignes: [{ produitId: 'P01', quantite: 1 }],
+    jour: '2026-12-12',
+    livreur: 'Livreur Test',
+    grossiste: 'Grossiste Exemple',
+  };
+  const refuse = await api('/api/sync', {
+    methode: 'POST',
+    entetes: ENTETE_BOUTIQUIER,
+    corps: { idempotenceKey: 'SYNC-ALLOC-2', type: 'allocation', payload: base },
+  });
+  assert.equal(refuse.statut, 422);
+  assert.equal((refuse.json as Record<string, unknown>).statut, 'erreur');
+  assert.match(String((refuse.json as Record<string, unknown>).message), /admin/i);
+  assert.equal(await prisma.allocation.count({ where: { id: 'AL-TEST-REFUS' } }), 0);
+
+  // Lignes vides.
+  const vides = await api('/api/sync', {
+    methode: 'POST',
+    entetes: ENTETE_ADMIN,
+    corps: { idempotenceKey: 'SYNC-ALLOC-3', type: 'allocation', payload: { ...base, allocationId: 'AL-TEST-VIDE', lignes: [] } },
+  });
+  assert.equal(vides.statut, 422);
+  assert.equal((vides.json as Record<string, unknown>).statut, 'erreur');
+
+  // Boutique manquante.
+  const sansBoutique = await api('/api/sync', {
+    methode: 'POST',
+    entetes: ENTETE_ADMIN,
+    corps: { idempotenceKey: 'SYNC-ALLOC-4', type: 'allocation', payload: { lignes: base.lignes, jour: base.jour, livreur: base.livreur } },
+  });
+  assert.equal(sansBoutique.statut, 422);
+  assert.equal((sansBoutique.json as Record<string, unknown>).statut, 'erreur');
+
+  // Boutique inconnue.
+  const inconnue = await api('/api/sync', {
+    methode: 'POST',
+    entetes: ENTETE_ADMIN,
+    corps: { idempotenceKey: 'SYNC-ALLOC-5', type: 'allocation', payload: { ...base, allocationId: 'AL-TEST-INCONNUE', boutiqueId: 'B999' } },
+  });
+  assert.equal(inconnue.statut, 422);
+  assert.equal((inconnue.json as Record<string, unknown>).statut, 'erreur');
+  assert.match(String((inconnue.json as Record<string, unknown>).message), /introuvable/);
+  assert.equal(await prisma.allocation.count({ where: { id: 'AL-TEST-INCONNUE' } }), 0);
+});
+
+test('sync/pull : allocations visibles par rôle, nom de produit résolu', async () => {
+  // AL-TEST-1 (B104) existe déjà ; on ajoute une allocation pour B109.
+  const creation = await api('/api/sync', {
+    methode: 'POST',
+    entetes: ENTETE_ADMIN,
+    corps: {
+      idempotenceKey: 'SYNC-ALLOC-6',
+      type: 'allocation',
+      payload: {
+        allocationId: 'AL-TEST-2',
+        boutiqueId: 'B109',
+        lignes: [{ produitId: 'P01', quantite: 3 }],
+        jour: '2026-12-12',
+        livreur: 'Livreur Test',
+        grossiste: 'Grossiste Exemple',
+      },
+    },
+  });
+  assert.equal(creation.statut, 200);
+
+  const admin = await api('/api/sync/pull', { entetes: { Authorization: `Bearer ${tokenAdmin}` } });
+  assert.equal(admin.statut, 200);
+  const allocsAdmin = (admin.json as Record<string, unknown>).allocations as Record<string, unknown>[];
+  assert.ok(Array.isArray(allocsAdmin) && allocsAdmin.length >= 2);
+  const al1 = allocsAdmin.find((a) => a.id === 'AL-TEST-1');
+  assert.ok(al1, 'AL-TEST-1 absente du pull admin');
+  assert.equal(al1.boutiqueNom, 'Boutique Exemple #104');
+  assert.equal(al1.quartier, 'Kalaban Coura');
+  assert.equal(al1.statut, 'PREVUE');
+  const lignes = al1.lignes as Record<string, unknown>[];
+  assert.deepEqual(lignes[0], { produitId: 'P01', nom: 'Riz Gambiaka 50 kg', quantite: 2 });
+
+  // Boutiquier B104 : sa boutique seulement.
+  const boutiquier = await api('/api/sync/pull', { entetes: { Authorization: `Bearer ${tokenBoutiquier}` } });
+  assert.equal(boutiquier.statut, 200);
+  const allocsBoutiquier = (boutiquier.json as Record<string, unknown>).allocations as Record<string, unknown>[];
+  assert.ok(allocsBoutiquier.some((a) => a.id === 'AL-TEST-1'));
+  assert.ok(!allocsBoutiquier.some((a) => a.id === 'AL-TEST-2'), 'le boutiquier B104 voit une allocation B109');
+
+  // Animateur de Kalaban Coura : B104 oui, B109 (Sébénikoro) non.
+  const animateur = await api('/api/sync/pull', {
+    entetes: { 'X-Koroboro-Role': 'ANIMATEUR', 'X-Koroboro-Quartier': 'Kalaban Coura' },
+  });
+  assert.equal(animateur.statut, 200);
+  const allocsAnimateur = (animateur.json as Record<string, unknown>).allocations as Record<string, unknown>[];
+  assert.ok(allocsAnimateur.some((a) => a.id === 'AL-TEST-1'));
+  assert.ok(!allocsAnimateur.some((a) => a.id === 'AL-TEST-2'));
+});
+
+test('auth e-mail (v0.3.0) : admin par e-mail ok, par téléphone refusé ; boutiquier par e-mail ou téléphone', async () => {
+  const adminEmail = await api('/api/auth/verifier-code', {
+    methode: 'POST',
+    corps: { email: 'admin@koroboro.example', code: '1234' },
+  });
+  assert.equal(adminEmail.statut, 200);
+  assert.equal((adminEmail.json as Record<string, unknown>).role, 'ADMIN');
+  assert.equal((adminEmail.json as Record<string, unknown>).email, 'admin@koroboro.example');
+  assert.ok((adminEmail.json as Record<string, unknown>).token);
+
+  // La même adresse en majuscules doit fonctionner (insensible à la casse).
+  const adminMajuscules = await api('/api/auth/verifier-code', {
+    methode: 'POST',
+    corps: { email: 'ADMIN@KOROBORO.EXAMPLE', code: '1234' },
+  });
+  assert.equal(adminMajuscules.statut, 200);
+  assert.equal((adminMajuscules.json as Record<string, unknown>).role, 'ADMIN');
+
+  const adminTel = await api('/api/auth/verifier-code', {
+    methode: 'POST',
+    corps: { telephone: '+22300000002', code: '1234' },
+  });
+  assert.equal(adminTel.statut, 400);
+  assert.match(String((adminTel.json as Record<string, unknown>).erreur), /e-mail professionnel uniquement/);
+
+  const boutiquierEmail = await api('/api/auth/verifier-code', {
+    methode: 'POST',
+    corps: { email: 'boutiquier@koroboro.example', code: '1234' },
+  });
+  assert.equal(boutiquierEmail.statut, 200);
+  assert.equal((boutiquierEmail.json as Record<string, unknown>).role, 'BOUTIQUIER');
+  assert.equal((boutiquierEmail.json as Record<string, unknown>).boutiqueId, 'B104');
+
+  const boutiquierTel = await api('/api/auth/verifier-code', {
+    methode: 'POST',
+    corps: { telephone: '+22300000001', code: '1234' },
+  });
+  assert.equal(boutiquierTel.statut, 200);
+  assert.equal((boutiquierTel.json as Record<string, unknown>).role, 'BOUTIQUIER');
+
+  // Livreur par e-mail refusé (400) : on lui donne un e-mail en test
+  // (le seed n'en prévoit pas) pour exercer la règle de rôle.
+  await prisma.user.create({
+    data: { telephone: '+22300000009', email: 'livreur-test@koroboro.example', codeHash: hashCode('1234'), role: 'LIVREUR', nom: 'Livreur Test 2', quartier: 'Kalaban Coura' },
+  });
+  const livreurEmail = await api('/api/auth/verifier-code', {
+    methode: 'POST',
+    corps: { email: 'livreur-test@koroboro.example', code: '1234' },
+  });
+  assert.equal(livreurEmail.statut, 400);
+  assert.match(String((livreurEmail.json as Record<string, unknown>).erreur), /numéro de téléphone/);
+  // Le même livreur par téléphone fonctionne.
+  const livreurTel = await api('/api/auth/verifier-code', {
+    methode: 'POST',
+    corps: { telephone: '+22300000009', code: '1234' },
+  });
+  assert.equal(livreurTel.statut, 200);
+  assert.equal((livreurTel.json as Record<string, unknown>).role, 'LIVREUR');
+
+  // E-mail inconnu -> 401, sans révéler l'existence du compte.
+  const emailInconnu = await api('/api/auth/verifier-code', {
+    methode: 'POST',
+    corps: { email: 'inconnu@koroboro.example', code: '1234' },
+  });
+  assert.equal(emailInconnu.statut, 401);
+
+  // Aucun identifiant -> 400.
+  const sansIdentifiant = await api('/api/auth/verifier-code', { methode: 'POST', corps: { code: '1234' } });
+  assert.equal(sansIdentifiant.statut, 400);
+
+  // demander-code par e-mail en dev renvoie le code de test.
+  const demande = await api('/api/auth/demander-code', { methode: 'POST', corps: { email: 'admin@koroboro.example' } });
+  assert.equal(demande.statut, 200);
+  assert.equal((demande.json as Record<string, unknown>).codeDev, '1234');
+});
+
+test('auth e-mail via /api/auth/login : mêmes règles que verifier-code', async () => {
+  const adminTel = await api('/api/auth/login', { methode: 'POST', corps: { telephone: '+22300000002', code: '1234' } });
+  assert.equal(adminTel.statut, 400);
+  assert.match(String((adminTel.json as Record<string, unknown>).erreur), /e-mail professionnel uniquement/);
+  const adminEmail = await api('/api/auth/login', { methode: 'POST', corps: { email: 'admin@koroboro.example', code: '1234' } });
+  assert.equal(adminEmail.statut, 200);
+  assert.equal((adminEmail.json as Record<string, unknown>).role, 'ADMIN');
 });
