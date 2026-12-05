@@ -223,7 +223,7 @@ export interface TourneePassee {
 
 /** Mouvement de stock (B23) : quantités seules, jamais de montant (CDC §7.4). */
 export type TypeMouvement = 'entree' | 'sortie' | 'compte';
-export type MotifMouvement = 'réception' | 'vente' | 'casse' | 'périmé' | 'compte';
+export type MotifMouvement = 'réception' | 'vente' | 'casse' | 'périmé' | 'compte' | 'comptage' | 'achat ailleurs';
 
 export interface MouvementStock {
   id: string;
@@ -235,6 +235,27 @@ export interface MouvementStock {
   motif: MotifMouvement;
   date: string;
   auteur: string;
+}
+
+/** Vente du jour d'un boutiquier (v0.4.0) : quantité vendue au détail,
+ *  sans montant (CDC §7.4 — quantités seules côté stock). `date` est le
+ *  jour local « YYYY-MM-DD », `creeLe` l'heure d'enregistrement affichée. */
+export interface VenteJourLocal {
+  id: string;
+  produitId: string;
+  nom: string;
+  quantite: number;
+  date: string;
+  creeLe: string;
+}
+
+/** Jour local « YYYY-MM-DD » (heure locale, pas UTC — une vente du soir
+ *  reste une vente du jour même). */
+export function jourISO(d = new Date()): string {
+  const aaaa = d.getFullYear();
+  const mois = String(d.getMonth() + 1).padStart(2, '0');
+  const jour = String(d.getDate()).padStart(2, '0');
+  return `${aaaa}-${mois}-${jour}`;
 }
 
 /** Écart de réception (B26) : seul le conforme entre en stock. */

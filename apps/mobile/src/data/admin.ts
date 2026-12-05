@@ -11,8 +11,8 @@
 // de crédit. Les stocks sont affichés en quantités seulement.
 // ---------------------------------------------------------------------------
 
-import type { Commande, Produit, StatutCommande } from './seed';
-import { PRODUITS, REGLES } from './seed';
+import type { Commande, Produit, StatutCommande, VenteJourLocal } from './seed';
+import { PRODUITS, REGLES, jourISO } from './seed';
 
 /** Prélèvement État de 1 % sur les retraits en espèces (EXEMPLE — prototype). */
 export const PRELEVEMENT_ETAT_TAUX = 0.01;
@@ -365,6 +365,101 @@ export function performanceBoutique(boutiqueId: string, ctx: ContextePerformance
     ventes14jValeurFcfa,
     creditTotalDu: credit.totalDu,
     creditNbClients: credit.nbClients,
+  };
+}
+
+// --- Inventaire partagé boutiquier / admin (v0.4.0) ------------------------
+// MÊME calcul pour « Mon inventaire » du boutiquier et la vue « Stock en
+// temps réel » de l'admin : les deux écrans affichent des chiffres
+// identiques pour la même boutique (même principe que performanceBoutique
+// en v0.3.0). Réutilise les formules existantes : jours restants =
+// joursRestantsBoutique (consommation = ventes 14 j / 14) et quantité
+// suggérée = même formule que quantiteSuggeree dans seed.ts
+// (consommation × couverture − stock), avec la consommation propre à la
+// boutique. Valeurs par défaut EXEMPLE (DECISIONS.md D2, à confirmer) :
+// couverture 7 jours, fenêtre 14 jours, seuils 3 jours ambre / 1 jour rouge.
+
+export interface LigneInventaire {
+  produit: Produit;
+  produitId: string;
+  /** Quantité restante en stock (unité de vente du produit). */
+  quantite: number;
+  /** Jours de stock restants estimés (Infinity = pas de vente enregistrée). */
+  joursRestants: number;
+  /** Quantité à commander pour retrouver la couverture cible (EXEMPLE). */
+  quantiteSuggeree: number;
+  /** Niveau d'alerte : mot + couleur, jamais la couleur seule. */
+  alerte: 'ok' | 'ambre' | 'rouge';
+  /** Libellé de la pastille (ex. « En stock · 7 jours »). */
+  pastilleLabel: string;
+  /** Quantité vendue aujourd'hui dans cette boutique. */
+  ventesJour: number;
+}
+
+export interface InventaireBoutique {
+  boutiqueId: string;
+  lignes: LigneInventaire[];
+  /** Total des unités vendues aujourd'hui dans cette boutique. */
+  ventesJourTotal: number;
+  /** Ventes du jour par produit (produitId -> quantité). */
+  ventesJourParProduit: Record<string, number>;
+  nbAlertes: number;
+  nbRuptures: number;
+  nbProduits: number;
+}
+
+/** Stock de repli (graine EXEMPLE) quand aucun stock vivant n'est fourni :
+ *  B104 = stockB104 des PRODUITS, autres boutiques = STOCKS_DECLARES. */
+function stockRepli(boutiqueId: string, produit: Produit): number | null {
+  if (boutiqueId === 'B104') return produit.stockB104;
+  return STOCKS_DECLARES[boutiqueId]?.quantites[produit.id] ?? null;
+}
+
+export function inventaireBoutique(
+  boutiqueId: string,
+  stocks: Record<string, number> | null | undefined,
+  ventesJour?: (VenteJourLocal | { produitId: string; quantite: number; date?: string })[] | Record<string, number>,
+): InventaireBoutique {
+  const aujourdHui = jourISO();
+  const ventesParProduit: Record<string, number> = {};
+  if (Array.isArray(ventesJour)) {
+    for (const v of ventesJour) {
+      // Entrée datée (ventes locales) : on ne compte que celles d'aujourd'hui.
+      // Entrée sans date (inventaire tiré du serveur) : ce sont déjà les
+      // ventes du jour.
+      if (v.date !== undefined && v.date !== aujourdHui) continue;
+      ventesParProduit[v.produitId] = (ventesParProduit[v.produitId] ?? 0) + v.quantite;
+    }
+  } else if (ventesJour) {
+    Object.assign(ventesParProduit, ventesJour);
+  }
+  const lignes: LigneInventaire[] = PRODUITS.map((p) => {
+    const quantite = stocks?.[p.id] ?? stockRepli(boutiqueId, p) ?? 0;
+    const jours = joursRestantsBoutique(boutiqueId, p, quantite);
+    // Quantité suggérée — même formule que quantiteSuggeree (seed.ts) :
+    // consommation × couverture cible (7 j, EXEMPLE) − stock, jamais négative.
+    const conso = ventes14jPour(boutiqueId, p) / REGLES.fenetreConsommationJours;
+    const quantiteSuggeree = conso <= 0 || !p.enStock ? 0 : Math.max(0, Math.ceil(conso * REGLES.couvertureJours - quantite));
+    const pastille = pastilleStockBoutique(boutiqueId, p, quantite);
+    return {
+      produit: p,
+      produitId: p.id,
+      quantite,
+      joursRestants: jours,
+      quantiteSuggeree,
+      alerte: pastille.niveau,
+      pastilleLabel: pastille.label,
+      ventesJour: ventesParProduit[p.id] ?? 0,
+    };
+  });
+  return {
+    boutiqueId,
+    lignes,
+    ventesJourTotal: lignes.reduce((s, l) => s + l.ventesJour, 0),
+    ventesJourParProduit: ventesParProduit,
+    nbAlertes: lignes.filter((l) => l.alerte !== 'ok').length,
+    nbRuptures: lignes.filter((l) => l.quantite <= 0 || !l.produit.enStock).length,
+    nbProduits: lignes.length,
   };
 }
 
