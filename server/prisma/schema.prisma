@@ -143,9 +143,27 @@ model Signalement {
   creeLe     DateTime          @default(now())
 }
 
+/// Allocation de produits à une boutique par l'admin (v0.3.0) :
+/// lignes en JSON [{produitId, quantite}], jour de livraison, livreur,
+/// grossiste source. Statut PREVUE puis EN_TOURNEE (tournée) puis
+/// LIVREE. Le mobile la reçoit via GET /api/sync/pull.
+model Allocation {
+  id         String   @id @default(cuid())
+  boutiqueId String
+  boutique   Boutique @relation(fields: [boutiqueId], references: [id])
+  lignes     String
+  jour       String
+  livreur    String
+  grossiste  String?
+  statut     String   @default("PREVUE")
+  creePar    String
+  creeLe     DateTime @default(now())
+}
+
 model User {
   id           String   @id @default(cuid())
   telephone    String   @unique
+  email        String?  @unique
   codeHash     String
   role         Role
   nom          String
@@ -172,6 +190,7 @@ model Boutique {
   stocks      MouvementStock[]
   visites     VisiteAnimateur[]
   diagnostics Diagnostic[]
+  allocations Allocation[]
 }
 
 model Produit {
