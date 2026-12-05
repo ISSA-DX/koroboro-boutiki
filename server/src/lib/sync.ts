@@ -21,7 +21,8 @@ export type TypeActionSync =
   | 'signalement'
   | 'diagnostic'
   | 'livraison'
-  | 'visite';
+  | 'visite'
+  | 'allocation';
 
 export interface ActionSyncRecue {
   /** Clé unique générée par le mobile (ex. `A-xxxx` + horodatage). */
@@ -36,6 +37,9 @@ export interface ContexteSync {
   boutiqueId?: string;
   quartier?: string;
   nom?: string;
+  /** Identifiant de session (téléphone ou e-mail) — repli si besoin. */
+  telephone?: string;
+  email?: string;
 }
 
 export interface ResultatAction {
@@ -240,6 +244,51 @@ async function executer(
             ? `Livraison ${commande.id} confirmée — ${montantEncaisse} FCFA encaissés (attendu ${commande.total} FCFA, écart : ${motifEcart}).`
             : `Livraison ${commande.id} confirmée — ${montantEncaisse} FCFA encaissés.`,
         donnees: { commandeId: commande.id, montantEncaisse, motifEcart },
+      };
+    }
+
+    case 'allocation': {
+      // Allocation admin (v0.3.0) : l'admin alloue des produits à une
+      // boutique pour une livraison (jour, livreur, grossiste). Le
+      // mobile la reçoit ensuite via GET /api/sync/pull.
+      validerCharge(p, ['boutiqueId', 'lignes', 'jour', 'livreur']);
+      if (ctx.role !== 'ADMIN') {
+        throw erreurMetier(403, 'Seul l’admin peut créer une allocation.');
+      }
+      if (!Array.isArray(p.lignes) || p.lignes.length === 0) {
+        throw erreurMetier(400, 'Allocation invalide : au moins une ligne de produit requise.');
+      }
+      for (const ligne of p.lignes as Record<string, unknown>[]) {
+        if (
+          !ligne ||
+          typeof ligne !== 'object' ||
+          typeof ligne.produitId !== 'string' ||
+          ligne.produitId === '' ||
+          !Number.isInteger(ligne.quantite) ||
+          (ligne.quantite as number) <= 0
+        ) {
+          throw erreurMetier(400, 'Allocation invalide : chaque ligne doit porter un produitId et une quantité entière > 0.');
+        }
+      }
+      const boutiqueId = String(p.boutiqueId);
+      const boutique = await prisma.boutique.findUnique({ where: { id: boutiqueId } });
+      if (!boutique) throw erreurMetier(404, 'Boutique introuvable.');
+      const lignes = p.lignes as { produitId: string; quantite: number }[];
+      const allocation = await prisma.allocation.create({
+        data: {
+          ...(typeof p.allocationId === 'string' && p.allocationId !== '' ? { id: p.allocationId } : {}),
+          boutiqueId,
+          lignes: JSON.stringify(lignes),
+          jour: String(p.jour),
+          livreur: String(p.livreur),
+          grossiste: typeof p.grossiste === 'string' ? p.grossiste : null,
+          creePar: String(ctx.nom ?? 'Admin'),
+        },
+      });
+      return {
+        statut: 'ok',
+        message: `Allocation ${allocation.id} créée pour ${boutiqueId} — ${lignes.length} produit(s), livraison ${allocation.jour}.`,
+        donnees: { allocationId: allocation.id },
       };
     }
 
