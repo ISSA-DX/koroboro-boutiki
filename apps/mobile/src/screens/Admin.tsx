@@ -667,6 +667,20 @@ export function AccueilAdmin({
     return { boutique: b, valeur: perf.ventes14jValeurFcfa, unites: perf.ventes14jUnites };
   });
   const maxVentes = Math.max(1, ...ventesParBoutique.map((v) => v.valeur));
+  // Commandes par boutique (v0.4.1) : le nombre de commandes est affiché
+  // boutique par boutique, avec la même règle partagée (performanceBoutique)
+  // que les cartes ci-dessous et que « Mes performances » du boutiquier.
+  // Plus de total global seul en tête du tableau de bord : le total réseau
+  // n'apparaît qu'étiqueté comme tel, sous le détail par boutique.
+  const commandesParBoutique = magasin.boutiques.map((b) => {
+    const perf = performanceBoutique(b.id, {
+      commandes,
+      stocksB104: magasin.etat.stocks,
+      creditsB104: magasin.etat.credits,
+    });
+    return { boutique: b, enCours: perf.commandesEnCours, livrees: perf.commandesLivrees };
+  });
+  const totalReseauCommandes = commandesParBoutique.reduce((s, v) => s + v.enCours + v.livrees, 0);
 
   return (
     <div className="page">
@@ -675,12 +689,29 @@ export function AccueilAdmin({
       <p className="etiquette">Pilote — données EXEMPLE · Semaine {LISTE_PRIX.valideDu} → {LISTE_PRIX.valideAu}.</p>
       <RegleConfidentialite />
       <div className="grille-kpi">
-        <Kpi label="Commandes du jour" valeur={`${commandes.length} commande(s)`} sous={`${enAttente.length} en attente de validation`} />
         <Kpi label="Boutiques actives" valeur={`${actives} / ${magasin.boutiques.length}`} sous={`${enAttenteBoutiques} dossier(s) en attente`} />
         <Kpi label="Alertes rupture" valeur={`${nbASurveiller} produit(s) à surveiller`} sous={`${nbRuptures} en rupture de stock`} alerte={nbRuptures > 0} />
         <Kpi label="Marge du jour" valeur={fcfa(margeJour)} sous="Ventes livrées moins achats (EXEMPLE)" />
         <Kpi label="Écart d’encaissement (espèces)" valeur={fcfa(ecart)} sous={ecart === 0 ? 'Aucun écart — tout est encaissé.' : 'À vérifier avec le livreur.'} alerte={ecart !== 0} />
         <Kpi label="Écarts de réception" valeur={`${litigesOuverts} litige(s) ouvert(s)`} sous="Manquants ou abîmés signalés par les boutiquiers" alerte={litigesOuverts > 0} />
+      </div>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Commandes par boutique</h3>
+        <p className="etiquette">
+          Nombre de commandes de chaque boutique — les mêmes chiffres que sur la carte de la boutique plus bas.
+          En cours = ni livrée, ni réceptionnée, ni refusée.
+        </p>
+        {commandesParBoutique.map((v) => (
+          <div className="ligne" key={v.boutique.id}>
+            <span>{v.boutique.nom}</span>
+            <strong>{v.enCours} en cours · {v.livrees} livrée(s)</strong>
+          </div>
+        ))}
+        <div className="ligne" style={{ borderTop: '1px solid #d9d9d9', paddingTop: 8, marginTop: 8 }}>
+          <span>Total réseau (toutes boutiques)</span>
+          <strong>{totalReseauCommandes} commande(s), dont {enAttente.length} en attente de validation</strong>
+        </div>
       </div>
 
       <DonutSanteStock boutiques={magasin.boutiques} commandes={commandes} magasin={magasin} />
