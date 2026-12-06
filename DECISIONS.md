@@ -618,3 +618,38 @@ symbole centré, rien de coupé en portrait comme en paysage).
   dans le navigateur.
 - **Version** : 0.4.0, versionCode 3. iOS `MARKETING_VERSION` reste
   1.0 (inchangée, comme en 0.3.0). Comptes de test inchangés.
+
+## D22 — Version 0.4.1 : commandes par boutique, un seul bouton de déconnexion admin (2026-12-06)
+
+- **Déclencheur** : Issa a testé la 0.4.0 sur son Pixel 9a, connecté en
+  admin, et a remonté 2 points : (1) le nombre de commandes affiché doit
+  être par boutique, pas un seul total global, pour comprendre et éviter
+  toute confusion ; (2) deux boutons « Se déconnecter » sur le tableau
+  de bord admin (en haut et en bas) — supprimer celui du haut, garder
+  celui du bas.
+- **Commandes par boutique (1)** : le KPI global « Commandes du jour »
+  est supprimé du tableau de bord. Nouvelle carte « Commandes par
+  boutique » : une ligne par boutique (« X en cours · Y livrée(s) »)
+  calculée avec le même helper partagé `performanceBoutique`
+  (data/admin.ts) que les cartes boutiques et que « Mes performances »
+  du boutiquier — les trois écrans montrent les mêmes chiffres pour la
+  même boutique. Le seul total qui reste est étiqueté explicitement
+  « Total réseau (toutes boutiques) », sous le détail par boutique, avec
+  le nombre en attente de validation. Aucune autre fonctionnalité
+  ajoutée ; les cartes boutiques affichent déjà leurs propres chiffres
+  et sont inchangées.
+- **Déconnexion admin (2)** : le bouton d'en-tête de `App.tsx` est
+  masqué uniquement quand l'admin est sur son tableau de bord
+  (`role === 'admin' && ongletActif === 'accueil'`). Le gros bouton
+  rouge du bas du tableau de bord (56 dp, un appui, hors ligne) est le
+  seul « Se déconnecter » de cet écran. Les autres rôles et les autres
+  écrans admin gardent le bouton d'en-tête, inchangés.
+- **Vérification** : mobile `npm run build` 0 erreur, `npm test` 64/64
+  (62 avant + 3 nouveaux − 1 retiré du test.each de l'en-tête, qui ne
+  couvre plus l'admin sur le tableau de bord) ; serveur `npm run build`
+  0 erreur, `npm test` 35/35 (inchangé, aucune modification serveur —
+  le Postgres local de la VM avait été arrêté entre la 0.4.0 et cette
+  version : réinstallé/redémarré via apt pour faire tourner la suite,
+  rôle `koroboro` / base `koroboro_dev` recréés selon docs/POSTGRES.md).
+- **Version** : 0.4.1, versionCode 4. iOS `MARKETING_VERSION` reste 1.0
+  (inchangée). Comptes de test inchangés.
