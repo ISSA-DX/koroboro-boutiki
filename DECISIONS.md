@@ -619,18 +619,53 @@ symbole centré, rien de coupé en portrait comme en paysage).
 - **Version** : 0.4.0, versionCode 3. iOS `MARKETING_VERSION` reste
   1.0 (inchangée, comme en 0.3.0). Comptes de test inchangés.
 
-## D22 — Structure et doublons (2026-12-06, branche `design/structure-et-doublons`)
+## D22 — Version 0.4.1 : commandes par boutique, un seul bouton de déconnexion admin (2026-12-06)
+
+- **Déclencheur** : Issa a testé la 0.4.0 sur son Pixel 9a, connecté en
+  admin, et a remonté 2 points : (1) le nombre de commandes affiché doit
+  être par boutique, pas un seul total global, pour comprendre et éviter
+  toute confusion ; (2) deux boutons « Se déconnecter » sur le tableau
+  de bord admin (en haut et en bas) — supprimer celui du haut, garder
+  celui du bas.
+- **Commandes par boutique (1)** : le KPI global « Commandes du jour »
+  est supprimé du tableau de bord. Nouvelle carte « Commandes par
+  boutique » : une ligne par boutique (« X en cours · Y livrée(s) »)
+  calculée avec le même helper partagé `performanceBoutique`
+  (data/admin.ts) que les cartes boutiques et que « Mes performances »
+  du boutiquier — les trois écrans montrent les mêmes chiffres pour la
+  même boutique. Le seul total qui reste est étiqueté explicitement
+  « Total réseau (toutes boutiques) », sous le détail par boutique, avec
+  le nombre en attente de validation. Aucune autre fonctionnalité
+  ajoutée ; les cartes boutiques affichent déjà leurs propres chiffres
+  et sont inchangées.
+- **Déconnexion admin (2)** : le bouton d'en-tête de `App.tsx` est
+  masqué uniquement quand l'admin est sur son tableau de bord
+  (`role === 'admin' && ongletActif === 'accueil'`). Le gros bouton
+  rouge du bas du tableau de bord (56 dp, un appui, hors ligne) est le
+  seul « Se déconnecter » de cet écran. Les autres rôles et les autres
+  écrans admin gardent le bouton d'en-tête, inchangés.
+- **Vérification** : mobile `npm run build` 0 erreur, `npm test` 64/64
+  (62 avant + 3 nouveaux − 1 retiré du test.each de l'en-tête, qui ne
+  couvre plus l'admin sur le tableau de bord) ; serveur `npm run build`
+  0 erreur, `npm test` 35/35 (inchangé, aucune modification serveur —
+  le Postgres local de la VM avait été arrêté entre la 0.4.0 et cette
+  version : réinstallé/redémarré via apt pour faire tourner la suite,
+  rôle `koroboro` / base `koroboro_dev` recréés selon docs/POSTGRES.md).
+- **Version** : 0.4.1, versionCode 4. iOS `MARKETING_VERSION` reste 1.0
+  (inchangée). Comptes de test inchangés.
+
+## D23 — Structure et doublons (2026-12-06, branche `design/structure-et-doublons`, PR #1)
 
 Un sujet = un écran, un bouton par action. Fait sur cette branche :
 
-- **Déconnexion** : un seul bouton, dans l'en-tête (contour blanc, 44 dp), sur tous les rôles. Les gros boutons rouges en bas des accueils sont retirés.
+- **Déconnexion** : un seul bouton dans l'en-tête (contour blanc, 44 dp), sauf sur le tableau de bord admin où l'en-tête est masqué et le gros bouton rouge du bas est conservé, seul (D22, demande d'Issa — la version initiale de la PR retirait aussi le bouton du bas, ce qui a été corrigé à la fusion).
 - **Accueil boutiquier** : une seule entrée stock (« Mon inventaire ») ; « Voir mon stock » retiré de la carte Alertes ; galerie photo en double retirée de « Mes performances » ; liste de prix fusionnée dans le bandeau du cycle ; carte « File d'attente » masquée quand elle est vide ; « Revoir le guide » déplacé dans « Ma boutique ». Icône distincte pour « Ma boutique » (⚑).
 - **Tableau de bord admin** : « À traiter aujourd'hui » en tête ; le stock en temps réel et les cartes par boutique quittent l'accueil (15 580 px → 3 280 px à 360 px).
 - **Onglet Boutiques** : une seule liste, qui fusionne le stock en temps réel et la liste des boutiques ; l'allocation et le détail stock/commandes/crédit sont dans la fiche boutique ; la carte « Diagnostic remonté du terrain » (doublon de « Ce qui lui manque ») est retirée.
 
 Étude de structure complète (cycle hebdo, paliers de franchise, modèle de données cible) : document « Étude — Structure de l'application Koroboro Boutiki ».
 
-## D23 — Un boutiquier ne voit que sa boutique (2026-12-06, demande d'Issa)
+## D24 — Un boutiquier ne voit que sa boutique (2026-12-06, demande d'Issa, PR #1)
 
 Un compte boutiquier est rattaché à **une** boutique et n'ouvre que celle-ci ; l'admin voit toutes les boutiques (inventaire, stock, livraisons).
 
@@ -638,7 +673,7 @@ Un compte boutiquier est rattaché à **une** boutique et n'ouvre que celle-ci ;
 - **Serveur** : un boutiquier sans boutique rattachée n'obtient pas de session (403) et est refusé sur toute l'API (hors santé et authentification) — les filtres « si boutiqueId alors… » ne peuvent plus laisser passer toutes les données. Dans `/api/sync`, les actions `commande`, `credit`, `remboursement`, `stock` et `reception` d'un boutiquier ne visent que sa boutique (403 sinon) ; le cahier de crédit reste écrit par le boutiquier seul.
 - **Tests** : serveur 37/37 (2 ajoutés, qui échouent sans le correctif), mobile 67/67.
 
-## D24 — Accueil boutiquier en parcours guidé (2026-12-06, demande d'Issa)
+## D25 — Accueil boutiquier en parcours guidé (2026-12-06, demande d'Issa, PR #1)
 
 L'accueil du boutiquier suit un ordre logique, une étape après l'autre :
 
