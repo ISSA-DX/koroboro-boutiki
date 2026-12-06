@@ -53,7 +53,7 @@ import {
 } from '../data/admin';
 import type { Litige, StatutLitige } from '../data/admin';
 import { BandeauExemple, BarreSynchro } from '../components/ui';
-import { AjoutProduitAdmin, PorteeProduit } from './AdminCatalogue';
+import { AjoutProduitAdmin, ModifierProduitAdmin, PorteeProduit, ProduitsRetiresAdmin, RetraitProduitAdmin } from './AdminCatalogue';
 
 type Magasin = ReturnType<typeof useMagasin>;
 type Admin = ReturnType<typeof useAdmin>;
@@ -1146,6 +1146,9 @@ export function PrixAdmin({ magasin }: { magasin: Magasin }) {
   const [messageValidite, setMessageValidite] = useState<string | null>(null);
   // v0.5.0 : liste compacte (une ligne par produit, détail à la demande).
   const [ouvert, setOuvert] = useState<string | null>(null);
+  // Phase 2 : fiche en cours de modification, et message du catalogue.
+  const [edition, setEdition] = useState<string | null>(null);
+  const [messageCatalogue, setMessageCatalogue] = useState('');
   const [filtre, setFiltre] = useState('');
   const [categorieFiltre, setCategorieFiltre] = useState('');
   const categoriesCatalogue = Array.from(new Set(PRODUITS.map((p) => p.categorie)));
@@ -1341,6 +1344,9 @@ export function PrixAdmin({ magasin }: { magasin: Magasin }) {
         </div>
       </div>
 
+      {messageCatalogue && (
+        <p className="message-ok" role="status">{messageCatalogue}</p>
+      )}
       <div className="liste-catalogue">
       {produitsAffiches.map((p) => {
         const brouillon = brouillons[p.id] ?? { vente: String(p.prixVente), achat: String(p.prixAchat) };
@@ -1414,6 +1420,30 @@ export function PrixAdmin({ magasin }: { magasin: Magasin }) {
                     {enRupture ? 'Remettre en stock' : 'Marquer en rupture'}
                   </button>
                 </div>
+                {edition === p.id ? (
+                  <ModifierProduitAdmin
+                    magasin={magasin}
+                    produit={p}
+                    onFini={(m) => {
+                      setEdition(null);
+                      if (m) setMessageCatalogue(m);
+                    }}
+                  />
+                ) : (
+                  <div className="rangee-actions">
+                    <button type="button" className="btn btn-secondaire btn-petit" onClick={() => setEdition(p.id)}>
+                      Modifier la fiche
+                    </button>
+                    <RetraitProduitAdmin
+                      magasin={magasin}
+                      produit={p}
+                      onRetire={(m) => {
+                        setOuvert(null);
+                        setMessageCatalogue(m);
+                      }}
+                    />
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1421,6 +1451,8 @@ export function PrixAdmin({ magasin }: { magasin: Magasin }) {
       })}
       {produitsAffiches.length === 0 && <p className="etiquette">Aucun produit ne correspond.</p>}
       </div>
+
+      <ProduitsRetiresAdmin magasin={magasin} onRemis={setMessageCatalogue} />
 
       <h2>Journal des publications</h2>
       {admin.etat.journalPrix.map((h) => (

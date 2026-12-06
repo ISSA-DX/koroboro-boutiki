@@ -40,7 +40,7 @@ import {
   type ErreurMetier,
 } from './lib/commandes.js';
 import { traiterAction, type ActionSyncRecue } from './lib/sync.js';
-import { boutiquesDuProduit, creerProduit, produitVisible } from './lib/catalogue.js';
+import { boutiquesDuProduit, creerProduit, modifierProduit, produitVisible, retirerProduit } from './lib/catalogue.js';
 import { calculerInventaireBoutique } from './lib/inventaire.js';
 import { calculerStocks, jourCourant } from './lib/stock.js';
 
@@ -304,7 +304,7 @@ app.get('/api/produits', async (req, res) => {
   });
   const admin = req.role === 'ADMIN';
   res.json(
-    prix.filter((p) => produitVisible(p.produit, req.role, req.boutiqueId)).map((p) => ({
+    prix.filter((p) => p.produit.actif && produitVisible(p.produit, req.role, req.boutiqueId)).map((p) => ({
       id: p.produit.id,
       nom: p.produit.nom,
       categorie: p.produit.categorie,
@@ -334,6 +334,27 @@ app.post('/api/produits', exigerRole('ADMIN'), async (req, res) => {
   }
 });
 
+// --- Modification complète et retrait d'un produit (admin, phase 2) --------
+app.patch('/api/produits/:id', exigerRole('ADMIN'), async (req, res) => {
+  try {
+    const produit = await modifierProduit(prisma, String(req.params.id), req.body ?? {});
+    res.json({ ...produit, boutiques: boutiquesDuProduit(produit) });
+  } catch (e) {
+    gererErreur(res, e);
+  }
+});
+
+// Corps : { retire?: boolean } — true (défaut) retire, false remet au catalogue.
+app.post('/api/produits/:id/retrait', exigerRole('ADMIN'), async (req, res) => {
+  try {
+    const retire = (req.body as { retire?: unknown } | undefined)?.retire !== false;
+    const produit = await retirerProduit(prisma, String(req.params.id), retire);
+    res.json({ id: produit.id, nom: produit.nom, actif: produit.actif });
+  } catch (e) {
+    gererErreur(res, e);
+  }
+});
+
 app.get('/api/prix', async (req, res) => {
   const listes = await prisma.listePrix.findMany({
     orderBy: { valideDu: 'desc' },
@@ -347,7 +368,7 @@ app.get('/api/prix', async (req, res) => {
       valideDu: l.valideDu,
       valideAu: l.valideAu,
       publieLe: l.publieLe,
-      prix: l.prix.filter((p) => produitVisible(p.produit, req.role, req.boutiqueId)).map((p) => ({
+      prix: l.prix.filter((p) => p.produit.actif && produitVisible(p.produit, req.role, req.boutiqueId)).map((p) => ({
         produitId: p.produitId,
         nom: p.produit.nom,
         prixVente: p.prixVente,
@@ -1061,7 +1082,7 @@ app.get('/api/sync/pull', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR', 'ANIMATEU
       include: { produit: true },
       orderBy: { produit: { nom: 'asc' } },
     });
-    prix = lignes.filter((p) => produitVisible(p.produit, req.role, req.boutiqueId)).map((p) => ({
+    prix = lignes.filter((p) => p.produit.actif && produitVisible(p.produit, req.role, req.boutiqueId)).map((p) => ({
       id: p.produit.id,
       nom: p.produit.nom,
       categorie: p.produit.categorie,

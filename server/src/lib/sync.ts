@@ -12,7 +12,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { confirmerReception, creerCommande, erreurMetier, type ErreurMetier } from './commandes.js';
 import { calculerStock, calculerStocks, jourCourant } from './stock.js';
-import { creerProduit } from './catalogue.js';
+import { creerProduit, modifierProduit, retirerProduit } from './catalogue.js';
 
 export type TypeActionSync =
   | 'commande'
@@ -28,7 +28,9 @@ export type TypeActionSync =
   | 'daily_sale'
   | 'stock_count'
   | 'stock_adjust'
-  | 'produit';
+  | 'produit'
+  | 'produit_modif'
+  | 'produit_retrait';
 
 export interface ActionSyncRecue {
   /** Clé unique générée par le mobile (ex. `A-xxxx` + horodatage). */
@@ -355,6 +357,28 @@ async function executer(
         dejaExistante: dejaExistant || undefined,
         message: `Produit ${produit.id} (${produit.nom}) ${dejaExistant ? 'déjà au catalogue' : 'ajouté au catalogue'}.`,
         donnees: { produitId: produit.id },
+      };
+    }
+
+    case 'produit_modif': {
+      // Phase 2 : l'admin modifie toute la fiche (hors prix, publiés à part).
+      validerCharge(p, ['produitId']);
+      if (ctx.role !== 'ADMIN') throw erreurMetier(403, 'Seul l’admin peut modifier un produit.');
+      const { produitId, ...champs } = p;
+      const produit = await modifierProduit(prisma, String(produitId), champs);
+      return { statut: 'ok', message: `Fiche ${produit.id} (${produit.nom}) modifiée.`, donnees: { produitId: produit.id } };
+    }
+
+    case 'produit_retrait': {
+      // Phase 2 : retrait du catalogue (retire: true) ou remise (retire: false).
+      validerCharge(p, ['produitId']);
+      if (ctx.role !== 'ADMIN') throw erreurMetier(403, 'Seul l’admin peut retirer un produit.');
+      const retire = p.retire !== false;
+      const produit = await retirerProduit(prisma, String(p.produitId), retire);
+      return {
+        statut: 'ok',
+        message: `Produit ${produit.id} ${retire ? 'retiré du catalogue' : 'remis au catalogue'}.`,
+        donnees: { produitId: produit.id, actif: produit.actif },
       };
     }
 

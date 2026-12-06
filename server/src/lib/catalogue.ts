@@ -117,3 +117,63 @@ export async function creerProduit(prisma: PrismaClient, d: DonneesNouveauProdui
   });
   return { produit, dejaExistant: false };
 }
+
+// --- Phase 2 : modification complète et retrait -----------------------------
+
+/**
+ * Modifie la fiche d'un produit (admin seul) : nom, type, formats, photo,
+ * ventes estimées, boutiques. Les prix passent par la publication d'une
+ * liste datée (POST /api/prix/publier), pas par ici.
+ */
+export async function modifierProduit(prisma: PrismaClient, id: string, d: DonneesNouveauProduit) {
+  const existant = await prisma.produit.findUnique({ where: { id } });
+  if (!existant) throw erreurMetier(404, 'Produit introuvable.');
+  const data: Record<string, unknown> = {};
+  if (d.nom !== undefined) {
+    const nom = texte(d.nom);
+    if (nom.length < 2) throw erreurMetier(400, 'Nom du produit requis (2 caractères au moins).');
+    data.nom = nom;
+  }
+  if (d.categorie !== undefined) {
+    const categorie = texte(d.categorie);
+    if (!categorie) throw erreurMetier(400, 'Type de produit requis.');
+    data.categorie = categorie;
+  }
+  if (d.formatLivraison !== undefined) {
+    const f = texte(d.formatLivraison);
+    if (!f) throw erreurMetier(400, 'Format de livraison requis.');
+    data.formatLivraison = f;
+  }
+  if (d.formatVente !== undefined) {
+    data.formatVente = texte(d.formatVente) || String(data.formatLivraison ?? existant.formatLivraison);
+  }
+  if (d.image !== undefined) data.image = texte(d.image) || null;
+  if (d.ventesSemaine !== undefined && d.ventesSemaine !== null) {
+    const v = Number(d.ventesSemaine);
+    if (!Number.isInteger(v) || v < 0) throw erreurMetier(400, 'Ventes estimées invalides (entier positif).');
+    data.ventesSemaine = v;
+  }
+  if (d.boutiques !== undefined) {
+    if (d.boutiques !== null && (!Array.isArray(d.boutiques) || d.boutiques.some((b) => typeof b !== 'string' || b === ''))) {
+      throw erreurMetier(400, 'Liste de boutiques invalide.');
+    }
+    const boutiques = Array.from(new Set((d.boutiques as string[] | null) ?? []));
+    if (boutiques.length > 0) {
+      const trouvees = await prisma.boutique.count({ where: { id: { in: boutiques } } });
+      if (trouvees !== boutiques.length) throw erreurMetier(404, 'Boutique introuvable dans la sélection.');
+    }
+    data.boutiques = boutiques.length > 0 ? JSON.stringify(boutiques) : null;
+  }
+  if (Object.keys(data).length === 0) throw erreurMetier(400, 'Aucun champ à modifier.');
+  return prisma.produit.update({ where: { id }, data });
+}
+
+/**
+ * Retire un produit du catalogue (actif = false) ou l'y remet. Rien n'est
+ * effacé : les commandes passées gardent leurs lignes.
+ */
+export async function retirerProduit(prisma: PrismaClient, id: string, retire: boolean) {
+  const existant = await prisma.produit.findUnique({ where: { id } });
+  if (!existant) throw erreurMetier(404, 'Produit introuvable.');
+  return prisma.produit.update({ where: { id }, data: { actif: !retire } });
+}

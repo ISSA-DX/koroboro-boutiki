@@ -11,11 +11,22 @@ import { useState } from 'react';
 import { PRODUITS, type Produit } from '../data/seed';
 import { fcfa } from '../lib/format';
 import type { useMagasin } from '../lib/store';
-import { ajouterProduit, verifierNouveauProduit, IMAGE_PAR_DEFAUT, type NouveauProduit } from '../lib/catalogue';
+import {
+  ajouterProduit,
+  ficheDe,
+  modifierProduit,
+  remettreProduit,
+  retirerProduit,
+  verifierFiche,
+  verifierNouveauProduit,
+  IMAGE_PAR_DEFAUT,
+  PRODUITS_RETIRES,
+  type NouveauProduit,
+} from '../lib/catalogue';
 
 type Magasin = ReturnType<typeof useMagasin>;
 
-const FORMATS = ['Sac', 'Carton', 'Bidon', 'Paquet', 'Boîte', 'Pièce'];
+export const FORMATS = ['Sac', 'Carton', 'Bidon', 'Paquet', 'Boîte', 'Pièce'];
 
 /** Réduit une photo choisie sur le téléphone (256 px max) pour la garder légère. */
 function lirePhoto(fichier: File): Promise<string> {
@@ -282,4 +293,261 @@ export function PorteeProduit({ produit, boutiques }: { produit: Produit; boutiq
   }
   const noms = produit.boutiques.map((id) => boutiques.find((b) => b.id === id)?.nom.replace('Boutique Exemple ', '') ?? id);
   return <span className="pastille pastille-gris">Boutiques : {noms.join(', ')}</span>;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2 — modifier toute la fiche d'un produit, le retirer, le remettre
+// ---------------------------------------------------------------------------
+// Les prix restent dans le brouillon puis la publication (règle CDC n° 6 :
+// tout prix publié est daté et journalisé) ; tout le reste de la fiche se
+// modifie ici. Chaque changement part au serveur par la file de
+// synchronisation (actions 'produit_modif' et 'produit_retrait').
+// ---------------------------------------------------------------------------
+
+/** Sélecteur de photo : fichier du téléphone ou photo du catalogue. */
+function ChoixPhoto({ image, onChoisir }: { image: string; onChoisir: (src: string) => void }) {
+  return (
+    <>
+      <label>
+        Photo
+        <input
+          type="file"
+          accept="image/*"
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            if (f) onChoisir(await lirePhoto(f));
+          }}
+        />
+      </label>
+      <div className="choix-photos" role="group" aria-label="Ou reprendre une photo du catalogue">
+        {Array.from(new Set(PRODUITS.map((p) => p.image))).slice(0, 16).map((src) => (
+          <button
+            key={src}
+            type="button"
+            className={image === src ? 'actif' : ''}
+            onClick={() => onChoisir(src)}
+            aria-label="Reprendre cette photo"
+          >
+            <img src={src} alt="" />
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+export function ModifierProduitAdmin({
+  magasin,
+  produit,
+  onFini,
+}: {
+  magasin: Magasin;
+  produit: Produit;
+  onFini: (message: string) => void;
+}) {
+  const depart = ficheDe(produit);
+  const categories = Array.from(new Set([...PRODUITS.map((p) => p.categorie), depart.categorie]));
+  const formats = Array.from(new Set([...FORMATS, depart.formatLivraison]));
+  const [nom, setNom] = useState(depart.nom);
+  const [categorie, setCategorie] = useState(depart.categorie);
+  const [autreCategorie, setAutreCategorie] = useState('');
+  const [formatLivraison, setFormatLivraison] = useState(depart.formatLivraison);
+  const [formatVente, setFormatVente] = useState(depart.formatVente);
+  const [ventesSemaine, setVentesSemaine] = useState(String(depart.ventesSemaine));
+  const [image, setImage] = useState(depart.image);
+  const [portee, setPortee] = useState<'toutes' | 'choix'>(depart.boutiques.length > 0 ? 'choix' : 'toutes');
+  const [boutiques, setBoutiques] = useState<string[]>(depart.boutiques);
+  const [erreur, setErreur] = useState('');
+
+  function enregistrer() {
+    const fiche = {
+      nom,
+      categorie: categorie === '__autre' ? autreCategorie : categorie,
+      formatLivraison,
+      formatVente,
+      image,
+      ventesSemaine: parseInt(ventesSemaine, 10),
+      boutiques: portee === 'toutes' ? [] : boutiques,
+    };
+    const refus = verifierFiche(produit.id, fiche);
+    if (refus) {
+      setErreur(refus);
+      return;
+    }
+    if (portee === 'choix' && boutiques.length === 0) {
+      setErreur('Cochez au moins une boutique, ou choisissez « Toutes les boutiques ».');
+      return;
+    }
+    const maj = modifierProduit(produit.id, fiche);
+    magasin.enregistrerAction(
+      'produit_modif',
+      `Fiche modifiée : ${fiche.nom.trim()} (${produit.id})`,
+      { produitId: produit.id, ...fiche, image: fiche.image || null },
+    );
+    onFini(`Fiche de ${maj?.nom ?? produit.id} enregistrée — les boutiques la voient tout de suite.`);
+  }
+
+  return (
+    <div className="formulaire-fiche">
+      <h4 style={{ margin: '12px 0 4px' }}>Modifier la fiche</h4>
+      <p className="etiquette" style={{ marginTop: 0 }}>Les prix se changent au-dessus (brouillon puis publication).</p>
+      <label>
+        Nom du produit
+        <input type="text" value={nom} onChange={(e) => setNom(e.target.value)} />
+      </label>
+      <label>
+        Type de produit
+        <select value={categorie} onChange={(e) => setCategorie(e.target.value)}>
+          {categories.map((c) => (
+            <option key={c} value={c}>{c}</option>
+          ))}
+          <option value="__autre">Autre type…</option>
+        </select>
+      </label>
+      {categorie === '__autre' && (
+        <label>
+          Nouveau type
+          <input type="text" value={autreCategorie} onChange={(e) => setAutreCategorie(e.target.value)} />
+        </label>
+      )}
+      <div className="deux-colonnes">
+        <label>
+          Livré en
+          <select value={formatLivraison} onChange={(e) => setFormatLivraison(e.target.value)}>
+            {formats.map((f) => (
+              <option key={f} value={f}>{f}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Vendu en boutique
+          <input type="text" value={formatVente} onChange={(e) => setFormatVente(e.target.value)} />
+        </label>
+      </div>
+      <label>
+        Ventes estimées par semaine
+        <input type="number" inputMode="numeric" min={0} step={1} value={ventesSemaine} onChange={(e) => setVentesSemaine(e.target.value)} />
+      </label>
+      <ChoixPhoto image={image} onChoisir={setImage} />
+      <fieldset className="portee">
+        <legend>Visible par</legend>
+        <label className="radio">
+          <input type="radio" name={`portee-${produit.id}`} checked={portee === 'toutes'} onChange={() => setPortee('toutes')} />
+          Toutes les boutiques ({magasin.boutiques.length})
+        </label>
+        <label className="radio">
+          <input type="radio" name={`portee-${produit.id}`} checked={portee === 'choix'} onChange={() => setPortee('choix')} />
+          Seulement certaines boutiques
+        </label>
+        {portee === 'choix' && (
+          <div className="liste-cases">
+            {magasin.boutiques.map((b) => (
+              <label className="radio" key={b.id}>
+                <input
+                  type="checkbox"
+                  checked={boutiques.includes(b.id)}
+                  onChange={(e) =>
+                    setBoutiques((l) => (e.target.checked ? [...l, b.id] : l.filter((x) => x !== b.id)))
+                  }
+                />
+                <span>
+                  {b.nom} <span className="etiquette">· {b.quartier}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        )}
+      </fieldset>
+      {erreur && <p className="texte-erreur" role="alert">{erreur}</p>}
+      <div className="rangee-actions">
+        <button type="button" className="btn btn-primaire btn-petit" onClick={enregistrer}>
+          Enregistrer la fiche
+        </button>
+        <button type="button" className="btn btn-secondaire btn-petit" onClick={() => onFini('')}>
+          Annuler
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Retrait d'un produit, avec confirmation sur place (pas de fenêtre du navigateur). */
+export function RetraitProduitAdmin({
+  magasin,
+  produit,
+  onRetire,
+}: {
+  magasin: Magasin;
+  produit: Produit;
+  onRetire: (message: string) => void;
+}) {
+  const [confirmer, setConfirmer] = useState(false);
+  if (!confirmer) {
+    return (
+      <button type="button" className="btn btn-danger-doux btn-petit" onClick={() => setConfirmer(true)}>
+        Retirer du catalogue
+      </button>
+    );
+  }
+  return (
+    <div className="confirmation-retrait" role="group" aria-label="Confirmer le retrait">
+      <p style={{ margin: '0 0 8px' }}>
+        <strong>Retirer {produit.nom} ?</strong> Les boutiques ne le verront plus et ne pourront plus le commander.
+        Les commandes passées restent dans l’historique. Vous pourrez le remettre plus tard.
+      </p>
+      <div className="rangee-actions">
+        <button
+          type="button"
+          className="btn btn-danger btn-petit"
+          onClick={() => {
+            retirerProduit(produit.id);
+            magasin.enregistrerAction('produit_retrait', `Produit retiré : ${produit.nom} (${produit.id})`, {
+              produitId: produit.id,
+              retire: true,
+            });
+            onRetire(`${produit.nom} retiré du catalogue.`);
+          }}
+        >
+          Oui, retirer
+        </button>
+        <button type="button" className="btn btn-secondaire btn-petit" onClick={() => setConfirmer(false)}>
+          Non, garder
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Liste des produits retirés, avec « Remettre au catalogue ». */
+export function ProduitsRetiresAdmin({ magasin, onRemis }: { magasin: Magasin; onRemis: (message: string) => void }) {
+  if (PRODUITS_RETIRES.length === 0) return null;
+  return (
+    <div className="carte">
+      <h3 style={{ marginTop: 0 }}>Produits retirés ({PRODUITS_RETIRES.length})</h3>
+      <p className="etiquette">Invisibles pour les boutiques. Leurs anciennes commandes restent dans l’historique.</p>
+      <ul className="liste-simple">
+        {PRODUITS_RETIRES.map((p) => (
+          <li key={p.id} className="ligne">
+            <span>
+              <strong>{p.nom}</strong> <span className="etiquette">· {p.id}</span>
+            </span>
+            <button
+              type="button"
+              className="btn btn-secondaire btn-petit"
+              onClick={() => {
+                remettreProduit(p.id);
+                magasin.enregistrerAction('produit_retrait', `Produit remis au catalogue : ${p.nom} (${p.id})`, {
+                  produitId: p.id,
+                  retire: false,
+                });
+                onRemis(`${p.nom} remis au catalogue.`);
+              }}
+            >
+              Remettre
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }

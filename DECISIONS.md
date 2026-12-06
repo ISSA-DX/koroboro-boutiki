@@ -742,6 +742,17 @@ explicite d'Issa de fusionner et tester le code sur la machine.
   occurrence.
 - **Version** : 0.4.2, versionCode 5. Tag de release : `v0.4.2-android`.
 
+## D29 — Phase 2 : modifier toute la fiche d'un produit, le retirer, le remettre (2026-12-06, demande d'Issa, PR #2)
+
+Dans l'onglet admin « Produits », chaque produit ouvert propose maintenant, en plus des prix et de la rupture :
+
+- **« Modifier la fiche »** : nom, type, format livré, format vendu, ventes estimées par semaine, photo et boutiques qui le voient (toutes ou une sélection). Vaut pour les produits de départ comme pour ceux ajoutés par l'admin. Refus clair si le nom est déjà pris. Les **prix** restent dans le brouillon puis la publication datée et journalisée (règle CDC n° 6), juste au-dessus dans la même carte.
+- **« Retirer du catalogue »**, avec confirmation sur place (« Oui, retirer » / « Non, garder ») : le produit disparaît pour toutes les boutiques (catalogue, stock, commande) ; les commandes passées gardent leurs lignes. Une carte « Produits retirés » permet de le **remettre**.
+- **Mobile** : modifications et retraits sauvegardés sur l'appareil (`koroboro-boutiki-catalogue-modifs-v1`) et envoyés par la file de synchronisation (actions `produit_modif`, `produit_retrait`).
+- **Serveur** : `PATCH /api/produits/:id` et `POST /api/produits/:id/retrait` (`{ retire: false }` pour remettre), mêmes actions en synchro ; admin seul (403 sinon). Retrait = `actif = false`, rien n'est effacé ; un produit retiré n'est plus servi (`/api/produits`, `/api/prix`, `/api/sync/pull`, inventaire) ni commandable (409).
+- **Limite connue** : un autre téléphone admin ne reçoit pas encore les modifications ni les retraits faits ailleurs (le tirage n'ajoute que les produits nouveaux).
+- **Tests** : serveur 42/42, mobile 85/85 (après fusion de main).
+
 ## D30 — Espace admin : refonte design pro (2026-12-06, demande d'Issa)
 
 Demande d'Issa : l'espace admin doit ressembler à un vrai outil de gestion,
