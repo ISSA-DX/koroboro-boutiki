@@ -562,7 +562,12 @@ describe('ChoixPaiement : 409 « déjà payée » relu côté serveur (simulatio
 // --- v0.3.0 : déconnexion, tableau de bord admin, allocations, performances --
 
 import App from '../src/App';
-import { AccueilAdmin } from '../src/screens/Admin';
+import { AccueilAdmin, BoutiquesAdmin } from '../src/screens/Admin';
+
+/** Ouvre la fiche d'une boutique depuis l'onglet Boutiques (v0.5.0). */
+function ouvrirFiche(index = 0) {
+  fireEvent.click(screen.getAllByText('Voir la fiche boutique')[index]);
+}
 import { EcranConnexionAdmin, EcranConnexionBoutique, EcranEntree } from '../src/screens/Connexion';
 import { inventaireBoutique, performanceBoutique } from '../src/data/admin';
 import { MonInventaire } from '../src/screens/Inventaire';
@@ -591,28 +596,23 @@ describe('v0.3.0 : déconnexion depuis chaque rôle', () => {
     },
   );
 
-  test('boutiquier : le bouton « Se déconnecter » en bas de l’accueil ramène à la connexion', () => {
-    connecterRole('boutiquier');
-    render(<App />);
-    expect(screen.getByText('Mes performances')).toBeTruthy();
-    const boutons = screen.getAllByRole('button', { name: 'Se déconnecter' });
-    fireEvent.click(boutons[boutons.length - 1]);
-    expect(screen.getByText('Connexion')).toBeTruthy();
-  });
-
-  test('admin : le bouton « Se déconnecter » en bas du tableau de bord ramène à la connexion', () => {
-    connecterRole('admin');
-    render(<App />);
-    expect(screen.getByText('Tableau de bord')).toBeTruthy();
-    const boutons = screen.getAllByRole('button', { name: 'Se déconnecter' });
-    fireEvent.click(boutons[boutons.length - 1]);
-    expect(screen.getByText('Connexion')).toBeTruthy();
-  });
+  test.each(['boutiquier', 'admin', 'livreur', 'animateur'] as const)(
+    'v0.5.0 : un seul bouton « Se déconnecter » à l’écran, dans l’en-tête (%s)',
+    (role) => {
+      connecterRole(role);
+      render(<App />);
+      const boutons = screen.getAllByRole('button', { name: 'Se déconnecter' });
+      expect(boutons).toHaveLength(1);
+      expect(boutons[0].closest('header')).toBeTruthy();
+    },
+  );
 });
 
 describe('v0.3.0 : tableau de bord admin par boutique', () => {
   test('chaque boutique apparaît avec son stock et une pastille (B104 et B109)', () => {
-    rendreEcran((m) => <AccueilAdmin magasin={m} />);
+    rendreEcran((m) => <BoutiquesAdmin magasin={m} />);
+    // v0.5.0 : le stock par boutique vit dans l'onglet Boutiques (inventaire dépliable).
+    screen.getAllByText('Voir l’inventaire').forEach((b) => fireEvent.click(b));
     for (const nom of [
       'Boutique Exemple #104',
       'Boutique Exemple #105',
@@ -628,16 +628,18 @@ describe('v0.3.0 : tableau de bord admin par boutique', () => {
     expect(screen.getAllByText(/Riz Gambiaka 50 kg — 5/).length).toBeGreaterThan(0);
     // Pastilles avec le mot écrit (jamais la couleur seule).
     expect(screen.getAllByText(/Bientôt en rupture|En stock|En rupture/).length).toBeGreaterThan(0);
-    // Crédit : total dû seulement, jamais de nom de client.
+    // B112 marquée en attente (liste).
+    expect(screen.getAllByText('En attente').length).toBeGreaterThan(0);
+    // Crédit : total dû seulement, jamais de nom de client (fiche boutique).
+    ouvrirFiche(0);
     expect(screen.getAllByText(/Crédit clients — total dû \(EXEMPLE\)/).length).toBeGreaterThan(0);
     expect(screen.queryByText(/Cliente Exemple A/)).toBeNull();
     expect(screen.queryByText(/Client Exemple B/)).toBeNull();
-    // B112 marquée en attente.
-    expect(screen.getAllByText('En attente').length).toBeGreaterThan(0);
   });
 
   test('allocation : ouvrir le formulaire sur B104, saisir une quantité, enregistrer', async () => {
-    rendreEcran((m) => <AccueilAdmin magasin={m} />);
+    rendreEcran((m) => <BoutiquesAdmin magasin={m} />);
+    ouvrirFiche(0);
     const boutons = screen.getAllByText('Allouer des produits');
     fireEvent.click(boutons[0]);
     const champ = screen.getByLabelText(/Quantité de Huile Dinor/);
@@ -680,7 +682,8 @@ describe('v0.3.0 : tableau de bord admin par boutique', () => {
     expect(cartePerf.textContent).toContain(totalEnCours);
     expect(cartePerf.textContent).toContain(ventes);
     cleanup();
-    rendreEcran((m) => <AccueilAdmin magasin={m} />);
+    rendreEcran((m) => <BoutiquesAdmin magasin={m} />);
+    ouvrirFiche(0);
     expect(document.body.textContent).toContain(totalEnCours);
     expect(document.body.textContent).toContain(ventes);
   });
@@ -1056,14 +1059,23 @@ describe('v0.4.0 : écran « Mon inventaire » et tableau de bord admin temps r�
   });
 
   test('accueil boutiquier : le bouton « Mon inventaire » navigue vers la vue inventaire', () => {
+    // v0.5.0 : c'est la seule entrée stock de l'accueil (plus de « Voir mon stock » en double).
     vi.mocked(navFictive.aller).mockClear();
     rendreEcran((m) => <AccueilBoutiquier magasin={m} nav={navFictive} />);
     fireEvent.click(screen.getByText('Mon inventaire — stock, ventes du jour, comptage'));
     expect(navFictive.aller).toHaveBeenCalledWith({ vue: 'inventaire' });
+    expect(screen.queryByText('Voir mon stock')).toBeNull();
   });
 
-  test('admin : le tableau de bord montre les ventes du jour de B104 (mêmes chiffres que le boutiquier)', () => {
+  test('v0.5.0 : tableau de bord admin court — stock et allocations déplacés vers Boutiques', () => {
     rendreEcran((m) => <AccueilAdmin magasin={m} />);
+    expect(screen.queryByText('Stock en temps réel')).toBeNull();
+    expect(screen.queryByText('Allouer des produits')).toBeNull();
+    expect(screen.queryByText('Voir l’inventaire')).toBeNull();
+  });
+
+  test('admin : l’onglet Boutiques montre les ventes du jour de B104 (mêmes chiffres que le boutiquier)', () => {
+    rendreEcran((m) => <BoutiquesAdmin magasin={m} />);
     expect(screen.getByText('Stock en temps réel')).toBeTruthy();
     act(() => {
       magasinCourant!.enregistrerVenteJour('P01', 2);
@@ -1080,7 +1092,7 @@ describe('v0.4.0 : écran « Mon inventaire » et tableau de bord admin temps r�
   });
 
   test('admin : l’inventaire tiré du serveur prime sur les stocks déclarés EXEMPLE', () => {
-    rendreEcran((m) => <AccueilAdmin magasin={m} />);
+    rendreEcran((m) => <BoutiquesAdmin magasin={m} />);
     act(() => {
       magasinCourant!.mettreAJour({
         donneesServeur: {

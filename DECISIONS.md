@@ -618,3 +618,14 @@ symbole centré, rien de coupé en portrait comme en paysage).
   dans le navigateur.
 - **Version** : 0.4.0, versionCode 3. iOS `MARKETING_VERSION` reste
   1.0 (inchangée, comme en 0.3.0). Comptes de test inchangés.
+
+## D22 — Structure et doublons (2026-12-06, branche `design/structure-et-doublons`)
+
+Un sujet = un écran, un bouton par action. Fait sur cette branche :
+
+- **Déconnexion** : un seul bouton, dans l'en-tête (contour blanc, 44 dp), sur tous les rôles. Les gros boutons rouges en bas des accueils sont retirés.
+- **Accueil boutiquier** : une seule entrée stock (« Mon inventaire ») ; « Voir mon stock » retiré de la carte Alertes ; galerie photo en double retirée de « Mes performances » ; liste de prix fusionnée dans le bandeau du cycle ; carte « File d'attente » masquée quand elle est vide ; « Revoir le guide » déplacé dans « Ma boutique ». Icône distincte pour « Ma boutique » (⚑).
+- **Tableau de bord admin** : « À traiter aujourd'hui » en tête ; le stock en temps réel et les cartes par boutique quittent l'accueil (15 580 px → 3 280 px à 360 px).
+- **Onglet Boutiques** : une seule liste, qui fusionne le stock en temps réel et la liste des boutiques ; l'allocation et le détail stock/commandes/crédit sont dans la fiche boutique ; la carte « Diagnostic remonté du terrain » (doublon de « Ce qui lui manque ») est retirée.
+
+Étude de structure complète (cycle hebdo, paliers de franchise, modèle de données cible) : document « Étude — Structure de l'application Koroboro Boutiki ».

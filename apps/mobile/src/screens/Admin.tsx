@@ -16,6 +16,7 @@
 // ---------------------------------------------------------------------------
 
 import { useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import { LISTE_PRIX, PRODUITS, REGLES, TOURNEE, pastilleStock } from '../data/seed';
 import type { Boutique, Produit, StatutCommande, Visite } from '../data/seed';
 import { fcfa } from '../lib/format';
@@ -559,7 +560,17 @@ function DonutSanteStock({ boutiques, commandes, magasin }: { boutiques: Boutiqu
    sinon les données locales — stock vivant pour B104, stocks déclarés
    EXEMPLE pour les autres boutiques. Quantités seules, jamais de prix
    de vente au détail ni de marge (règle D8). */
-function StockTempsReelAdmin({ magasin }: { magasin: Magasin }) {
+function StockTempsReelAdmin({
+  magasin,
+  infos,
+  actions,
+}: {
+  magasin: Magasin;
+  /** Lignes d'identité affichées sous le nom (liste des boutiques). */
+  infos?: (b: Boutique) => ReactNode;
+  /** Boutons propres à la boutique (fiche, approbation…). */
+  actions?: (b: Boutique) => ReactNode;
+}) {
   const [ouvert, setOuvert] = useState<Record<string, boolean>>({});
   const inventaireServeur = magasin.etat.donneesServeur?.inventaire ?? [];
 
@@ -568,7 +579,7 @@ function StockTempsReelAdmin({ magasin }: { magasin: Magasin }) {
       <h3 style={{ marginTop: 0 }}>Stock en temps réel</h3>
       <p className="etiquette">
         Quantités par produit, ventes du jour et alertes — mêmes chiffres que « Mon inventaire » du boutiquier.
-        L’admin décide des livraisons (bouton « Allouer ») à partir de cette vue.
+        Les allocations se font depuis la fiche de chaque boutique.
       </p>
       {magasin.boutiques.map((b) => {
         const tire = inventaireServeur.find((i) => i.boutiqueId === b.id);
@@ -587,6 +598,7 @@ function StockTempsReelAdmin({ magasin }: { magasin: Magasin }) {
               </span>
             </div>
             <p className="etiquette">{b.quartier} · {tire ? 'Données tirées du serveur' : b.id === 'B104' ? 'Stock vivant de la boutique' : 'Stocks déclarés (EXEMPLE)'}</p>
+            {infos?.(b)}
             <div className="ligne"><span>Ventes du jour</span><strong>{inv.ventesJourTotal} produit(s) vendu(s)</strong></div>
             {vendus.length > 0 && (
               <p className="etiquette">
@@ -599,14 +611,17 @@ function StockTempsReelAdmin({ magasin }: { magasin: Magasin }) {
                 À surveiller : {enAlerte.map((l) => `${l.produit.nom} (${l.pastilleLabel})`).join(', ')}
               </p>
             )}
-            <button
-              type="button"
-              className="btn btn-secondaire"
-              onClick={() => setOuvert((o) => ({ ...o, [b.id]: !estOuvert }))}
-              aria-expanded={estOuvert}
-            >
-              {estOuvert ? 'Masquer l’inventaire' : 'Voir l’inventaire'}
-            </button>
+            <div className="rangee-actions">
+              <button
+                type="button"
+                className="btn btn-secondaire btn-petit"
+                onClick={() => setOuvert((o) => ({ ...o, [b.id]: !estOuvert }))}
+                aria-expanded={estOuvert}
+              >
+                {estOuvert ? 'Masquer l’inventaire' : 'Voir l’inventaire'}
+              </button>
+              {actions?.(b)}
+            </div>
             {estOuvert && (
               <div className="espacement-haut">
                 {inv.lignes.map((l) => (
@@ -636,11 +651,9 @@ function StockTempsReelAdmin({ magasin }: { magasin: Magasin }) {
 export function AccueilAdmin({
   magasin,
   onNaviguer,
-  onDeconnecter,
 }: {
   magasin: Magasin;
   onNaviguer?: (onglet: string) => void;
-  onDeconnecter?: () => void;
 }) {
   const admin = useAdmin();
   const commandes = fusionnerCommandes(magasin.etat.commandes, admin.etat);
@@ -674,6 +687,22 @@ export function AccueilAdmin({
       <h1>Tableau de bord</h1>
       <p className="etiquette">Pilote — données EXEMPLE · Semaine {LISTE_PRIX.valideDu} → {LISTE_PRIX.valideAu}.</p>
       <RegleConfidentialite />
+      {onNaviguer && (
+        <div className="carte">
+          <h3 style={{ marginTop: 0 }}>À traiter aujourd’hui</h3>
+          <div className="pile-actions">
+            <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('commandes')}>
+              Valider les commandes ({enAttente.length})
+            </button>
+            <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('boutiques')}>
+              Stock et allocations par boutique
+            </button>
+            <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('finances')}>
+              Finances et critères J+90
+            </button>
+          </div>
+        </div>
+      )}
       <div className="grille-kpi">
         <Kpi label="Commandes du jour" valeur={`${commandes.length} commande(s)`} sous={`${enAttente.length} en attente de validation`} />
         <Kpi label="Boutiques actives" valeur={`${actives} / ${magasin.boutiques.length}`} sous={`${enAttenteBoutiques} dossier(s) en attente`} />
@@ -712,13 +741,6 @@ export function AccueilAdmin({
         <p className="etiquette">Seuils (EXEMPLE — à confirmer) : alerte à {REGLES.seuilAmbreJours} jours de stock, rupture à {REGLES.seuilRougeJours} jour.</p>
       </div>
 
-      <StockTempsReelAdmin magasin={magasin} />
-
-      <h2>Boutiques — une carte par boutique</h2>
-      {magasin.boutiques.map((b) => (
-        <CarteBoutiqueAdmin key={b.id} boutique={b} magasin={magasin} admin={admin} commandes={commandes} />
-      ))}
-
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Règles du pilote (EXEMPLE — à confirmer)</h3>
         <p>Fenêtre de commande : jusqu’à {REGLES.fermetureCommandeJour} {REGLES.fermetureCommandeHeure}</p>
@@ -727,40 +749,6 @@ export function AccueilAdmin({
         <p>Couverture cible : {REGLES.couvertureJours} jours · Fenêtre de consommation : {REGLES.fenetreConsommationJours} jours</p>
       </div>
 
-      {onNaviguer && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('commandes')}>
-            Voir les commandes à valider ({enAttente.length})
-          </button>
-          <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('finances')}>
-            Voir les finances et les critères J+90
-          </button>
-          <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('notifications')}>
-            Voir les notifications
-          </button>
-        </div>
-      )}
-
-      {onDeconnecter && (
-        <button
-          type="button"
-          onClick={onDeconnecter}
-          aria-label="Se déconnecter"
-          style={{
-            width: '100%',
-            minHeight: 56,
-            marginTop: 16,
-            background: '#b91c1c',
-            color: '#fff',
-            border: 'none',
-            borderRadius: 12,
-            fontSize: 18,
-            fontWeight: 800,
-          }}
-        >
-          Se déconnecter
-        </button>
-      )}
     </div>
   );
 }
@@ -1632,6 +1620,8 @@ export function BoutiquesAdmin({ magasin }: { magasin: Magasin }) {
           )}
         </div>
 
+        <CarteBoutiqueAdmin boutique={b} magasin={magasin} admin={admin} commandes={commandes} />
+
         <div className="carte">
           <h3 style={{ marginTop: 0 }}>Ce qui lui manque</h3>
           {diagnostics.length === 0 && manques.length === 0 && <p>Rien de signalé pour l’instant.</p>}
@@ -1676,20 +1666,6 @@ export function BoutiquesAdmin({ magasin }: { magasin: Magasin }) {
         </div>
 
         <div className="carte">
-          <h3 style={{ marginTop: 0 }}>Diagnostic remonté du terrain</h3>
-          {diagnostics.length === 0 ? (
-            <p>Aucun diagnostic enregistré pour cette boutique.</p>
-          ) : (
-            diagnostics.map((d) => (
-              <div key={d.id}>
-                <p>{d.manques.join(' ; ')}</p>
-                <p className="etiquette">{d.date} · {d.animateur} · {d.quartier}</p>
-              </div>
-            ))
-          )}
-        </div>
-
-        <div className="carte">
           <h3 style={{ marginTop: 0 }}>Historique des commandes</h3>
           {commandesBoutique.length === 0 && <p>Aucune commande.</p>}
           <ul className="liste-simple">
@@ -1716,36 +1692,32 @@ export function BoutiquesAdmin({ magasin }: { magasin: Magasin }) {
       <p className="etiquette">Données EXEMPLE — aucune donnée réelle.</p>
       <RegleConfidentialite />
       {message && <div className="bandeau-info"><strong>{message}</strong></div>}
-      {magasin.boutiques.map((b) => {
-        const statut = statutBoutique(b, admin);
-        return (
-          <div className="carte" key={b.id}>
-            <div className="ligne">
-              <strong>{b.nom}</strong>
+      <StockTempsReelAdmin
+        magasin={magasin}
+        infos={(b) => {
+          const statut = statutBoutique(b, admin);
+          return (
+            <p className="etiquette">
               <span className={`pastille ${statut === 'active' ? 'pastille-ok' : 'pastille-ambre'}`}>
                 {statut === 'active' ? 'Active' : 'En attente'}
-              </span>
-            </div>
-            <p className="etiquette">{b.quartier} · {b.gerant} · {b.telephone}</p>
-            <p className="etiquette">RCCM : {b.rccm} · {b.capacite}</p>
-            <p className="etiquette">
-              Commandes : {commandes.filter((c) => c.boutiqueId === b.id).length} ·
-              Visites : {magasin.visites.filter((v) => v.boutiqueId === b.id).length + admin.etat.visitesPlanifiees.filter((v) => v.boutiqueId === b.id).length} ·
-              Diagnostics : {DIAGNOSTICS_GRAINE.filter((d) => d.boutiqueId === b.id).length}
+              </span>{' '}
+              {b.gerant} · Commandes : {commandes.filter((c) => c.boutiqueId === b.id).length}
             </p>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button type="button" className="btn btn-secondaire btn-petit" onClick={() => setSelectionnee(b.id)}>
-                Voir la fiche boutique
+          );
+        }}
+        actions={(b) => (
+          <>
+            <button type="button" className="btn btn-primaire btn-petit" onClick={() => setSelectionnee(b.id)}>
+              Voir la fiche boutique
+            </button>
+            {statutBoutique(b, admin) === 'en_attente' && (
+              <button type="button" className="btn btn-primaire btn-petit" disabled={!magasin.enLigne} onClick={() => approuver(b.id)}>
+                Approuver et intégrer
               </button>
-              {statut === 'en_attente' && (
-                <button type="button" className="btn btn-primaire btn-petit" disabled={!magasin.enLigne} onClick={() => approuver(b.id)}>
-                  Approuver et intégrer
-                </button>
-              )}
-            </div>
-          </div>
-        );
-      })}
+            )}
+          </>
+        )}
+      />
     </div>
   );
 }

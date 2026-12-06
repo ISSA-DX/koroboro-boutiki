@@ -37,14 +37,8 @@ export interface NavigationBoutiquier {
 
 function FileAttente({ magasin }: { magasin: Magasin }) {
   const { etat } = magasin;
-  if (etat.file.length === 0) {
-    return (
-      <div className="carte">
-        <h3>File d’attente &amp; synchronisation</h3>
-        <p className="etiquette">Aucune action en attente. Vos actions hors ligne apparaîtront ici.</p>
-      </div>
-    );
-  }
+  // Rien en file : la barre de synchronisation en haut suffit (pas de carte vide).
+  if (etat.file.length === 0) return null;
   return (
     <div className="carte">
       <h3>File d’attente &amp; synchronisation</h3>
@@ -96,13 +90,9 @@ export function PastillePaiement({ paiement }: { paiement: MoyenPaiement }) {
 export function AccueilBoutiquier({
   magasin,
   nav,
-  onDeconnecter,
-  onRevoirGuide,
 }: {
   magasin: Magasin;
   nav: NavigationBoutiquier;
-  onDeconnecter?: () => void;
-  onRevoirGuide?: () => void;
 }) {
   // Commande en cours = la PLUS RÉCENTE non terminée (tri par numéro
   // décroissant — les ids KB-2026-XXXX sont à largeur fixe). Un simple
@@ -143,7 +133,9 @@ export function AccueilBoutiquier({
       <div className="bandeau-info">
         <strong>Commande jusqu’à {REGLES.fermetureCommandeJour} {REGLES.fermetureCommandeHeure}</strong>
         <br />
-        Livraison : {REGLES.jourLivraison} · Commande minimale : {fcfa(REGLES.commandeMinimaleFcfa)} (EXEMPLE — à confirmer)
+        Livraison : {REGLES.jourLivraison} · Commande minimale : {fcfa(REGLES.commandeMinimaleFcfa)}
+        <br />
+        {listePrix.label} : du {listePrix.valideDu} au {listePrix.valideAu} (EXEMPLE — à confirmer)
       </div>
 
       <button type="button" className="btn btn-primaire" onClick={() => nav.allerOnglet('catalogue')}>
@@ -184,14 +176,6 @@ export function AccueilBoutiquier({
       )}
 
       <div className="carte">
-        <h3 style={{ marginTop: 0 }}>{listePrix.label}</h3>
-        <p>
-          Valable du {listePrix.valideDu} au {listePrix.valideAu}
-        </p>
-        <p className="etiquette">EXEMPLE — prix fictifs, à confirmer par Issa.</p>
-      </div>
-
-      <div className="carte">
         <h3 style={{ marginTop: 0 }}>Alertes stock</h3>
         {alertes.length === 0 ? (
           <p>Tous vos stocks couvrent {REGLES.couvertureJours} jours ou plus.</p>
@@ -207,9 +191,6 @@ export function AccueilBoutiquier({
             ))}
           </ul>
         )}
-        <button type="button" className="btn btn-secondaire" onClick={() => nav.aller({ vue: 'stock' })}>
-          Voir mon stock
-        </button>
       </div>
 
       <div className="carte">
@@ -217,28 +198,10 @@ export function AccueilBoutiquier({
         <p className="etiquette">Votre boutique, en un coup d’œil — mêmes chiffres que le tableau de bord de l’admin.</p>
         <div className="ligne"><span>Stock en alerte</span><strong>{perf.nbAlertes} produit(s) en alerte dont {perf.nbRuptures} en rupture</strong></div>
         <p className="etiquette">Pire pastille : {pirePastille.label}</p>
-        {alertes.length > 0 && (
-          <div className="galerie-alertes">
-            {alertes.map((p) => (
-              <figure key={p.id}>
-                <img src={p.image} alt={p.nom} loading="lazy" />
-                <figcaption>{p.nom}</figcaption>
-                <figcaption style={{ color: pastilleStock(p, magasin.stockDe(p.id)).niveau === 'rouge' ? '#b91c1c' : '#92400e' }}>
-                  {pastilleStock(p, magasin.stockDe(p.id)).label.split('·')[0].trim()}
-                </figcaption>
-              </figure>
-            ))}
-          </div>
-        )}
         <div className="ligne"><span>En cours</span><strong>{perf.commandesEnCours} — {fcfa(perf.totalEnCoursFcfa)}</strong></div>
         <div className="ligne"><span>Livrées</span><strong>{perf.commandesLivrees} — {fcfa(perf.totalLivreesFcfa)}</strong></div>
         <div className="ligne"><span>Total estimé — 14 jours (EXEMPLE)</span><strong>{perf.ventes14jUnites} unités — {fcfa(perf.ventes14jValeurFcfa)}</strong></div>
         <div className="ligne"><span>Mon crédit — total dû</span><strong>{fcfa(perf.creditTotalDu)} · {perf.creditNbClients} client(s)</strong></div>
-        {onRevoirGuide && (
-          <button type="button" className="btn btn-secondaire" onClick={onRevoirGuide}>
-            Revoir le guide
-          </button>
-        )}
       </div>
 
       <div className="carte">
@@ -257,27 +220,6 @@ export function AccueilBoutiquier({
       </div>
 
       <FileAttente magasin={magasin} />
-
-      {onDeconnecter && (
-        <button
-          type="button"
-          onClick={onDeconnecter}
-          aria-label="Se déconnecter"
-          style={{
-            width: '100%',
-            minHeight: 56,
-            marginTop: 16,
-            background: '#b91c1c',
-            color: '#fff',
-            border: 'none',
-            borderRadius: 12,
-            fontSize: 18,
-            fontWeight: 800,
-          }}
-        >
-          Se déconnecter
-        </button>
-      )}
     </div>
   );
 }
@@ -702,7 +644,7 @@ export function CommandesBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
 }
 
 /* --- Ma boutique (B15 — socle : lecture) ------------------------------------ */
-export function MaBoutique({ magasin }: { magasin: Magasin }) {
+export function MaBoutique({ magasin, onRevoirGuide }: { magasin: Magasin; onRevoirGuide?: () => void }) {
   const boutique = magasin.boutiques.find((b) => b.id === magasin.etat.boutiqueId)!;
   return (
     <div className="page">
@@ -732,6 +674,15 @@ export function MaBoutique({ magasin }: { magasin: Magasin }) {
           suivante — pour l’instant, parlez-en avec votre animateur.
         </p>
       </div>
+      {onRevoirGuide && (
+        <div className="carte">
+          <h3 style={{ marginTop: 0 }}>Aide</h3>
+          <p className="etiquette">Les 3 écrans de présentation de l’application.</p>
+          <button type="button" className="btn btn-secondaire" onClick={onRevoirGuide}>
+            Revoir le guide
+          </button>
+        </div>
+      )}
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Données de démonstration</h3>
         <p className="etiquette">Réinitialise les commandes et le cahier de crédit aux données EXEMPLE.</p>

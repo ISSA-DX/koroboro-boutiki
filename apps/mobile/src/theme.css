@@ -359,3 +359,33 @@ label { display: block; font-weight: 700; font-size: 14px; margin-bottom: 4px; }
   display: inline-flex; align-items: center; justify-content: center;
   font-size: 13px; font-weight: 800; line-height: 1; margin-top: 1px;
 }
+
+/* --- v0.5.0 : en-tête compact, une seule déconnexion ------------------------ */
+.entete-app {
+  background: var(--vert-profond);
+  color: var(--blanc);
+  padding: 10px 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.btn-deconnexion {
+  background: transparent;
+  color: var(--blanc);
+  border: 2px solid rgba(255, 255, 255, 0.75);
+  border-radius: 999px;
+  padding: 6px 14px;
+  min-height: 44px;
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.btn-deconnexion:active { background: rgba(255, 255, 255, 0.15); }
+.btn-deconnexion:focus-visible { outline: 3px solid var(--ambre); outline-offset: 2px; }
+
+/* Actions groupées : une pile serrée plutôt que des boutons éparpillés. */
+.pile-actions { display: flex; flex-direction: column; gap: 10px; }
+.rangee-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.rangee-actions .btn-petit { flex: 1 1 140px; }

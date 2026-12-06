@@ -53,7 +53,7 @@ const ONGLETS: Record<Role, Onglet[]> = {
     { id: 'catalogue', label: 'Catalogue', icone: '▦' },
     { id: 'cahier', label: 'Cahier', icone: '✎' },
     { id: 'commandes', label: 'Commandes', icone: '☰' },
-    { id: 'boutique', label: 'Ma boutique', icone: '⌂' },
+    { id: 'boutique', label: 'Ma boutique', icone: '⚑' },
   ],
   admin: [
     { id: 'accueil', label: 'Accueil', icone: '⌂' },
@@ -161,37 +161,12 @@ export default function App() {
 
   return (
     <div>
-      <header
-        style={{
-          background: '#14532d',
-          color: '#fff',
-          padding: '12px 16px',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-        }}
-      >
+      <header className="entete-app">
         <strong style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <img src="/images/logo-symbole.png" alt="" style={{ width: 32, height: 32, borderRadius: 8 }} />
           Koroboro Boutiki
         </strong>
-        <button
-          type="button"
-          onClick={seDeconnecter}
-          aria-label="Se déconnecter"
-          style={{
-            background: '#b91c1c',
-            border: 'none',
-            color: '#fff',
-            borderRadius: 12,
-            padding: '6px 16px',
-            fontSize: 18,
-            fontWeight: 800,
-            minHeight: 56,
-            whiteSpace: 'nowrap',
-            flexShrink: 0,
-          }}
-        >
+        <button type="button" className="btn-deconnexion" onClick={seDeconnecter} aria-label="Se déconnecter">
           Se déconnecter
         </button>
       </header>
@@ -213,13 +188,13 @@ export default function App() {
 
       {(!detail || role !== 'boutiquier') && (
         <>
-          {role === 'boutiquier' && ongletActif === 'accueil' && <AccueilBoutiquier magasin={magasin} nav={nav} onDeconnecter={seDeconnecter} onRevoirGuide={revoirLeGuide} />}
+          {role === 'boutiquier' && ongletActif === 'accueil' && <AccueilBoutiquier magasin={magasin} nav={nav} />}
           {role === 'boutiquier' && ongletActif === 'catalogue' && <CatalogueBoutiquier magasin={magasin} nav={nav} />}
           {role === 'boutiquier' && ongletActif === 'cahier' && <CahierBoutiquier magasin={magasin} nav={nav} />}
           {role === 'boutiquier' && ongletActif === 'commandes' && <CommandesBoutiquier magasin={magasin} nav={nav} />}
-          {role === 'boutiquier' && ongletActif === 'boutique' && <MaBoutique magasin={magasin} />}
+          {role === 'boutiquier' && ongletActif === 'boutique' && <MaBoutique magasin={magasin} onRevoirGuide={revoirLeGuide} />}
 
-          {role === 'admin' && ongletActif === 'accueil' && <AccueilAdmin magasin={magasin} onNaviguer={setOnglet} onDeconnecter={seDeconnecter} />}
+          {role === 'admin' && ongletActif === 'accueil' && <AccueilAdmin magasin={magasin} onNaviguer={setOnglet} />}
           {role === 'admin' && ongletActif === 'commandes' && <CommandesAdmin magasin={magasin} />}
           {role === 'admin' && ongletActif === 'prix' && <PrixAdmin magasin={magasin} />}
           {role === 'admin' && ongletActif === 'tournees' && <TourneesAdmin magasin={magasin} />}
@@ -229,12 +204,12 @@ export default function App() {
           {role === 'admin' && ongletActif === 'notifications' && <NotificationsAdmin magasin={magasin} />}
           {role === 'admin' && ongletActif === 'menu' && <MenuAdmin magasin={magasin} onNaviguer={setOnglet} onRevoirGuide={revoirLeGuide} />}
 
-          {role === 'livreur' && ongletActif === 'tournee' && <TourneeLivreur magasin={magasin} onDeconnecter={seDeconnecter} />}
+          {role === 'livreur' && ongletActif === 'tournee' && <TourneeLivreur magasin={magasin} />}
           {role === 'livreur' && ongletActif === 'caisse' && <CaisseLivreur magasin={magasin} />}
           {role === 'livreur' && ongletActif === 'historique' && <HistoriqueLivreur magasin={magasin} />}
           {role === 'livreur' && ongletActif === 'file' && <FileLivreur magasin={magasin} />}
 
-          {role === 'animateur' && ongletActif === 'visites' && <VisitesAnimateur magasin={magasin} onDeconnecter={seDeconnecter} />}
+          {role === 'animateur' && ongletActif === 'visites' && <VisitesAnimateur magasin={magasin} />}
           {role === 'animateur' && ongletActif === 'quartier' && <QuartierAnimateur magasin={magasin} />}
           {role === 'animateur' && ongletActif === 'file' && <FileAnimateur magasin={magasin} />}
         </>

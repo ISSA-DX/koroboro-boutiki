@@ -56,7 +56,7 @@ function labelMoyen(moyen: MoyenPaiement): string {
 const estEspeces = (moyen: MoyenPaiement) => moyen === 'especes';
 
 /* --- Tournée du jour (L01 + L06 — quantités à livrer) ----------------------- */
-export function TourneeLivreur({ magasin, onDeconnecter }: { magasin: Magasin; onDeconnecter?: () => void }) {
+export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
   const admin = useAdmin();
   // Allocations prévues par l'admin (v0.3.0) : allocations locales + celles
   // tirées du serveur, fusionnées par id — le serveur gagne en cas de
@@ -523,26 +523,6 @@ export function TourneeLivreur({ magasin, onDeconnecter }: { magasin: Magasin; o
         <div className="bandeau-info">Tournée terminée le {magasin.etat.tourneeTermineeLe} — {nbLivres} arrêt(s) livré(s), {nbProblemes} problème(s).</div>
       )}
       {message && <div className="bandeau-info">{message}</div>}
-      {onDeconnecter && (
-        <button
-          type="button"
-          onClick={onDeconnecter}
-          aria-label="Se déconnecter"
-          style={{
-            width: '100%',
-            minHeight: 56,
-            marginTop: 16,
-            background: '#b91c1c',
-            color: '#fff',
-            border: 'none',
-            borderRadius: 12,
-            fontSize: 18,
-            fontWeight: 800,
-          }}
-        >
-          Se déconnecter
-        </button>
-      )}
     </div>
   );
 }
