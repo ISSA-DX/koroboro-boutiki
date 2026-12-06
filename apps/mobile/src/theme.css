@@ -371,19 +371,22 @@ label { display: block; font-weight: 700; font-size: 14px; margin-bottom: 4px; }
   gap: 12px;
 }
 .btn-deconnexion {
-  background: transparent;
+  /* D22 (v0.4.1) : gros bouton rouge, maintenant en bas de chaque page. */
+  width: 100%;
+  background: var(--rouge);
   color: var(--blanc);
-  border: 2px solid rgba(255, 255, 255, 0.75);
-  border-radius: 999px;
-  padding: 6px 14px;
-  min-height: 44px;
-  font-size: 15px;
-  font-weight: 700;
-  white-space: nowrap;
-  flex-shrink: 0;
+  border: none;
+  border-radius: 12px;
+  padding: 10px 16px;
+  min-height: 56px;
+  font-size: 18px;
+  font-weight: 800;
 }
-.btn-deconnexion:active { background: rgba(255, 255, 255, 0.15); }
+.btn-deconnexion:active { background: #991b1b; }
 .btn-deconnexion:focus-visible { outline: 3px solid var(--ambre); outline-offset: 2px; }
+/* Pied de page : la page s'arrête plus tôt, le pied garde la place de la barre du bas. */
+.pied-app { max-width: 640px; margin: 0 auto; padding: 8px 16px 120px; }
+.page:has(+ .pied-app) { padding-bottom: 8px; }
 
 /* Actions groupées : une pile serrée plutôt que des boutons éparpillés. */
 .pile-actions { display: flex; flex-direction: column; gap: 10px; }

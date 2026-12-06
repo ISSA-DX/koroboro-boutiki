@@ -586,11 +586,8 @@ function connecterRole(role: string) {
 }
 
 describe('v0.3.0 : déconnexion depuis chaque rôle', () => {
-  // v0.4.1 : l'admin n'est plus dans cette liste — sur son tableau de bord,
-  // le bouton d'en-tête est masqué (un seul bouton, celui du bas) ; voir
-  // le bloc v0.4.1 ci-dessous. Les autres écrans admin gardent l'en-tête.
-  test.each(['boutiquier', 'livreur', 'animateur'] as const)(
-    'le bouton « Se déconnecter » de l’en-tête ramène à l’écran de connexion (%s)',
+  test.each(['boutiquier', 'admin', 'livreur', 'animateur'] as const)(
+    'le bouton « Se déconnecter » ramène à l’écran de connexion (%s)',
     (role) => {
       connecterRole(role);
       render(<App />);
@@ -601,17 +598,15 @@ describe('v0.3.0 : déconnexion depuis chaque rôle', () => {
     },
   );
 
-  // v0.4.1 / fusion PR #1 : l'admin n'est pas dans cette liste — sur son
-  // tableau de bord, le bouton unique est celui du bas (D22), pas
-  // l'en-tête ; voir le bloc v0.4.1 ci-dessous.
-  test.each(['boutiquier', 'livreur', 'animateur'] as const)(
-    'v0.5.0 : un seul bouton « Se déconnecter » à l’écran, dans l’en-tête (%s)',
+  test.each(['boutiquier', 'admin', 'livreur', 'animateur'] as const)(
+    'v0.5.0 : un seul bouton « Se déconnecter » à l’écran, en bas de page (%s)',
     (role) => {
       connecterRole(role);
       render(<App />);
       const boutons = screen.getAllByRole('button', { name: 'Se déconnecter' });
       expect(boutons).toHaveLength(1);
-      expect(boutons[0].closest('header')).toBeTruthy();
+      expect(boutons[0].closest('footer')).toBeTruthy();
+      expect(boutons[0].closest('header')).toBeNull();
     },
   );
 });
@@ -652,7 +647,7 @@ describe('v0.4.1 : commandes par boutique et un seul bouton de déconnexion admi
     expect(`${perf.commandesEnCours} en cours · ${perf.commandesLivrees} livrée(s)`).toBe('2 en cours · 1 livrée(s)');
   });
 
-  test('admin : le tableau de bord n’a plus qu’un seul bouton « Se déconnecter » (celui du bas)', () => {
+  test('admin : le tableau de bord n’a qu’un seul bouton « Se déconnecter » (le gros bouton rouge du bas)', () => {
     connecterRole('admin');
     render(<App />);
     expect(screen.getByText('Tableau de bord')).toBeTruthy();
@@ -662,13 +657,14 @@ describe('v0.4.1 : commandes par boutique et un seul bouton de déconnexion admi
     expect(screen.getByText('Connexion')).toBeTruthy();
   });
 
-  test('admin : les autres écrans gardent le bouton « Se déconnecter » de l’en-tête', () => {
+  test('admin : les autres écrans ont aussi un seul « Se déconnecter », en bas de page', () => {
     connecterRole('admin');
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'Commandes' }));
     expect(screen.getByRole('heading', { name: 'Commandes' })).toBeTruthy();
     const boutons = screen.getAllByRole('button', { name: 'Se déconnecter' });
     expect(boutons).toHaveLength(1);
+    expect(boutons[0].closest('footer')).toBeTruthy();
     fireEvent.click(boutons[0]);
     expect(screen.getByText('Connexion')).toBeTruthy();
   });

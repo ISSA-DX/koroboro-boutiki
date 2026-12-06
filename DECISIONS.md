@@ -696,3 +696,5 @@ Onglet admin « Produits » (ex-« Prix ») : bouton **« + Ajouter un produit �
 - **Liste** : une ligne compacte par produit (photo, prix publié, marge, pastilles « Toutes les boutiques » / « Boutiques : … », « Ajouté par l'admin », « Rupture », « Brouillon modifié »), recherche et filtres par type ; prix et rupture s'ouvrent au toucher.
 - **Pas encore** : modifier ou retirer un produit après coup (seuls prix et rupture se changent), changer sa liste de boutiques.
 - **Tests** : serveur 40/40, mobile 73/73.
+
+**Complément (même jour, demande d'Issa)** : « Se déconnecter » quitte l'en-tête et passe **en bas de chaque page**, juste au-dessus de la barre de navigation, une seule fois et pour tous les rôles. L'en-tête ne garde que le logo et le nom. Il reprend le style de D22 (gros bouton rouge) et remplace le bouton du bas propre au tableau de bord admin : un seul « Se déconnecter » par écran, partout.

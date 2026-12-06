@@ -652,11 +652,9 @@ function StockTempsReelAdmin({
 export function AccueilAdmin({
   magasin,
   onNaviguer,
-  onDeconnecter,
 }: {
   magasin: Magasin;
   onNaviguer?: (onglet: string) => void;
-  onDeconnecter?: () => void;
 }) {
   const admin = useAdmin();
   const commandes = fusionnerCommandes(magasin.etat.commandes, admin.etat);
@@ -835,31 +833,8 @@ export function AccueilAdmin({
         <p>Couverture cible : {REGLES.couvertureJours} jours · Fenêtre de consommation : {REGLES.fenetreConsommationJours} jours</p>
       </div>
 
-      {/* v0.4.1 (D22, demande d'Issa) : sur le tableau de bord admin, le
-          seul bouton « Se déconnecter » est ce gros bouton rouge en bas de
-          page — le bouton d'en-tête est masqué sur cet écran (App.tsx).
-          Restauré à la fusion de la PR #1, dont la version initiale
-          l'avait retiré au profit d'un bouton d'en-tête unique. */}
-      {onDeconnecter && (
-        <button
-          type="button"
-          onClick={onDeconnecter}
-          aria-label="Se déconnecter"
-          style={{
-            width: '100%',
-            minHeight: 56,
-            marginTop: 16,
-            background: '#b91c1c',
-            color: '#fff',
-            border: 'none',
-            borderRadius: 12,
-            fontSize: 18,
-            fontWeight: 800,
-          }}
-        >
-          Se déconnecter
-        </button>
-      )}
+      {/* La déconnexion (gros bouton rouge, D22) est désormais en bas de
+          CHAQUE page, pour tous les rôles : voir le pied de page d'App.tsx. */}
 
     </div>
   );
