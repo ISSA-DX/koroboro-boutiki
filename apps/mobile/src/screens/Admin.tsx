@@ -99,11 +99,11 @@ function RegleConfidentialite() {
 function Kpi(props: { label: string; valeur: string; sous: string; alerte?: boolean }) {
   return (
     <div className="carte" style={{ marginBottom: 0 }}>
-      <div className="etiquette">{props.label}</div>
-      <div style={{ fontSize: 28, fontWeight: 800, color: props.alerte ? '#b91c1c' : '#14532d', }}>
+      <div className="admin-kpi-label">{props.label}</div>
+      <div className={`admin-kpi-valeur${props.alerte ? ' admin-kpi-alerte' : ''}`}>
         {props.valeur}
       </div>
-      <div className="etiquette">{props.sous}</div>
+      <div className="admin-kpi-sous">{props.sous}</div>
     </div>
   );
 }
@@ -354,7 +354,7 @@ function CarteBoutiqueAdmin({
   }
 
   return (
-    <div className="carte">
+    <div className="carte admin-carte-boutique">
       <div className="ligne">
         <strong>{boutique.nom}</strong>
         <span className={`pastille ${statut === 'active' ? 'pastille-ok' : 'pastille-ambre'}`}>
@@ -533,7 +533,7 @@ function DonutSanteStock({ boutiques, commandes, magasin }: { boutiques: Boutiqu
   const segAmbre = part(aSurveiller);
   const segRouge = part(ruptures);
   return (
-    <div className="carte" style={{ textAlign: 'center' }}>
+    <div className="carte admin-donut" style={{ textAlign: 'center' }}>
       <h3 style={{ marginTop: 0 }}>Santé du stock du réseau (EXEMPLE)</h3>
       <svg width="140" height="140" viewBox="0 0 140 140" role="img" aria-label={`${ok} stocks sur ${total} en stock, ${aSurveiller} à surveiller, ${ruptures} en rupture`}>
         <circle cx="70" cy="70" r="54" fill="none" stroke="#e5e7eb" strokeWidth="18" />
@@ -576,7 +576,7 @@ function StockTempsReelAdmin({
   const inventaireServeur = magasin.etat.donneesServeur?.inventaire ?? [];
 
   return (
-    <div className="carte">
+    <div className="carte admin-stock-reel">
       <h3 style={{ marginTop: 0 }}>Stock en temps réel</h3>
       <p className="etiquette">
         Quantités par produit, ventes du jour et alertes — mêmes chiffres que « Mon inventaire » du boutiquier.
@@ -591,7 +591,7 @@ function StockTempsReelAdmin({
         const enAlerte = inv.lignes.filter((l) => l.alerte !== 'ok');
         const vendus = inv.lignes.filter((l) => l.ventesJour > 0);
         return (
-          <div key={b.id} style={{ borderTop: '1px solid #d9d9d9', paddingTop: 12, marginTop: 12 }}>
+          <div key={b.id} className="admin-boutique-bloc">
             <div className="ligne">
               <strong>{b.nom}</strong>
               <span className={`pastille ${inv.nbAlertes === 0 ? 'pastille-ok' : 'pastille-ambre'}`}>
@@ -710,7 +710,7 @@ export function AccueilAdmin({
   }
 
   return (
-    <div className="page">
+    <div className="page espace-admin">
       <Synchro magasin={magasin} />
       <h1>Tableau de bord</h1>
       <p className="etiquette">Pilote — données EXEMPLE · Semaine {LISTE_PRIX.valideDu} → {LISTE_PRIX.valideAu}.</p>
@@ -755,7 +755,7 @@ export function AccueilAdmin({
       </div>
 
       {onNaviguer && (
-        <div className="carte">
+        <div className="carte admin-a-traiter">
           <h3 style={{ marginTop: 0 }}>À traiter aujourd’hui</h3>
           <div className="pile-actions">
             <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('commandes')}>
@@ -778,19 +778,19 @@ export function AccueilAdmin({
         <Kpi label="Écarts de réception" valeur={`${litigesOuverts} litige(s) ouvert(s)`} sous="Manquants ou abîmés signalés par les boutiquiers" alerte={litigesOuverts > 0} />
       </div>
 
-      <div className="carte">
+      <div className="carte admin-cmd-boutique">
         <h3 style={{ marginTop: 0 }}>Commandes par boutique</h3>
         <p className="etiquette">
           Nombre de commandes de chaque boutique — les mêmes chiffres que sur la carte de la boutique plus bas.
           En cours = ni livrée, ni réceptionnée, ni refusée.
         </p>
         {commandesParBoutique.map((v) => (
-          <div className="ligne" key={v.boutique.id}>
+          <div className="ligne admin-cmd-ligne" key={v.boutique.id}>
             <span>{v.boutique.nom}</span>
             <strong>{v.enCours} en cours · {v.livrees} livrée(s)</strong>
           </div>
         ))}
-        <div className="ligne" style={{ borderTop: '1px solid #d9d9d9', paddingTop: 8, marginTop: 8 }}>
+        <div className="ligne admin-total-reseau" style={{ borderTop: '1px solid #d9d9d9', paddingTop: 8, marginTop: 8 }}>
           <span>Total réseau (toutes boutiques)</span>
           <strong>{totalReseauCommandes} commande(s), dont {enAttente.length} en attente de validation</strong>
         </div>
@@ -972,7 +972,7 @@ export function CommandesAdmin({ magasin }: { magasin: Magasin }) {
   }
 
   return (
-    <div className="page">
+    <div className="page espace-admin">
       <Synchro magasin={magasin} />
       <h1>Commandes</h1>
       <p className="etiquette">Validation en masse et regroupement par quartier — données EXEMPLE.</p>
@@ -1089,7 +1089,7 @@ export function CommandesAdmin({ magasin }: { magasin: Magasin }) {
 
       {filtrees.length === 0 && <p>Aucune commande ne correspond à ces filtres.</p>}
       {filtrees.map((c) => (
-        <div className="carte" key={c.id}>
+        <div className="carte admin-carte-commande" key={c.id}>
           <div className="ligne">
             <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               {c.statut === 'en_attente' && (
@@ -1260,7 +1260,7 @@ export function PrixAdmin({ magasin }: { magasin: Magasin }) {
   }).join(' · ');
 
   return (
-    <div className="page">
+    <div className="page espace-admin">
       <Synchro magasin={magasin} />
       <h1>Catalogue &amp; prix</h1>
       <BandeauExemple />
@@ -1566,7 +1566,7 @@ export function TourneesAdmin({ magasin }: { magasin: Magasin }) {
   }
 
   return (
-    <div className="page">
+    <div className="page espace-admin">
       <Synchro magasin={magasin} />
       <h1>Tournées</h1>
       <p className="etiquette">Données EXEMPLE — jour de livraison : {REGLES.jourLivraison}.</p>
@@ -1781,7 +1781,7 @@ export function BoutiquesAdmin({ magasin }: { magasin: Magasin }) {
     const manques = manquesStockBoutique(b.id);
     const stockDeclareInfo = STOCKS_DECLARES[b.id];
     return (
-      <div className="page">
+      <div className="page espace-admin">
         <Synchro magasin={magasin} />
         <button type="button" className="btn btn-secondaire" onClick={() => { setSelectionnee(null); setMessage(null); }}>
           ← Retour à la liste des boutiques
@@ -1878,7 +1878,7 @@ export function BoutiquesAdmin({ magasin }: { magasin: Magasin }) {
   }
 
   return (
-    <div className="page">
+    <div className="page espace-admin">
       <Synchro magasin={magasin} />
       <h1>Boutiques affiliées</h1>
       <p className="etiquette">Données EXEMPLE — aucune donnée réelle.</p>
@@ -1969,7 +1969,7 @@ export function FinancesAdmin({ magasin }: { magasin: Magasin }) {
   }
 
   return (
-    <div className="page">
+    <div className="page espace-admin">
       <Synchro magasin={magasin} />
       <h1>Finances &amp; recettes</h1>
       <p className="etiquette">Tous les montants sont fictifs (EXEMPLE). Prix d’achat EXEMPLE par référence.</p>
@@ -2082,7 +2082,7 @@ export function FournisseursAdmin({ magasin }: { magasin: Magasin }) {
   }
 
   return (
-    <div className="page">
+    <div className="page espace-admin">
       <Synchro magasin={magasin} />
       <h1>Fournisseurs &amp; litiges</h1>
       <p className="etiquette">Données EXEMPLE.</p>
@@ -2166,7 +2166,7 @@ export function NotificationsAdmin({ magasin }: { magasin: Magasin }) {
   }
 
   return (
-    <div className="page">
+    <div className="page espace-admin">
       <Synchro magasin={magasin} />
       <h1>Notifications</h1>
       <p className="etiquette">
@@ -2244,7 +2244,7 @@ export function MenuAdmin({
   const ecart = especesLivrees.reduce((s, c) => s + c.total, 0) - especesLivrees.reduce((s, c) => s + encaisseCommande(c), 0);
 
   return (
-    <div className="page">
+    <div className="page espace-admin">
       <Synchro magasin={magasin} />
       <h1>Menu admin</h1>
       <p className="etiquette">Toutes les sections de l’admin central — données EXEMPLE.</p>
