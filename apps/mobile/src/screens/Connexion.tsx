@@ -49,8 +49,9 @@ async function verifierCodePartage(opts: {
   methode: 'telephone' | 'email';
   identifiant: string;
   code: string;
-  onServeur: (session: SessionMobile, role: Role) => void;
-  onDemo: () => void;
+  /** Peut renvoyer un message d'erreur (ex. compte sans boutique). */
+  onServeur: (session: SessionMobile, role: Role) => string | null | void;
+  onDemo: () => string | null | void;
 }): Promise<string | null> {
   if (opts.magasin.enLigne) {
     try {
@@ -64,8 +65,7 @@ async function verifierCodePartage(opts: {
       if ((role === 'livreur' || role === 'animateur') && opts.methode !== 'telephone') {
         return ERREUR_TERRAIN_EMAIL;
       }
-      opts.onServeur(session, role);
-      return null;
+      return opts.onServeur(session, role) ?? null;
     } catch (e) {
       // Serveur injoignable ou en erreur (réseau coupé, 5xx, réponse
       // inutilisable) -> repli démo locale ci-dessous. Une 4xx (401 code
@@ -78,9 +78,11 @@ async function verifierCodePartage(opts: {
   if (opts.code.trim() !== CODE_DEV) {
     return `Code incorrect. En démonstration, le code personnel est ${CODE_DEV} (EXEMPLE).`;
   }
-  opts.onDemo();
-  return null;
+  return opts.onDemo() ?? null;
 }
+
+const ERREUR_SANS_BOUTIQUE =
+  'Ce compte boutiquier n’est rattaché à aucune boutique. Contactez l’équipe Koroboro Boutiki.';
 
 function EnTete() {
   return (
@@ -465,12 +467,12 @@ export function EcranConnexionBoutique({
   magasin: Magasin;
   onRetour: () => void;
 }) {
-  const [etape, setEtape] = useState<'identifiant' | 'code' | 'boutique'>('identifiant');
+  // v0.5.0 : plus d'étape « choisir sa boutique » — un compte boutiquier
+  // ouvre directement SA boutique, jamais celles des autres.
+  const [etape, setEtape] = useState<'identifiant' | 'code'>('identifiant');
   const [identifiant, setIdentifiant] = useState('');
   const [methode, setMethode] = useState<'telephone' | 'email'>('telephone');
   const [erreur, setErreur] = useState('');
-  /** Session serveur en attente du choix de boutique (boutiquier sans boutique liée). */
-  const [sessionServeur, setSessionServeur] = useState<SessionMobile | null>(null);
 
   function verifierIdentifiant() {
     const saisie = identifiant.trim();
@@ -510,29 +512,34 @@ export function EcranConnexionBoutique({
       identifiant: identifiantServeur,
       code,
       onServeur: (session, role) => {
-        if (role === 'boutiquier' && !session.boutiqueId) {
-          setSessionServeur(session);
-          setEtape('boutique');
-          return;
-        }
+        // Le serveur refuse déjà un boutiquier sans boutique (403) ; garde-fou
+        // côté mobile : jamais de session boutiquier sans boutique rattachée.
+        if (role === 'boutiquier' && !session.boutiqueId) return ERREUR_SANS_BOUTIQUE;
         magasin.definirSession(session, role);
+        return null;
       },
       onDemo: () => {
-        setEtape('boutique');
+        const compte = compteDemo();
+        const boutiqueId = compte?.boutiqueId;
+        const boutique = magasin.boutiques.find((b) => b.id === boutiqueId);
+        if (!boutiqueId || !boutique) return ERREUR_SANS_BOUTIQUE;
+        if (boutique.statut !== 'active') return 'Votre boutique est en attente d’affiliation — pas encore de connexion possible.';
+        magasin.mettreAJour({
+          role: 'boutiquier',
+          telephone: methode === 'telephone' ? normaliserTelephone(identifiant) : '',
+          boutiqueId,
+        });
+        return null;
       },
     });
   }
 
-  function choisirBoutique(boutiqueId: string) {
-    if (sessionServeur) {
-      magasin.definirSession({ ...sessionServeur, boutiqueId }, 'boutiquier');
-      return;
-    }
-    magasin.mettreAJour({
-      role: 'boutiquier',
-      telephone: methode === 'telephone' ? normaliserTelephone(identifiant) : '',
-      boutiqueId,
-    });
+  /** Compte de démonstration correspondant à l'identifiant saisi. */
+  function compteDemo() {
+    const saisie = identifiant.trim();
+    return estEmail(saisie)
+      ? COMPTES_TEST.find((c) => c.email && normaliserEmail(c.email) === normaliserEmail(saisie))
+      : COMPTES_TEST.find((c) => c.telephoneLocal === normaliserTelephone(saisie));
   }
 
   return (
@@ -583,86 +590,44 @@ export function EcranConnexionBoutique({
           libelleRetour="Changer d’identifiant"
         />
       )}
-      {etape === 'boutique' && (
-        <>
-          <h1>Choisissez votre boutique</h1>
-          <p className="etiquette">Vous êtes connecté comme boutiquier. Quelle boutique gérez-vous ?</p>
-          {magasin.boutiques.map((b) => {
-            const desactivee = b.statut !== 'active';
-            return (
-              <div className="carte" key={b.id}>
-                <h3 style={{ marginTop: 0 }}>{b.nom}</h3>
-                <p className="etiquette">
-                  {b.quartier} · {b.gerant} · {b.capacite}
-                </p>
-                {desactivee && (
-                  <p className="etiquette" style={{ color: '#b91c1c', fontWeight: 700 }}>
-                    En attente d’affiliation — pas encore de connexion possible.
-                  </p>
-                )}
-                <button
-                  type="button"
-                  className="btn btn-primaire"
-                  disabled={desactivee}
-                  onClick={() => choisirBoutique(b.id)}
-                >
-                  Entrer dans cette boutique
-                </button>
-              </div>
-            );
-          })}
-          <button
-            type="button"
-            className="btn btn-secondaire"
-            onClick={() => {
-              setEtape('identifiant');
-              setErreur('');
-            }}
-          >
-            Changer de compte
-          </button>
-        </>
-      )}
-      {etape !== 'boutique' && (
-        <div className="carte espacement-haut">
-          <h3 style={{ marginTop: 0 }}>Comptes de test (démonstration)</h3>
-          <p className="etiquette">Code personnel : {CODE_DEV} (EXEMPLE).</p>
-          <ul className="liste-simple">
-            <li>
-              <div className="ligne">
-                <span>+223 00 00 00 01</span>
-                <button
-                  type="button"
-                  className="btn btn-secondaire btn-petit"
-                  onClick={() => {
-                    setIdentifiant('00000001');
-                    setErreur('');
-                  }}
-                >
-                  Utiliser
-                </button>
-              </div>
-              <div className="etiquette">Boutiquier — Boutique Exemple #104 (Kalaban Coura)</div>
-            </li>
-            <li>
-              <div className="ligne">
-                <span>boutiquier@koroboro.example</span>
-                <button
-                  type="button"
-                  className="btn btn-secondaire btn-petit"
-                  onClick={() => {
-                    setIdentifiant('boutiquier@koroboro.example');
-                    setErreur('');
-                  }}
-                >
-                  Utiliser
-                </button>
-              </div>
-              <div className="etiquette">Boutiquier — par e-mail personnel (EXEMPLE)</div>
-            </li>
-          </ul>
-        </div>
-      )}
+      <div className="carte espacement-haut">
+        <h3 style={{ marginTop: 0 }}>Comptes de test (démonstration)</h3>
+        <p className="etiquette">Code personnel : {CODE_DEV} (EXEMPLE).</p>
+        <ul className="liste-simple">
+          <li>
+            <div className="ligne">
+              <span>+223 00 00 00 01</span>
+              <button
+                type="button"
+                className="btn btn-secondaire btn-petit"
+                onClick={() => {
+                  setIdentifiant('00000001');
+                  setErreur('');
+                }}
+              >
+                Utiliser
+              </button>
+            </div>
+            <div className="etiquette">Boutiquier — Boutique Exemple #104 (Kalaban Coura)</div>
+          </li>
+          <li>
+            <div className="ligne">
+              <span>boutiquier@koroboro.example</span>
+              <button
+                type="button"
+                className="btn btn-secondaire btn-petit"
+                onClick={() => {
+                  setIdentifiant('boutiquier@koroboro.example');
+                  setErreur('');
+                }}
+              >
+                Utiliser
+              </button>
+            </div>
+            <div className="etiquette">Boutiquier — par e-mail personnel (EXEMPLE)</div>
+          </li>
+        </ul>
+      </div>
       <PiedConnexion magasin={magasin} />
     </div>
   );

@@ -16,6 +16,7 @@
 // ---------------------------------------------------------------------------
 
 import { useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import { LISTE_PRIX, PRODUITS, REGLES, TOURNEE, pastilleStock } from '../data/seed';
 import type { Boutique, Produit, StatutCommande, Visite } from '../data/seed';
 import { fcfa } from '../lib/format';
@@ -52,6 +53,7 @@ import {
 } from '../data/admin';
 import type { Litige, StatutLitige } from '../data/admin';
 import { BandeauExemple, BarreSynchro } from '../components/ui';
+import { AjoutProduitAdmin, PorteeProduit } from './AdminCatalogue';
 
 type Magasin = ReturnType<typeof useMagasin>;
 type Admin = ReturnType<typeof useAdmin>;
@@ -559,7 +561,17 @@ function DonutSanteStock({ boutiques, commandes, magasin }: { boutiques: Boutiqu
    sinon les données locales — stock vivant pour B104, stocks déclarés
    EXEMPLE pour les autres boutiques. Quantités seules, jamais de prix
    de vente au détail ni de marge (règle D8). */
-function StockTempsReelAdmin({ magasin }: { magasin: Magasin }) {
+function StockTempsReelAdmin({
+  magasin,
+  infos,
+  actions,
+}: {
+  magasin: Magasin;
+  /** Lignes d'identité affichées sous le nom (liste des boutiques). */
+  infos?: (b: Boutique) => ReactNode;
+  /** Boutons propres à la boutique (fiche, approbation…). */
+  actions?: (b: Boutique) => ReactNode;
+}) {
   const [ouvert, setOuvert] = useState<Record<string, boolean>>({});
   const inventaireServeur = magasin.etat.donneesServeur?.inventaire ?? [];
 
@@ -568,7 +580,7 @@ function StockTempsReelAdmin({ magasin }: { magasin: Magasin }) {
       <h3 style={{ marginTop: 0 }}>Stock en temps réel</h3>
       <p className="etiquette">
         Quantités par produit, ventes du jour et alertes — mêmes chiffres que « Mon inventaire » du boutiquier.
-        L’admin décide des livraisons (bouton « Allouer ») à partir de cette vue.
+        Les allocations se font depuis la fiche de chaque boutique.
       </p>
       {magasin.boutiques.map((b) => {
         const tire = inventaireServeur.find((i) => i.boutiqueId === b.id);
@@ -587,6 +599,7 @@ function StockTempsReelAdmin({ magasin }: { magasin: Magasin }) {
               </span>
             </div>
             <p className="etiquette">{b.quartier} · {tire ? 'Données tirées du serveur' : b.id === 'B104' ? 'Stock vivant de la boutique' : 'Stocks déclarés (EXEMPLE)'}</p>
+            {infos?.(b)}
             <div className="ligne"><span>Ventes du jour</span><strong>{inv.ventesJourTotal} produit(s) vendu(s)</strong></div>
             {vendus.length > 0 && (
               <p className="etiquette">
@@ -599,14 +612,17 @@ function StockTempsReelAdmin({ magasin }: { magasin: Magasin }) {
                 À surveiller : {enAlerte.map((l) => `${l.produit.nom} (${l.pastilleLabel})`).join(', ')}
               </p>
             )}
-            <button
-              type="button"
-              className="btn btn-secondaire"
-              onClick={() => setOuvert((o) => ({ ...o, [b.id]: !estOuvert }))}
-              aria-expanded={estOuvert}
-            >
-              {estOuvert ? 'Masquer l’inventaire' : 'Voir l’inventaire'}
-            </button>
+            <div className="rangee-actions">
+              <button
+                type="button"
+                className="btn btn-secondaire btn-petit"
+                onClick={() => setOuvert((o) => ({ ...o, [b.id]: !estOuvert }))}
+                aria-expanded={estOuvert}
+              >
+                {estOuvert ? 'Masquer l’inventaire' : 'Voir l’inventaire'}
+              </button>
+              {actions?.(b)}
+            </div>
             {estOuvert && (
               <div className="espacement-haut">
                 {inv.lignes.map((l) => (
@@ -636,11 +652,9 @@ function StockTempsReelAdmin({ magasin }: { magasin: Magasin }) {
 export function AccueilAdmin({
   magasin,
   onNaviguer,
-  onDeconnecter,
 }: {
   magasin: Magasin;
   onNaviguer?: (onglet: string) => void;
-  onDeconnecter?: () => void;
 }) {
   const admin = useAdmin();
   const commandes = fusionnerCommandes(magasin.etat.commandes, admin.etat);
@@ -682,12 +696,80 @@ export function AccueilAdmin({
   });
   const totalReseauCommandes = commandesParBoutique.reduce((s, v) => s + v.enCours + v.livrees, 0);
 
+  const [messageActe, setMessageActe] = useState<string | null>(null);
+
+  /** L'admin accuse réception : la commande passe « Confirmée » (reçue et prise en compte). */
+  function prendreActe(id: string) {
+    if (!magasin.enLigne) {
+      setMessageActe('Connexion internet requise — la prise en compte ne se fait pas hors ligne.');
+      return;
+    }
+    admin.mettreAJour({ statuts: { ...admin.etat.statuts, [id]: 'confirmee' } });
+    setMessageActe(`Commande ${id} prise en compte — le boutiquier voit « Reçue par Koroboro ».`);
+    magasin.enregistrerAction('Prise en compte commande', `Commande ${id} reçue et confirmée par l’admin`);
+  }
+
   return (
     <div className="page">
       <Synchro magasin={magasin} />
       <h1>Tableau de bord</h1>
       <p className="etiquette">Pilote — données EXEMPLE · Semaine {LISTE_PRIX.valideDu} → {LISTE_PRIX.valideAu}.</p>
       <RegleConfidentialite />
+      <div className="carte carte-commandes-recues">
+        <h3 style={{ marginTop: 0 }}>
+          Nouvelles commandes reçues{' '}
+          <span className={`pastille ${enAttente.length > 0 ? 'pastille-ambre' : 'pastille-ok'}`}>{enAttente.length}</span>
+        </h3>
+        {enAttente.length === 0 ? (
+          <p className="etiquette" style={{ margin: 0 }}>Aucune commande en attente : tout a été pris en compte.</p>
+        ) : (
+          <ul className="liste-simple">
+            {[...enAttente].sort((a, b) => b.id.localeCompare(a.id)).map((c) => (
+              <li key={c.id}>
+                <div className="ligne">
+                  <strong>{c.id}</strong>
+                  <strong>{fcfa(c.total)}</strong>
+                </div>
+                <div className="etiquette">
+                  {magasin.boutiques.find((b) => b.id === c.boutiqueId)?.nom ?? c.boutiqueId} · {c.creeLe} ·{' '}
+                  {c.lignes.map((l) => `${l.quantite} × ${l.nom}`).join(', ')}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primaire btn-petit"
+                  style={{ marginTop: 8 }}
+                  disabled={!magasin.enLigne}
+                  onClick={() => prendreActe(c.id)}
+                >
+                  Prendre acte
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {messageActe && <p style={{ marginBottom: 0 }}><strong>{messageActe}</strong></p>}
+        <p className="etiquette" style={{ marginBottom: 0 }}>
+          « Prendre acte » confirme la commande : le boutiquier voit « Reçue par Koroboro ». Elle part ensuite en
+          tournée depuis l’onglet Tournées.
+        </p>
+      </div>
+
+      {onNaviguer && (
+        <div className="carte">
+          <h3 style={{ marginTop: 0 }}>À traiter aujourd’hui</h3>
+          <div className="pile-actions">
+            <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('commandes')}>
+              Valider les commandes ({enAttente.length})
+            </button>
+            <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('boutiques')}>
+              Stock et allocations par boutique
+            </button>
+            <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('finances')}>
+              Finances et critères J+90
+            </button>
+          </div>
+        </div>
+      )}
       <div className="grille-kpi">
         <Kpi label="Boutiques actives" valeur={`${actives} / ${magasin.boutiques.length}`} sous={`${enAttenteBoutiques} dossier(s) en attente`} />
         <Kpi label="Alertes rupture" valeur={`${nbASurveiller} produit(s) à surveiller`} sous={`${nbRuptures} en rupture de stock`} alerte={nbRuptures > 0} />
@@ -743,13 +825,6 @@ export function AccueilAdmin({
         <p className="etiquette">Seuils (EXEMPLE — à confirmer) : alerte à {REGLES.seuilAmbreJours} jours de stock, rupture à {REGLES.seuilRougeJours} jour.</p>
       </div>
 
-      <StockTempsReelAdmin magasin={magasin} />
-
-      <h2>Boutiques — une carte par boutique</h2>
-      {magasin.boutiques.map((b) => (
-        <CarteBoutiqueAdmin key={b.id} boutique={b} magasin={magasin} admin={admin} commandes={commandes} />
-      ))}
-
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Règles du pilote (EXEMPLE — à confirmer)</h3>
         <p>Fenêtre de commande : jusqu’à {REGLES.fermetureCommandeJour} {REGLES.fermetureCommandeHeure}</p>
@@ -758,40 +833,9 @@ export function AccueilAdmin({
         <p>Couverture cible : {REGLES.couvertureJours} jours · Fenêtre de consommation : {REGLES.fenetreConsommationJours} jours</p>
       </div>
 
-      {onNaviguer && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('commandes')}>
-            Voir les commandes à valider ({enAttente.length})
-          </button>
-          <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('finances')}>
-            Voir les finances et les critères J+90
-          </button>
-          <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('notifications')}>
-            Voir les notifications
-          </button>
-        </div>
-      )}
+      {/* La déconnexion (gros bouton rouge, D22) est désormais en bas de
+          CHAQUE page, pour tous les rôles : voir le pied de page d'App.tsx. */}
 
-      {onDeconnecter && (
-        <button
-          type="button"
-          onClick={onDeconnecter}
-          aria-label="Se déconnecter"
-          style={{
-            width: '100%',
-            minHeight: 56,
-            marginTop: 16,
-            background: '#b91c1c',
-            color: '#fff',
-            border: 'none',
-            borderRadius: 12,
-            fontSize: 18,
-            fontWeight: 800,
-          }}
-        >
-          Se déconnecter
-        </button>
-      )}
     </div>
   );
 }
@@ -1100,6 +1144,17 @@ export function PrixAdmin({ magasin }: { magasin: Magasin }) {
   const [validiteAu, setValiditeAu] = useState(admin.etat.validiteAu);
   const [message, setMessage] = useState<string | null>(null);
   const [messageValidite, setMessageValidite] = useState<string | null>(null);
+  // v0.5.0 : liste compacte (une ligne par produit, détail à la demande).
+  const [ouvert, setOuvert] = useState<string | null>(null);
+  const [filtre, setFiltre] = useState('');
+  const [categorieFiltre, setCategorieFiltre] = useState('');
+  const categoriesCatalogue = Array.from(new Set(PRODUITS.map((p) => p.categorie)));
+  const recherche = filtre.trim().toLowerCase();
+  const produitsAffiches = PRODUITS.filter(
+    (p) =>
+      (!categorieFiltre || p.categorie === categorieFiltre) &&
+      (!recherche || p.nom.toLowerCase().includes(recherche) || p.id.toLowerCase() === recherche),
+  );
 
   function enregistrerBrouillon(id: string, vente: number, achat: number) {
     admin.mettreAJour({ brouillon: { ...admin.etat.brouillon, [id]: { vente, achat } } });
@@ -1180,7 +1235,7 @@ export function PrixAdmin({ magasin }: { magasin: Magasin }) {
       id: `PUB-${Date.now()}`,
       semaine,
       publieLe: 'Aujourd’hui',
-      note: `Liste publiée — ${modifies} prix modifié(s), 16 références (EXEMPLE)`,
+      note: `Liste publiée — ${modifies} prix modifié(s), ${PRODUITS.length} références (EXEMPLE)`,
     };
     admin.mettreAJour({ publie, journalPrix: [entree, ...admin.etat.journalPrix] });
     setMessage(`Liste publiée — ${modifies} prix modifié(s). C’est désormais cette liste que voient les boutiquiers (valable du ${validiteDu} au ${validiteAu}).`);
@@ -1206,6 +1261,20 @@ export function PrixAdmin({ magasin }: { magasin: Magasin }) {
       <Synchro magasin={magasin} />
       <h1>Catalogue &amp; prix</h1>
       <BandeauExemple />
+      <AjoutProduitAdmin
+        magasin={magasin}
+        onAjoute={(p) => {
+          setBrouillons((b) => ({ ...b, [p.id]: { vente: String(p.prixVente), achat: String(p.prixAchat) } }));
+          admin.mettreAJour({
+            brouillon: { ...admin.etat.brouillon, [p.id]: { vente: p.prixVente, achat: p.prixAchat } },
+            publie: { ...admin.etat.publie, [p.id]: { vente: p.prixVente, achat: p.prixAchat } },
+          });
+          setOuvert(p.id);
+          setFiltre('');
+          setCategorieFiltre('');
+        }}
+      />
+
       <p className="etiquette">
         Les boutons ±500 F et la saisie ne modifient que le <strong>brouillon</strong>.
         Seule la publication rend les prix visibles par le boutiquier — et elle
@@ -1247,63 +1316,111 @@ export function PrixAdmin({ magasin }: { magasin: Magasin }) {
         <div className="bandeau-info"><strong>{message}</strong></div>
       )}
 
-      {PRODUITS.map((p) => {
+      <div className="filtres-catalogue">
+        <input
+          type="search"
+          placeholder="Chercher un produit…"
+          aria-label="Chercher un produit"
+          value={filtre}
+          onChange={(e) => setFiltre(e.target.value)}
+        />
+        <div className="puces" role="group" aria-label="Filtrer par type">
+          <button type="button" className={categorieFiltre === '' ? 'puce active' : 'puce'} onClick={() => setCategorieFiltre('')}>
+            Tous ({PRODUITS.length})
+          </button>
+          {categoriesCatalogue.map((c) => (
+            <button
+              key={c}
+              type="button"
+              className={categorieFiltre === c ? 'puce active' : 'puce'}
+              onClick={() => setCategorieFiltre(c)}
+            >
+              {c}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="liste-catalogue">
+      {produitsAffiches.map((p) => {
         const brouillon = brouillons[p.id] ?? { vente: String(p.prixVente), achat: String(p.prixAchat) };
         const publie = admin.etat.publie[p.id] ?? { vente: p.prixVente, achat: p.prixAchat };
         const venteNum = parseInt(brouillon.vente, 10);
         const achatNum = parseInt(brouillon.achat, 10);
         const marge = Number.isFinite(venteNum) && Number.isFinite(achatNum) ? venteNum - achatNum : 0;
         const enRupture = !p.enStock || admin.etat.rupture[p.id] === true;
+        const modifie = Number.isFinite(venteNum) && (venteNum !== publie.vente || achatNum !== publie.achat);
+        const estOuvert = ouvert === p.id;
         return (
-          <div className="carte" key={p.id}>
-            <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
-              <img src={p.image} alt={p.nom} style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 12 }} />
-              <div style={{ flex: 1 }}>
-                <div style={{ fontWeight: 700 }}>{p.nom}</div>
-                <div className="etiquette">{p.categorie} · {p.formatLivraison}</div>
-                <p className="etiquette">
-                  Publié : {fcfa(publie.vente)} · Achat : {fcfa(publie.achat)} (EXEMPLE) · Marge publiée : {fcfa(publie.vente - publie.achat)}
-                </p>
+          <div className={`carte ligne-catalogue${estOuvert ? ' ouverte' : ''}`} key={p.id}>
+            <button
+              type="button"
+              className="entete-ligne-catalogue"
+              aria-expanded={estOuvert}
+              onClick={() => setOuvert(estOuvert ? null : p.id)}
+            >
+              <img src={p.image} alt="" />
+              <span className="corps">
+                <strong>{p.nom}</strong>
+                <span className="etiquette">{p.categorie} · {p.formatLivraison} · {p.id}</span>
+                <span className="pastilles">
+                  <PorteeProduit produit={p} boutiques={magasin.boutiques} />
+                  {p.ajouteParAdmin && <span className="pastille pastille-ok">Ajouté par l’admin</span>}
+                  {enRupture && <span className="pastille pastille-rouge">Rupture</span>}
+                  {modifie && <span className="pastille pastille-ambre">Brouillon modifié</span>}
+                </span>
+              </span>
+              <span className="prix-ligne">
+                <strong>{fcfa(publie.vente)}</strong>
+                <span className="etiquette">marge {fcfa(publie.vente - publie.achat)}</span>
+              </span>
+            </button>
+            {estOuvert && (
+              <div className="detail-ligne-catalogue">
+                <div className="deux-colonnes">
+                  <label>
+                    Prix de vente — brouillon
+                    <input
+                      type="number"
+                      min={1000}
+                      step={100}
+                      value={brouillon.vente}
+                      onChange={(e) => saisir(p.id, 'vente', e.target.value)}
+                      onBlur={() => validerSaisie(p.id)}
+                    />
+                  </label>
+                  <label>
+                    Prix d’achat — admin seul
+                    <input
+                      type="number"
+                      min={0}
+                      step={100}
+                      value={brouillon.achat}
+                      onChange={(e) => saisir(p.id, 'achat', e.target.value)}
+                      onBlur={() => validerSaisie(p.id)}
+                    />
+                  </label>
+                </div>
+                <p>Marge du brouillon : <strong>{fcfa(marge)}</strong> · publiée : {fcfa(publie.vente - publie.achat)}</p>
+                <div className="rangee-actions">
+                  <button type="button" className="btn btn-secondaire btn-petit" onClick={() => ajuster(p.id, -500)}>−500 F</button>
+                  <button type="button" className="btn btn-secondaire btn-petit" onClick={() => ajuster(p.id, 500)}>+500 F</button>
+                  <button
+                    type="button"
+                    className="btn btn-secondaire btn-petit"
+                    disabled={!magasin.enLigne}
+                    onClick={() => basculerRupture(p.id)}
+                  >
+                    {enRupture ? 'Remettre en stock' : 'Marquer en rupture'}
+                  </button>
+                </div>
               </div>
-            </div>
-            <label>
-              Prix de vente — brouillon (FCFA)
-              <input
-                type="number"
-                min={1000}
-                step={100}
-                value={brouillon.vente}
-                onChange={(e) => saisir(p.id, 'vente', e.target.value)}
-                onBlur={() => validerSaisie(p.id)}
-              />
-            </label>
-            <label>
-              Prix d’achat — brouillon, admin seul (FCFA)
-              <input
-                type="number"
-                min={0}
-                step={100}
-                value={brouillon.achat}
-                onChange={(e) => saisir(p.id, 'achat', e.target.value)}
-                onBlur={() => validerSaisie(p.id)}
-              />
-            </label>
-            <p><strong>Marge du brouillon : {fcfa(marge)}</strong></p>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button type="button" className="btn btn-secondaire btn-petit" onClick={() => ajuster(p.id, -500)}>−500 F (brouillon)</button>
-              <button type="button" className="btn btn-secondaire btn-petit" onClick={() => ajuster(p.id, 500)}>+500 F (brouillon)</button>
-              <button
-                type="button"
-                className="btn btn-secondaire btn-petit"
-                disabled={!magasin.enLigne}
-                onClick={() => basculerRupture(p.id)}
-              >
-                {enRupture ? 'Rupture — remettre en stock' : 'En stock — marquer en rupture'}
-              </button>
-            </div>
+            )}
           </div>
         );
       })}
+      {produitsAffiches.length === 0 && <p className="etiquette">Aucun produit ne correspond.</p>}
+      </div>
 
       <h2>Journal des publications</h2>
       {admin.etat.journalPrix.map((h) => (
@@ -1663,6 +1780,8 @@ export function BoutiquesAdmin({ magasin }: { magasin: Magasin }) {
           )}
         </div>
 
+        <CarteBoutiqueAdmin boutique={b} magasin={magasin} admin={admin} commandes={commandes} />
+
         <div className="carte">
           <h3 style={{ marginTop: 0 }}>Ce qui lui manque</h3>
           {diagnostics.length === 0 && manques.length === 0 && <p>Rien de signalé pour l’instant.</p>}
@@ -1707,20 +1826,6 @@ export function BoutiquesAdmin({ magasin }: { magasin: Magasin }) {
         </div>
 
         <div className="carte">
-          <h3 style={{ marginTop: 0 }}>Diagnostic remonté du terrain</h3>
-          {diagnostics.length === 0 ? (
-            <p>Aucun diagnostic enregistré pour cette boutique.</p>
-          ) : (
-            diagnostics.map((d) => (
-              <div key={d.id}>
-                <p>{d.manques.join(' ; ')}</p>
-                <p className="etiquette">{d.date} · {d.animateur} · {d.quartier}</p>
-              </div>
-            ))
-          )}
-        </div>
-
-        <div className="carte">
           <h3 style={{ marginTop: 0 }}>Historique des commandes</h3>
           {commandesBoutique.length === 0 && <p>Aucune commande.</p>}
           <ul className="liste-simple">
@@ -1747,36 +1852,32 @@ export function BoutiquesAdmin({ magasin }: { magasin: Magasin }) {
       <p className="etiquette">Données EXEMPLE — aucune donnée réelle.</p>
       <RegleConfidentialite />
       {message && <div className="bandeau-info"><strong>{message}</strong></div>}
-      {magasin.boutiques.map((b) => {
-        const statut = statutBoutique(b, admin);
-        return (
-          <div className="carte" key={b.id}>
-            <div className="ligne">
-              <strong>{b.nom}</strong>
+      <StockTempsReelAdmin
+        magasin={magasin}
+        infos={(b) => {
+          const statut = statutBoutique(b, admin);
+          return (
+            <p className="etiquette">
               <span className={`pastille ${statut === 'active' ? 'pastille-ok' : 'pastille-ambre'}`}>
                 {statut === 'active' ? 'Active' : 'En attente'}
-              </span>
-            </div>
-            <p className="etiquette">{b.quartier} · {b.gerant} · {b.telephone}</p>
-            <p className="etiquette">RCCM : {b.rccm} · {b.capacite}</p>
-            <p className="etiquette">
-              Commandes : {commandes.filter((c) => c.boutiqueId === b.id).length} ·
-              Visites : {magasin.visites.filter((v) => v.boutiqueId === b.id).length + admin.etat.visitesPlanifiees.filter((v) => v.boutiqueId === b.id).length} ·
-              Diagnostics : {DIAGNOSTICS_GRAINE.filter((d) => d.boutiqueId === b.id).length}
+              </span>{' '}
+              {b.gerant} · Commandes : {commandes.filter((c) => c.boutiqueId === b.id).length}
             </p>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button type="button" className="btn btn-secondaire btn-petit" onClick={() => setSelectionnee(b.id)}>
-                Voir la fiche boutique
+          );
+        }}
+        actions={(b) => (
+          <>
+            <button type="button" className="btn btn-primaire btn-petit" onClick={() => setSelectionnee(b.id)}>
+              Voir la fiche boutique
+            </button>
+            {statutBoutique(b, admin) === 'en_attente' && (
+              <button type="button" className="btn btn-primaire btn-petit" disabled={!magasin.enLigne} onClick={() => approuver(b.id)}>
+                Approuver et intégrer
               </button>
-              {statut === 'en_attente' && (
-                <button type="button" className="btn btn-primaire btn-petit" disabled={!magasin.enLigne} onClick={() => approuver(b.id)}>
-                  Approuver et intégrer
-                </button>
-              )}
-            </div>
-          </div>
-        );
-      })}
+            )}
+          </>
+        )}
+      />
     </div>
   );
 }

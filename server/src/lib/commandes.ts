@@ -3,6 +3,7 @@
 // (utilisée par les endpoints REST et par le répartiteur de synchro)
 // ---------------------------------------------------------------------------
 
+import { produitVisible } from './catalogue.js';
 import type { PrismaClient } from '@prisma/client';
 import { adaptateurPour, estPaye, libelleStatutPaiement } from './payments.js';
 
@@ -81,6 +82,11 @@ export async function creerCommande(prisma: PrismaClient, donnees: DonneesComman
     if (!p || !p.enStock) {
       throw erreurMetier(409, `Produit ${l.produitId} indisponible ou en rupture dans la liste en vigueur.`);
     }
+    // v0.5.0 : un produit réservé à certaines boutiques ne se commande que par elles.
+    const produit = await prisma.produit.findUnique({ where: { id: l.produitId } });
+    if (produit && !produitVisible(produit, 'BOUTIQUIER', donnees.boutiqueId)) {
+      throw erreurMetier(403, `Produit ${l.produitId} non proposé à cette boutique.`);
+    }
     if (!Number.isInteger(l.quantite) || l.quantite <= 0) {
       throw erreurMetier(400, 'Quantité invalide.');
     }
@@ -103,7 +109,8 @@ export async function creerCommande(prisma: PrismaClient, donnees: DonneesComman
       quartier: boutique.quartier,
       total,
       paiement: donnees.paiement,
-      statut: 'CONFIRMEE',
+      // v0.5.0 : l'admin prend acte ensuite (POST /api/commandes/:id/prise-en-compte).
+      statut: 'EN_ATTENTE',
       grossiste: 'Grossiste Exemple',
       lignes: { create: lignesCreees },
     },

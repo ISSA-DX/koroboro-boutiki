@@ -40,6 +40,7 @@ import {
   type ErreurMetier,
 } from './lib/commandes.js';
 import { traiterAction, type ActionSyncRecue } from './lib/sync.js';
+import { boutiquesDuProduit, creerProduit, produitVisible } from './lib/catalogue.js';
 import { calculerInventaireBoutique } from './lib/inventaire.js';
 import { calculerStocks, jourCourant } from './lib/stock.js';
 
@@ -129,6 +130,20 @@ function gererErreur(res: Response, e: unknown) {
 }
 
 app.use(lireIdentite);
+
+// v0.5.0 — cloisonnement par boutique : un boutiquier n'agit QUE sur sa
+// boutique. Un boutiquier sans boutique rattachée (token ancien, en-têtes
+// dev incomplets) est refusé partout, sauf santé et authentification —
+// sinon les filtres « si boutiqueId alors… » laisseraient tout passer.
+const COMPTE_NON_RATTACHE =
+  'Ce compte boutiquier n’est rattaché à aucune boutique — contactez l’équipe Koroboro Boutiki.';
+app.use((req, res, next) => {
+  if (req.role === 'BOUTIQUIER' && !req.boutiqueId && !req.path.startsWith('/api/auth') && req.path !== '/api/health') {
+    res.status(403).json({ erreur: COMPTE_NON_RATTACHE });
+    return;
+  }
+  next();
+});
 
 app.get('/api/health', (_req, res) => {
   res.json({
@@ -241,6 +256,10 @@ app.post('/api/auth/verifier-code', async (req, res) => {
     res.status(401).json({ erreur: 'Identifiant ou code incorrect.' });
     return;
   }
+  if (user.role === 'BOUTIQUIER' && !user.boutiqueId) {
+    res.status(403).json({ erreur: COMPTE_NON_RATTACHE });
+    return;
+  }
   res.json(ouvrirSession(user, 'Session ouverte pour 7 jours.'));
 });
 
@@ -264,6 +283,10 @@ app.post('/api/auth/login', async (req, res) => {
     res.status(401).json({ erreur: 'Identifiant ou code incorrect.' });
     return;
   }
+  if (user.role === 'BOUTIQUIER' && !user.boutiqueId) {
+    res.status(403).json({ erreur: COMPTE_NON_RATTACHE });
+    return;
+  }
   res.json(ouvrirSession(user, 'Connexion réussie — utilisez le token Bearer pour les appels suivants.'));
 });
 
@@ -281,7 +304,7 @@ app.get('/api/produits', async (req, res) => {
   });
   const admin = req.role === 'ADMIN';
   res.json(
-    prix.map((p) => ({
+    prix.filter((p) => produitVisible(p.produit, req.role, req.boutiqueId)).map((p) => ({
       id: p.produit.id,
       nom: p.produit.nom,
       categorie: p.produit.categorie,
@@ -292,9 +315,23 @@ app.get('/api/produits', async (req, res) => {
       prixVente: p.prixVente,
       // Prix d'achat : admin seul (CDC §7.4).
       ...(admin ? { prixAchat: p.prixAchat } : {}),
+      boutiques: boutiquesDuProduit(p.produit),
       liste: { id: liste.id, label: liste.label, valideDu: liste.valideDu, valideAu: liste.valideAu },
     })),
   );
+});
+
+// --- Ajout de produit (admin, v0.5.0) : sans coder, depuis l'interface ------
+// Corps : { produitId?, nom, categorie, formatLivraison, formatVente?,
+// prixVente, prixAchat, ventesSemaine?, image?, boutiques?: string[] }
+// boutiques vide ou absent = toutes les boutiques.
+app.post('/api/produits', exigerRole('ADMIN'), async (req, res) => {
+  try {
+    const { produit, dejaExistant } = await creerProduit(prisma, req.body ?? {});
+    res.status(dejaExistant ? 200 : 201).json({ ...produit, boutiques: boutiquesDuProduit(produit), dejaExistant });
+  } catch (e) {
+    gererErreur(res, e);
+  }
 });
 
 app.get('/api/prix', async (req, res) => {
@@ -310,7 +347,7 @@ app.get('/api/prix', async (req, res) => {
       valideDu: l.valideDu,
       valideAu: l.valideAu,
       publieLe: l.publieLe,
-      prix: l.prix.map((p) => ({
+      prix: l.prix.filter((p) => produitVisible(p.produit, req.role, req.boutiqueId)).map((p) => ({
         produitId: p.produitId,
         nom: p.produit.nom,
         prixVente: p.prixVente,
@@ -433,6 +470,22 @@ app.post('/api/commandes', exigerRole('BOUTIQUIER'), async (req, res) => {
 });
 
 // --- Réception par produit (B26) ---------------------------------------------
+// v0.5.0 — l'admin prend acte d'une commande reçue : EN_ATTENTE -> CONFIRMEE.
+// Idempotent : une commande déjà prise en compte n'est pas modifiée.
+app.post('/api/commandes/:id/prise-en-compte', exigerRole('ADMIN'), async (req, res) => {
+  const commande = await prisma.commande.findUnique({ where: { id: String(req.params.id) } });
+  if (!commande) {
+    res.status(404).json({ erreur: 'Commande introuvable.' });
+    return;
+  }
+  if (commande.statut !== 'EN_ATTENTE') {
+    res.json({ id: commande.id, statut: commande.statut, dejaPriseEnCompte: true });
+    return;
+  }
+  const maj = await prisma.commande.update({ where: { id: commande.id }, data: { statut: 'CONFIRMEE' } });
+  res.json({ id: maj.id, statut: maj.statut, dejaPriseEnCompte: false });
+});
+
 app.post('/api/commandes/:id/reception', exigerRole('BOUTIQUIER'), async (req, res) => {
   try {
     const commandeId = String(req.params.id);
@@ -1008,7 +1061,7 @@ app.get('/api/sync/pull', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR', 'ANIMATEU
       include: { produit: true },
       orderBy: { produit: { nom: 'asc' } },
     });
-    prix = lignes.map((p) => ({
+    prix = lignes.filter((p) => produitVisible(p.produit, req.role, req.boutiqueId)).map((p) => ({
       id: p.produit.id,
       nom: p.produit.nom,
       categorie: p.produit.categorie,
@@ -1018,6 +1071,8 @@ app.get('/api/sync/pull', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR', 'ANIMATEU
       enStock: p.enStock,
       prixVente: p.prixVente,
       ...(admin ? { prixAchat: p.prixAchat } : {}),
+      boutiques: boutiquesDuProduit(p.produit),
+      ventesSemaine: p.produit.ventesSemaine,
     }));
   }
   const ouCommandes: Record<string, unknown> = {};

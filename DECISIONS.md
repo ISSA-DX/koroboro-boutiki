@@ -653,3 +653,50 @@ symbole centré, rien de coupé en portrait comme en paysage).
   rôle `koroboro` / base `koroboro_dev` recréés selon docs/POSTGRES.md).
 - **Version** : 0.4.1, versionCode 4. iOS `MARKETING_VERSION` reste 1.0
   (inchangée). Comptes de test inchangés.
+
+## D23 — Structure et doublons (2026-12-06, branche `design/structure-et-doublons`, PR #1)
+
+Un sujet = un écran, un bouton par action. Fait sur cette branche :
+
+- **Déconnexion** : voir D27 — le bouton unique « Se déconnecter » est en bas de chaque page pour tous les rôles (la version initiale de la PR mettait un seul bouton dans l'en-tête, ce qui a été changé à la demande d'Issa).
+- **Accueil boutiquier** : une seule entrée stock (« Mon inventaire ») ; « Voir mon stock » retiré de la carte Alertes ; galerie photo en double retirée de « Mes performances » ; liste de prix fusionnée dans le bandeau du cycle ; carte « File d'attente » masquée quand elle est vide ; « Revoir le guide » déplacé dans « Ma boutique ». Icône distincte pour « Ma boutique » (⚑).
+- **Tableau de bord admin** : « À traiter aujourd'hui » en tête ; le stock en temps réel et les cartes par boutique quittent l'accueil (15 580 px → 3 280 px à 360 px).
+- **Onglet Boutiques** : une seule liste, qui fusionne le stock en temps réel et la liste des boutiques ; l'allocation et le détail stock/commandes/crédit sont dans la fiche boutique ; la carte « Diagnostic remonté du terrain » (doublon de « Ce qui lui manque ») est retirée.
+
+Étude de structure complète (cycle hebdo, paliers de franchise, modèle de données cible) : document « Étude — Structure de l'application Koroboro Boutiki ».
+
+## D24 — Un boutiquier ne voit que sa boutique (2026-12-06, demande d'Issa, PR #1)
+
+Un compte boutiquier est rattaché à **une** boutique et n'ouvre que celle-ci ; l'admin voit toutes les boutiques (inventaire, stock, livraisons).
+
+- **Mobile** : l'écran « Choisissez votre boutique » (qui listait les 5 boutiques après la connexion) est supprimé. La connexion ouvre directement la boutique du compte (`COMPTES_TEST[].boutiqueId` en démo, `boutiqueId` de la session serveur sinon). Un compte sans boutique voit un message d'erreur et n'entre pas.
+- **Serveur** : un boutiquier sans boutique rattachée n'obtient pas de session (403) et est refusé sur toute l'API (hors santé et authentification) — les filtres « si boutiqueId alors… » ne peuvent plus laisser passer toutes les données. Dans `/api/sync`, les actions `commande`, `credit`, `remboursement`, `stock` et `reception` d'un boutiquier ne visent que sa boutique (403 sinon) ; le cahier de crédit reste écrit par le boutiquier seul.
+- **Tests** : serveur 37/37 (2 ajoutés, qui échouent sans le correctif), mobile 67/67.
+
+## D25 — Accueil boutiquier en parcours guidé (2026-12-06, demande d'Issa, PR #1)
+
+L'accueil du boutiquier suit un ordre logique, une étape après l'autre :
+
+1. **Présentation** : boutique, gérant, quartier, niveau (Membre, EXEMPLE), 3 chiffres (produits suivis, commandes en cours, jour de livraison) et la consigne de la semaine en une phrase.
+2. **Étape 1 — Mon stock aujourd'hui** : 3 compteurs (En stock / À surveiller / Urgent), puis un graphique en barres **par produit** : partie pleine = stock restant, partie hachurée = quantité à commander, barre entière = objectif de 7 jours (8 produits les plus urgents, « Voir les 16 produits » pour le reste). Un produit non commandable garde son vide en gris. Le mot écrit accompagne toujours la couleur.
+3. **Étape 2 — Préparer ma commande** : graphique en barres du **montant à payer par produit** (FCFA, échelle commune, quantité × prix) et le total à payer à la livraison ; « Préparer ma commande » remplit le panier et ouvre le catalogue, où le boutiquier vérifie puis envoie.
+4. **Étape 3 — Suivre ma commande** : frise Envoyée → Reçue par Koroboro → En route → Livrée.
+
+**Côté admin** : carte « Nouvelles commandes reçues » en tête du tableau de bord ; « Prendre acte » passe la commande en « Confirmée », et le boutiquier voit « Reçue par Koroboro ».
+
+**Statut « en attente »** : une commande envoyée est désormais `en_attente` (avant : directement `confirmee`, donc l'admin ne la voyait jamais à valider). Serveur : valeur `EN_ATTENTE` ajoutée à `StatutCommande` (migrations `20261206120000` et `20261206120100`, appliquées après les `migrate resolve` de `docs/POSTGRES.md`), statut par défaut des nouvelles commandes, et `POST /api/commandes/:id/prise-en-compte` (admin, idempotent). Les actions admin du mobile restent locales comme avant (pas encore envoyées au serveur).
+
+## D26 — L'admin ajoute des produits depuis l'interface (2026-12-06, demande d'Issa, PR #1)
+
+Onglet admin « Produits » (ex-« Prix ») : bouton **« + Ajouter un produit »** en tête, sans toucher au code.
+
+- **Formulaire** : nom, type (existant ou nouveau), format de livraison, format de vente, prix de vente, prix d'achat (admin seul, marge affichée), ventes estimées par semaine (pour les jours de stock et la quantité suggérée), photo (prise sur le téléphone, réduite à 256 px, ou reprise du catalogue), et **visible par** : toutes les boutiques, ou une sélection de boutiques cochées.
+- **Effet** : le produit rejoint aussitôt le catalogue partagé (`lib/catalogue.ts`, sauvegardé sur l'appareil) ; le boutiquier ne voit que les produits ouverts à sa boutique (catalogue, stock, graphiques, commande), avec la pastille « Nouveau — pas encore en stock ». Les tableaux admin (performance, inventaire, alertes) ne comptent un produit que pour les boutiques qui l'ont.
+- **Serveur** : colonnes `Produit.boutiques` (JSON d'ids, null = toutes) et `Produit.ventesSemaine` (migration `20261206130000`). Ajout par `POST /api/produits` ou par l'action de synchronisation `produit` (admin seul, 403 sinon, idempotente) ; le prix entre dans la liste en vigueur. `/api/produits`, `/api/prix`, `/api/sync/pull`, l'inventaire et la création de commande filtrent pour le boutiquier (commande d'un produit réservé à une autre boutique → 403).
+- **Liste** : une ligne compacte par produit (photo, prix publié, marge, pastilles « Toutes les boutiques » / « Boutiques : … », « Ajouté par l'admin », « Rupture », « Brouillon modifié »), recherche et filtres par type ; prix et rupture s'ouvrent au toucher.
+- **Pas encore** : modifier ou retirer un produit après coup (seuls prix et rupture se changent), changer sa liste de boutiques.
+- **Tests** : serveur 40/40, mobile 73/73 (comptes de la branche PR #1 avant fusion finale).
+
+## D27 — « Se déconnecter » en bas de chaque page (2026-12-06, demande d'Issa, PR #1)
+
+« Se déconnecter » quitte l'en-tête et passe **en bas de chaque page**, juste au-dessus de la barre de navigation, une seule fois et pour tous les rôles. L'en-tête ne garde que le logo et le nom. Le bouton reprend le style de D22 (gros bouton rouge, 56 dp, un appui, hors ligne) et remplace le bouton du bas propre au tableau de bord admin : un seul « Se déconnecter » par écran, partout — le tableau de bord admin n'a donc ni bouton en haut, ni bouton propre en bas de sa carte, mais le bouton unique du pied de page.

@@ -85,6 +85,9 @@ export interface PrixServeur {
   enStock: boolean;
   prixVente: number;
   prixAchat?: number;
+  /** v0.5.0 : boutiques qui voient le produit (absent ou vide = toutes). */
+  boutiques?: string[] | null;
+  ventesSemaine?: number | null;
 }
 
 export interface AllocationServeur {
@@ -135,6 +138,8 @@ function moyenServeurVersMobile(moyen: string): MoyenPaiement {
 
 function statutServeurVersMobile(statut: string): StatutCommande {
   switch (statut) {
+    case 'EN_ATTENTE':
+      return 'en_attente';
     case 'PREPAREE':
       return 'preparee';
     case 'EN_ROUTE':

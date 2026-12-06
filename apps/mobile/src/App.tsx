@@ -53,12 +53,12 @@ const ONGLETS: Record<Role, Onglet[]> = {
     { id: 'catalogue', label: 'Catalogue', icone: '▦' },
     { id: 'cahier', label: 'Cahier', icone: '✎' },
     { id: 'commandes', label: 'Commandes', icone: '☰' },
-    { id: 'boutique', label: 'Ma boutique', icone: '⌂' },
+    { id: 'boutique', label: 'Ma boutique', icone: '⚑' },
   ],
   admin: [
     { id: 'accueil', label: 'Accueil', icone: '⌂' },
     { id: 'commandes', label: 'Commandes', icone: '☰' },
-    { id: 'prix', label: 'Prix', icone: '₣' },
+    { id: 'prix', label: 'Produits', icone: '₣' },
     { id: 'tournees', label: 'Tournées', icone: '➤' },
     { id: 'boutiques', label: 'Boutiques', icone: '▦' },
     { id: 'menu', label: 'Menu', icone: '⋮' },
@@ -161,45 +161,13 @@ export default function App() {
 
   return (
     <div>
-      <header
-        style={{
-          background: '#14532d',
-          color: '#fff',
-          padding: '12px 16px',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-        }}
-      >
+      <header className="entete-app">
         <strong style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <img src="/images/logo-symbole.png" alt="" style={{ width: 32, height: 32, borderRadius: 8 }} />
           Koroboro Boutiki
         </strong>
-        {/* v0.4.1 : sur le tableau de bord admin, pas de bouton en haut —
-            la déconnexion est le gros bouton rouge en bas de la page (demande
-            d'Issa). Les autres rôles et les autres écrans admin gardent le
-            bouton d'en-tête, inchangés. */}
-        {!(role === 'admin' && ongletActif === 'accueil') && (
-          <button
-            type="button"
-            onClick={seDeconnecter}
-            aria-label="Se déconnecter"
-            style={{
-              background: '#b91c1c',
-              border: 'none',
-              color: '#fff',
-              borderRadius: 12,
-              padding: '6px 16px',
-              fontSize: 18,
-              fontWeight: 800,
-              minHeight: 56,
-              whiteSpace: 'nowrap',
-              flexShrink: 0,
-            }}
-          >
-            Se déconnecter
-          </button>
-        )}
+        {/* v0.4.2 (fusion PR #1) : plus de bouton d'en-tête — « Se déconnecter »
+            est en bas de chaque page, une seule fois (pied de page, D27). */}
       </header>
 
       {role === 'boutiquier' && detail?.vue === 'confirmation' && (
@@ -219,13 +187,13 @@ export default function App() {
 
       {(!detail || role !== 'boutiquier') && (
         <>
-          {role === 'boutiquier' && ongletActif === 'accueil' && <AccueilBoutiquier magasin={magasin} nav={nav} onDeconnecter={seDeconnecter} onRevoirGuide={revoirLeGuide} />}
+          {role === 'boutiquier' && ongletActif === 'accueil' && <AccueilBoutiquier magasin={magasin} nav={nav} />}
           {role === 'boutiquier' && ongletActif === 'catalogue' && <CatalogueBoutiquier magasin={magasin} nav={nav} />}
           {role === 'boutiquier' && ongletActif === 'cahier' && <CahierBoutiquier magasin={magasin} nav={nav} />}
           {role === 'boutiquier' && ongletActif === 'commandes' && <CommandesBoutiquier magasin={magasin} nav={nav} />}
-          {role === 'boutiquier' && ongletActif === 'boutique' && <MaBoutique magasin={magasin} />}
+          {role === 'boutiquier' && ongletActif === 'boutique' && <MaBoutique magasin={magasin} onRevoirGuide={revoirLeGuide} />}
 
-          {role === 'admin' && ongletActif === 'accueil' && <AccueilAdmin magasin={magasin} onNaviguer={setOnglet} onDeconnecter={seDeconnecter} />}
+          {role === 'admin' && ongletActif === 'accueil' && <AccueilAdmin magasin={magasin} onNaviguer={setOnglet} />}
           {role === 'admin' && ongletActif === 'commandes' && <CommandesAdmin magasin={magasin} />}
           {role === 'admin' && ongletActif === 'prix' && <PrixAdmin magasin={magasin} />}
           {role === 'admin' && ongletActif === 'tournees' && <TourneesAdmin magasin={magasin} />}
@@ -235,16 +203,23 @@ export default function App() {
           {role === 'admin' && ongletActif === 'notifications' && <NotificationsAdmin magasin={magasin} />}
           {role === 'admin' && ongletActif === 'menu' && <MenuAdmin magasin={magasin} onNaviguer={setOnglet} onRevoirGuide={revoirLeGuide} />}
 
-          {role === 'livreur' && ongletActif === 'tournee' && <TourneeLivreur magasin={magasin} onDeconnecter={seDeconnecter} />}
+          {role === 'livreur' && ongletActif === 'tournee' && <TourneeLivreur magasin={magasin} />}
           {role === 'livreur' && ongletActif === 'caisse' && <CaisseLivreur magasin={magasin} />}
           {role === 'livreur' && ongletActif === 'historique' && <HistoriqueLivreur magasin={magasin} />}
           {role === 'livreur' && ongletActif === 'file' && <FileLivreur magasin={magasin} />}
 
-          {role === 'animateur' && ongletActif === 'visites' && <VisitesAnimateur magasin={magasin} onDeconnecter={seDeconnecter} />}
+          {role === 'animateur' && ongletActif === 'visites' && <VisitesAnimateur magasin={magasin} />}
           {role === 'animateur' && ongletActif === 'quartier' && <QuartierAnimateur magasin={magasin} />}
           {role === 'animateur' && ongletActif === 'file' && <FileAnimateur magasin={magasin} />}
         </>
       )}
+
+      {/* v0.5.0 (demande d'Issa) : « Se déconnecter » en bas de page, une seule fois. */}
+      <footer className="pied-app">
+        <button type="button" className="btn-deconnexion" onClick={seDeconnecter}>
+          Se déconnecter
+        </button>
+      </footer>
 
       <nav className="nav-basse" aria-label="Navigation principale">
         {onglets.map((o) => (

@@ -9,6 +9,7 @@
 //   - seuils d'alerte : 3 jours (ambre), 1 jour (rouge).
 // ---------------------------------------------------------------------------
 
+import { produitVisible } from './catalogue.js';
 import type { PrismaClient } from '@prisma/client';
 import { calculerStocks, jourCourant } from './stock.js';
 
@@ -70,7 +71,10 @@ export async function calculerInventaireBoutique(
   boutiqueId: string,
 ): Promise<InventaireBoutique> {
   const jour = jourCourant();
-  const produits = await prisma.produit.findMany({ where: { actif: true }, orderBy: { nom: 'asc' } });
+  // v0.5.0 : seulement les produits ouverts à cette boutique.
+  const produits = (await prisma.produit.findMany({ where: { actif: true }, orderBy: { nom: 'asc' } })).filter((p) =>
+    produitVisible(p, 'BOUTIQUIER', boutiqueId),
+  );
   const mouvements = await prisma.mouvementStock.findMany({
     where: { boutiqueId },
     orderBy: [{ creeLe: 'asc' }, { id: 'asc' }],

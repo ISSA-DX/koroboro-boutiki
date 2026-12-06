@@ -32,6 +32,10 @@ export interface Produit {
   peremption?: string;
   /** Ventes des 14 derniers jours (EXEMPLE) — base du calcul des jours restants. */
   ventes14j: number;
+  /** Boutiques qui voient ce produit (v0.5.0) — absent ou vide = toutes. */
+  boutiques?: string[];
+  /** Produit ajouté par l'admin depuis l'interface (v0.5.0). */
+  ajouteParAdmin?: boolean;
 }
 
 export interface Boutique {
@@ -325,8 +329,10 @@ export const SEUIL_REACHAT_J90 = 3;
 export const CODE_DEV = '1234';
 
 /** Comptes de test (développement seulement) — téléphone local (8 chiffres, Mali). */
-export const COMPTES_TEST: { telephoneLocal: string; role: Role; label: string; email?: string }[] = [
-  { telephoneLocal: '00000001', role: 'boutiquier', label: 'Boutiquier — Boutique Exemple #104 (Kalaban Coura)', email: 'boutiquier@koroboro.example' },
+/** Un compte boutiquier est rattaché à UNE boutique (`boutiqueId`) : il
+ *  n'ouvre jamais que celle-ci (v0.5.0, cloisonnement par boutique). */
+export const COMPTES_TEST: { telephoneLocal: string; role: Role; label: string; email?: string; boutiqueId?: string }[] = [
+  { telephoneLocal: '00000001', role: 'boutiquier', label: 'Boutiquier — Boutique Exemple #104 (Kalaban Coura)', email: 'boutiquier@koroboro.example', boutiqueId: 'B104' },
   { telephoneLocal: '00000002', role: 'admin', label: 'Admin central — tout le réseau du pilote', email: 'admin@koroboro.example' },
   { telephoneLocal: '00000003', role: 'livreur', label: 'Livreur — tournée Kalaban Coura' },
   { telephoneLocal: '00000004', role: 'animateur', label: 'Animateur — quartier Kalaban Coura' },
@@ -547,8 +553,11 @@ export function joursDeStock(p: Produit, stock?: number): number {
 /** Pastille de stock : mot écrit + couleur, jamais la couleur seule (spec v2). */
 export function pastilleStock(p: Produit, stock?: number): { label: string; niveau: 'ok' | 'ambre' | 'rouge' } {
   const quantite = stock ?? p.stockB104;
+  // Produit ajouté par l'admin et jamais reçu : « Nouveau », pas une rupture.
+  if (p.enStock && quantite <= 0 && p.ajouteParAdmin) return { label: 'Nouveau — pas encore en stock', niveau: 'ambre' };
   if (!p.enStock || quantite <= 0) return { label: 'En rupture', niveau: 'rouge' };
   const jours = joursDeStock(p, quantite);
+  if (!Number.isFinite(jours)) return { label: 'En stock', niveau: 'ok' };
   if (jours <= REGLES.seuilRougeJours) return { label: 'Rupture bientôt · 1 jour', niveau: 'rouge' };
   if (jours <= REGLES.seuilAmbreJours) return { label: 'Bientôt en rupture · ' + Math.floor(jours) + ' jours', niveau: 'ambre' };
   return { label: 'En stock · ' + Math.floor(jours) + ' jours', niveau: 'ok' };
