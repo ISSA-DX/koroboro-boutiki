@@ -751,7 +751,8 @@ Dans l'onglet admin « Produits », chaque produit ouvert propose maintenant, en
 - **Mobile** : modifications et retraits sauvegardés sur l'appareil (`koroboro-boutiki-catalogue-modifs-v1`) et envoyés par la file de synchronisation (actions `produit_modif`, `produit_retrait`).
 - **Serveur** : `PATCH /api/produits/:id` et `POST /api/produits/:id/retrait` (`{ retire: false }` pour remettre), mêmes actions en synchro ; admin seul (403 sinon). Retrait = `actif = false`, rien n'est effacé ; un produit retiré n'est plus servi (`/api/produits`, `/api/prix`, `/api/sync/pull`, inventaire) ni commandable (409).
 - **Limite connue** : un autre téléphone admin ne reçoit pas encore les modifications ni les retraits faits ailleurs (le tirage n'ajoute que les produits nouveaux).
-- **Tests** : serveur 42/42, mobile 85/85 (après fusion de main).
+- **Tests** : serveur 42/42, mobile 85/85 — vérifiés par Muse sur l'arbre fusionné avec main 0.4.3 (2026-12-06, Postgres 16 local ; mobile vitest 85/85, serveur node --test 42/42, dont les 2 tests phase 2).
+- **Version** : 0.4.4, versionCode 7. Tag de release : `v0.4.4-android`.
 
 ## D30 — Espace admin : refonte design pro (2026-12-06, demande d'Issa)
 

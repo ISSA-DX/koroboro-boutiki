@@ -10,8 +10,8 @@ espèces ou en mobile money).
 Voir `DECISIONS.md` pour les décisions du projet (dont le contournement de la
 règle J+90 décidé par Issa le 2026-12-05, et D16 phase finale).
 
-Version : **0.4.3** (mobile `package.json`, `android/app/build.gradle`
-`versionName "0.4.3"`, `versionCode 6`, `applicationId com.koroboro.boutiki`).
+Version : **0.4.4** (mobile `package.json`, `android/app/build.gradle`
+`versionName "0.4.4"`, `versionCode 7`, `applicationId com.koroboro.boutiki`).
 
 ## Nouveautés 0.3.0 (2026-12-05, retour du test d'Issa sur la 0.2.0)
 
@@ -103,6 +103,14 @@ Version : **0.4.3** (mobile `package.json`, `android/app/build.gradle`
   nouveaux − 1 retiré du test d'en-tête, qui ne couvre plus l'admin
   sur le tableau de bord) ; builds 0 erreur. Détail : `DECISIONS.md`
   D22.
+
+## Nouveautés 0.4.4 (2026-12-06, fusion de la PR #2 de Claude — phase 2)
+
+- **Modifier toute la fiche d'un produit** : dans l'onglet admin « Produits », chaque produit propose « Modifier la fiche » — nom, type, format livré, format vendu, ventes estimées par semaine, photo et boutiques qui le voient (toutes ou une sélection). Vaut pour les produits de départ comme pour ceux ajoutés par l'admin. Refus clair si le nom est déjà pris. Les prix restent dans le brouillon puis la publication datée et journalisée (règle CDC n° 6).
+- **Retirer / remettre un produit** : « Retirer du catalogue » avec confirmation sur place (« Oui, retirer » / « Non, garder ») — le produit disparaît pour toutes les boutiques (catalogue, stock, commande) ; les commandes passées gardent leurs lignes. Une carte « Produits retirés » permet de le remettre. Côté serveur, retrait = `actif = false`, rien n'est effacé ; un produit retiré n'est plus servi ni commandable (409). Admin seul (403 sinon).
+- **Limite connue** : un autre téléphone admin ne reçoit pas encore les modifications ni les retraits faits ailleurs (le tirage n'ajoute que les produits nouveaux) — démo hors ligne, pas de serveur hébergé.
+- **Tests** : mobile 85/85 (vérifié après fusion de main 0.4.3), build web 0 erreur. Serveur : voir `DECISIONS.md` D29.
+- **APK** : le build APK est bloqué dans la machine de développement (Gradle : « Could not receive a message from the daemon ») — la release `v0.4.4-android` attend un build réalisé ailleurs (workflow GitHub Actions « Build APK Android (debug) », comme pour la 0.4.3). Détail : `DECISIONS.md` D29.
 
 ## Nouveautés 0.4.3 (2026-12-06, refonte design de l'espace admin)
 
