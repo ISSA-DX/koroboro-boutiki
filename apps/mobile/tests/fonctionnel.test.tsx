@@ -798,7 +798,11 @@ describe('v0.3.0 : écrans de connexion par espace', () => {
     expect(screen.getByLabelText(/Code à 4 chiffres/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/Code à 4 chiffres/), { target: { value: '1234' } });
     fireEvent.click(screen.getByText('Se connecter'));
-    expect(await screen.findByText('Choisissez votre boutique')).toBeTruthy();
+    // v0.5.0 : pas d'écran « Choisissez votre boutique » — le compte ouvre SA boutique.
+    await waitFor(() => expect(magasinCourant!.etat.role).toBe('boutiquier'));
+    expect(magasinCourant!.etat.boutiqueId).toBe('B104');
+    expect(screen.queryByText('Choisissez votre boutique')).toBeNull();
+    expect(screen.queryByText(/Boutique Exemple #10[5-9]|Boutique Exemple #112/)).toBeNull();
   });
 
   test('boutique : l’e-mail de démonstration est accepté', async () => {
@@ -808,7 +812,11 @@ describe('v0.3.0 : écrans de connexion par espace', () => {
     expect(screen.getByLabelText(/Code à 4 chiffres/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/Code à 4 chiffres/), { target: { value: '1234' } });
     fireEvent.click(screen.getByText('Se connecter'));
-    expect(await screen.findByText('Choisissez votre boutique')).toBeTruthy();
+    // v0.5.0 : pas d'écran « Choisissez votre boutique » — le compte ouvre SA boutique.
+    await waitFor(() => expect(magasinCourant!.etat.role).toBe('boutiquier'));
+    expect(magasinCourant!.etat.boutiqueId).toBe('B104');
+    expect(screen.queryByText('Choisissez votre boutique')).toBeNull();
+    expect(screen.queryByText(/Boutique Exemple #10[5-9]|Boutique Exemple #112/)).toBeNull();
   });
 });
 
@@ -1175,5 +1183,27 @@ describe('v0.4.0 : pull inventaire (tirerDonnees mappe le nouveau champ)', () =>
     );
     const donnees = await tirerDonnees({});
     expect(donnees.inventaire).toEqual([]);
+  });
+});
+
+describe('v0.5.0 : un boutiquier ne voit que sa boutique', () => {
+  test('aucun onglet boutiquier n’affiche une autre boutique', () => {
+    connecterRole('boutiquier');
+    render(<App />);
+    const autres = /Boutique Exemple #10[5-9]|Boutique Exemple #112/;
+    const onglets = screen.getByRole('navigation', { name: 'Navigation principale' }).querySelectorAll('button');
+    expect(onglets.length).toBe(5);
+    onglets.forEach((o) => {
+      fireEvent.click(o);
+      expect(document.body.textContent).not.toMatch(autres);
+    });
+    expect(document.body.textContent).toContain('Boutique Exemple #104');
+  });
+
+  test('l’admin voit toutes les boutiques enregistrées', () => {
+    rendreEcran((m) => <BoutiquesAdmin magasin={m} />);
+    for (const nom of ['#104', '#105', '#106', '#109', '#112']) {
+      expect(screen.getAllByText(`Boutique Exemple ${nom}`).length).toBeGreaterThan(0);
+    }
   });
 });

@@ -130,6 +130,20 @@ function gererErreur(res: Response, e: unknown) {
 
 app.use(lireIdentite);
 
+// v0.5.0 — cloisonnement par boutique : un boutiquier n'agit QUE sur sa
+// boutique. Un boutiquier sans boutique rattachée (token ancien, en-têtes
+// dev incomplets) est refusé partout, sauf santé et authentification —
+// sinon les filtres « si boutiqueId alors… » laisseraient tout passer.
+const COMPTE_NON_RATTACHE =
+  'Ce compte boutiquier n’est rattaché à aucune boutique — contactez l’équipe Koroboro Boutiki.';
+app.use((req, res, next) => {
+  if (req.role === 'BOUTIQUIER' && !req.boutiqueId && !req.path.startsWith('/api/auth') && req.path !== '/api/health') {
+    res.status(403).json({ erreur: COMPTE_NON_RATTACHE });
+    return;
+  }
+  next();
+});
+
 app.get('/api/health', (_req, res) => {
   res.json({
     statut: 'ok',
@@ -241,6 +255,10 @@ app.post('/api/auth/verifier-code', async (req, res) => {
     res.status(401).json({ erreur: 'Identifiant ou code incorrect.' });
     return;
   }
+  if (user.role === 'BOUTIQUIER' && !user.boutiqueId) {
+    res.status(403).json({ erreur: COMPTE_NON_RATTACHE });
+    return;
+  }
   res.json(ouvrirSession(user, 'Session ouverte pour 7 jours.'));
 });
 
@@ -262,6 +280,10 @@ app.post('/api/auth/login', async (req, res) => {
   }
   if (!user || user.codeHash !== hashCode(code)) {
     res.status(401).json({ erreur: 'Identifiant ou code incorrect.' });
+    return;
+  }
+  if (user.role === 'BOUTIQUIER' && !user.boutiqueId) {
+    res.status(403).json({ erreur: COMPTE_NON_RATTACHE });
     return;
   }
   res.json(ouvrirSession(user, 'Connexion réussie — utilisez le token Bearer pour les appels suivants.'));

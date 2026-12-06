@@ -78,6 +78,28 @@ function verifierAccesBoutique(ctx: ContexteSync, boutiqueId: string): void {
   throw erreurMetier(403, 'Ce rôle ne peut pas modifier le stock d’une boutique.');
 }
 
+/**
+ * Boutique visée par une action de boutiquier (v0.5.0). Le boutiquier
+ * n'écrit QUE dans sa boutique : la boutique de la charge, si elle est
+ * donnée, doit être la sienne (403 sinon) ; absente, c'est la sienne.
+ * Les autres rôles autorisés gardent la boutique de la charge.
+ */
+function boutiqueCible(ctx: ContexteSync, demandee: unknown, roles: string[], quoi: string): string {
+  if (!roles.includes(ctx.role)) {
+    throw erreurMetier(403, `Ce rôle ne peut pas enregistrer ${quoi}.`);
+  }
+  const voulue = demandee === undefined || demandee === null || demandee === '' ? '' : String(demandee);
+  if (ctx.role === 'BOUTIQUIER') {
+    if (!ctx.boutiqueId) throw erreurMetier(403, 'Compte boutiquier sans boutique rattachée.');
+    if (voulue && voulue !== ctx.boutiqueId) {
+      throw erreurMetier(403, 'Vous ne pouvez agir que sur votre propre boutique.');
+    }
+    return ctx.boutiqueId;
+  }
+  if (!voulue) throw erreurMetier(400, `Boutique manquante pour ${quoi}.`);
+  return voulue;
+}
+
 /** Jour « YYYY-MM-DD » (400 sinon). */
 function validerJour(jour: unknown): string {
   const j = String(jour ?? '');
@@ -96,10 +118,11 @@ async function executer(
   switch (action.type) {
     case 'commande': {
       validerCharge(p, ['boutiqueId', 'lignes', 'paiement']);
+      const boutiqueCommande = boutiqueCible(ctx, p.boutiqueId, ['BOUTIQUIER'], 'une commande');
       const { commande, dejaExistante } = await creerCommande(prisma, {
         id: typeof p.id === 'string' ? p.id : undefined,
         idempotenceKey: action.idempotenceKey,
-        boutiqueId: String(p.boutiqueId),
+        boutiqueId: boutiqueCommande,
         lignes: p.lignes as { produitId: string; quantite: number }[],
         paiement: p.paiement as 'ESPECES' | 'ORANGE_MONEY' | 'MOOV_MONEY' | 'WAVE',
       });
@@ -119,8 +142,8 @@ async function executer(
       // visible uniquement par le boutiquier propriétaire, jamais par
       // le réseau, jamais recouvré par le réseau.
       validerCharge(p, ['client', 'montant']);
-      const boutiqueId = String(p.boutiqueId ?? ctx.boutiqueId ?? '');
-      if (!boutiqueId) throw erreurMetier(400, 'Boutique manquante pour le crédit.');
+      // Le cahier appartient au boutiquier : lui seul l'écrit (D8).
+      const boutiqueId = boutiqueCible(ctx, p.boutiqueId, ['BOUTIQUIER'], 'le crédit');
       const montant = Number(p.montant);
       if (!Number.isInteger(montant) || montant <= 0) throw erreurMetier(400, 'Montant de crédit invalide.');
       const signe = action.type === 'credit' ? 1 : -1;
@@ -144,8 +167,7 @@ async function executer(
 
     case 'stock': {
       validerCharge(p, ['produitId', 'type', 'quantite']);
-      const boutiqueId = String(p.boutiqueId ?? ctx.boutiqueId ?? '');
-      if (!boutiqueId) throw erreurMetier(400, 'Boutique manquante pour le mouvement de stock.');
+      const boutiqueId = boutiqueCible(ctx, p.boutiqueId, ['BOUTIQUIER', 'ADMIN'], 'le mouvement de stock');
       const quantite = Number(p.quantite);
       if (!Number.isInteger(quantite) || quantite <= 0) throw erreurMetier(400, 'Quantité invalide.');
       const types = ['RECEPTION', 'VENTE', 'PERIME', 'CASSE', 'ACHAT_AILLEURS', 'COMPTAGE'];
@@ -164,8 +186,7 @@ async function executer(
 
     case 'reception': {
       validerCharge(p, ['commandeId', 'lignes']);
-      const boutiqueId = String(p.boutiqueId ?? ctx.boutiqueId ?? '');
-      if (!boutiqueId) throw erreurMetier(400, 'Boutique manquante pour la réception.');
+      const boutiqueId = boutiqueCible(ctx, p.boutiqueId, ['BOUTIQUIER'], 'la réception');
       const { commande, lignesManquantes } = await confirmerReception(
         prisma,
         String(p.commandeId),

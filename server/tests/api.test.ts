@@ -714,7 +714,7 @@ test('auth e-mail (v0.3.0) : admin par e-mail ok, par téléphone refusé ; bout
   // Livreur par e-mail refusé (400) : on lui donne un e-mail en test
   // (le seed n'en prévoit pas) pour exercer la règle de rôle.
   await prisma.user.create({
-    data: { telephone: '+22300000009', email: 'livreur-test@koroboro.example', codeHash: hashCode('1234'), role: 'LIVREUR', nom: 'Livreur Test 2', quartier: 'Kalaban Coura' },
+    data: { telephone: '+22300000099', email: 'livreur-test@koroboro.example', codeHash: hashCode('1234'), role: 'LIVREUR', nom: 'Livreur Test 2', quartier: 'Kalaban Coura' },
   });
   const livreurEmail = await api('/api/auth/verifier-code', {
     methode: 'POST',
@@ -725,7 +725,7 @@ test('auth e-mail (v0.3.0) : admin par e-mail ok, par téléphone refusé ; bout
   // Le même livreur par téléphone fonctionne.
   const livreurTel = await api('/api/auth/verifier-code', {
     methode: 'POST',
-    corps: { telephone: '+22300000009', code: '1234' },
+    corps: { telephone: '+22300000099', code: '1234' },
   });
   assert.equal(livreurTel.statut, 200);
   assert.equal((livreurTel.json as Record<string, unknown>).role, 'LIVREUR');
@@ -1007,4 +1007,40 @@ test('v0.4.0 — sync/pull : inventaire pour l’admin (toutes) et le boutiquier
   assert.equal(livreur.statut, 200);
   const invLivreur = (livreur.json as Record<string, unknown>).inventaire as Record<string, unknown>[];
   assert.ok(invLivreur.length >= 2, 'le livreur doit voir toutes les boutiques');
+});
+
+// --- v0.5.0 : cloisonnement par boutique ------------------------------------
+
+test('v0.5.0 — boutiquier sans boutique rattachée : pas de session, rien de lisible', async () => {
+  await prisma.user.create({
+    data: { telephone: '+22300000077', codeHash: hashCode('1234'), role: 'BOUTIQUIER', nom: 'Boutiquier Sans Boutique' },
+  });
+  const login = await api('/api/auth/verifier-code', { methode: 'POST', corps: { telephone: '+22300000077', code: '1234' } });
+  assert.equal(login.statut, 403);
+  assert.equal((login.json as Record<string, unknown>).token, undefined);
+  // En-têtes dev sans boutique : refusé partout (plus de « toutes les commandes »).
+  for (const chemin of ['/api/commandes', '/api/sync/pull', '/api/stock/mouvements', '/api/credits']) {
+    const r = await api(chemin, { entetes: { 'X-Koroboro-Role': 'BOUTIQUIER' } });
+    assert.equal(r.statut, 403, `${chemin} devrait être refusé`);
+  }
+});
+
+test('v0.5.0 — le boutiquier de B104 ne lit ni n’écrit les données de B109', async () => {
+  const inv = await api('/api/inventaire/B109', { entetes: ENTETE_BOUTIQUIER });
+  assert.equal(inv.statut, 403);
+  const avant = await prisma.mouvementStock.count({ where: { boutiqueId: 'B109' } });
+  for (const [cle, type, payload] of [
+    ['ISO-STOCK', 'stock', { boutiqueId: 'B109', produitId: 'P01', type: 'CASSE', quantite: 1 }],
+    ['ISO-CREDIT', 'credit', { boutiqueId: 'B109', client: 'Client Exemple', montant: 500 }],
+    ['ISO-CMD', 'commande', { boutiqueId: 'B109', lignes: [{ produitId: 'P01', quantite: 1 }], paiement: 'ESPECES' }],
+  ] as const) {
+    const r = await api('/api/sync', { methode: 'POST', entetes: ENTETE_BOUTIQUIER, corps: { idempotenceKey: cle, type, payload } });
+    assert.notEqual((r.json as Record<string, unknown>)?.statut, 'ok', `${type} pour B109 accepté à tort`);
+  }
+  assert.equal(await prisma.mouvementStock.count({ where: { boutiqueId: 'B109' } }), avant);
+  assert.equal(await prisma.compteClient.count({ where: { boutiqueId: 'B109' } }), 0);
+  assert.equal(await prisma.commande.count({ where: { boutiqueId: 'B109' } }), 0);
+  // L'admin, lui, voit l'inventaire de toutes les boutiques.
+  const admin = await api('/api/inventaire/B109', { entetes: ENTETE_ADMIN });
+  assert.equal(admin.statut, 200);
 });

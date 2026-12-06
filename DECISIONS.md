@@ -629,3 +629,11 @@ Un sujet = un écran, un bouton par action. Fait sur cette branche :
 - **Onglet Boutiques** : une seule liste, qui fusionne le stock en temps réel et la liste des boutiques ; l'allocation et le détail stock/commandes/crédit sont dans la fiche boutique ; la carte « Diagnostic remonté du terrain » (doublon de « Ce qui lui manque ») est retirée.
 
 Étude de structure complète (cycle hebdo, paliers de franchise, modèle de données cible) : document « Étude — Structure de l'application Koroboro Boutiki ».
+
+## D23 — Un boutiquier ne voit que sa boutique (2026-12-06, demande d'Issa)
+
+Un compte boutiquier est rattaché à **une** boutique et n'ouvre que celle-ci ; l'admin voit toutes les boutiques (inventaire, stock, livraisons).
+
+- **Mobile** : l'écran « Choisissez votre boutique » (qui listait les 5 boutiques après la connexion) est supprimé. La connexion ouvre directement la boutique du compte (`COMPTES_TEST[].boutiqueId` en démo, `boutiqueId` de la session serveur sinon). Un compte sans boutique voit un message d'erreur et n'entre pas.
+- **Serveur** : un boutiquier sans boutique rattachée n'obtient pas de session (403) et est refusé sur toute l'API (hors santé et authentification) — les filtres « si boutiqueId alors… » ne peuvent plus laisser passer toutes les données. Dans `/api/sync`, les actions `commande`, `credit`, `remboursement`, `stock` et `reception` d'un boutiquier ne visent que sa boutique (403 sinon) ; le cahier de crédit reste écrit par le boutiquier seul.
+- **Tests** : serveur 37/37 (2 ajoutés, qui échouent sans le correctif), mobile 67/67.

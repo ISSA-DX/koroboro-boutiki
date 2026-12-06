@@ -325,8 +325,10 @@ export const SEUIL_REACHAT_J90 = 3;
 export const CODE_DEV = '1234';
 
 /** Comptes de test (développement seulement) — téléphone local (8 chiffres, Mali). */
-export const COMPTES_TEST: { telephoneLocal: string; role: Role; label: string; email?: string }[] = [
-  { telephoneLocal: '00000001', role: 'boutiquier', label: 'Boutiquier — Boutique Exemple #104 (Kalaban Coura)', email: 'boutiquier@koroboro.example' },
+/** Un compte boutiquier est rattaché à UNE boutique (`boutiqueId`) : il
+ *  n'ouvre jamais que celle-ci (v0.5.0, cloisonnement par boutique). */
+export const COMPTES_TEST: { telephoneLocal: string; role: Role; label: string; email?: string; boutiqueId?: string }[] = [
+  { telephoneLocal: '00000001', role: 'boutiquier', label: 'Boutiquier — Boutique Exemple #104 (Kalaban Coura)', email: 'boutiquier@koroboro.example', boutiqueId: 'B104' },
   { telephoneLocal: '00000002', role: 'admin', label: 'Admin central — tout le réseau du pilote', email: 'admin@koroboro.example' },
   { telephoneLocal: '00000003', role: 'livreur', label: 'Livreur — tournée Kalaban Coura' },
   { telephoneLocal: '00000004', role: 'animateur', label: 'Animateur — quartier Kalaban Coura' },
