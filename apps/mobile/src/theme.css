@@ -533,3 +533,158 @@ label.radio input { width: 20px; height: 20px; margin: 0; flex: 0 0 auto; }
 .btn-danger { background: var(--rouge); color: var(--blanc); border: none; }
 .btn-danger-doux { background: var(--blanc); color: var(--rouge); border: 2px solid var(--rouge-clair); }
 .confirmation-retrait { flex: 1 1 100%; margin-top: 8px; padding: 12px; border-radius: 14px; background: var(--rouge-clair); color: var(--texte); }
+/* --- Espace admin — design pro (D30) ---------------------------------------
+   Refonte visuelle de l'espace admin uniquement : tout est scopé sous
+   `.espace-admin` (racine de chaque écran admin), les autres rôles ne sont
+   pas touchés. Aucun changement de logique, de texte ni de flux — que du
+   CSS et des noms de classe. Code web partagé : le même rendu sert
+   Android et iOS (Capacitor, `npx cap sync`).
+   - Papier chaud #f7f5f0, cartes blanches à ombre douce, liseré vert ;
+   - bandeau héro vert profond + or sur chaque titre d'écran ;
+   - KPI en cartes à liseré or, libellé en petites capitales ;
+   - puces dorées sur les titres de section, lignes aérées.
+   Plateformes : pile de polices système (San Francisco iOS / Roboto
+   Android), safe-area déjà gérée par `.nav-basse`
+   (`env(safe-area-inset-bottom)`), tap-highlight iOS neutralisé. ------ */
+.espace-admin {
+  --admin-fond: #f7f5f0;
+  --admin-ligne: #e9e6de;
+  --admin-or: #d97706;
+  background: var(--admin-fond);
+  border-radius: 0 0 24px 24px;
+}
+/* Bandeau héro : le titre de chaque écran admin devient une carte sombre
+   vert + or. Le sur-titre « ESPACE ADMIN » est en ::before (CSS seul) :
+   aucun texte ajouté au DOM, les tests textuels ne bougent pas. */
+.espace-admin > h1 {
+  background: linear-gradient(135deg, #14532d 0%, #1e6b3c 70%, #227a44 100%);
+  color: var(--blanc);
+  padding: 20px 76px 16px 18px;
+  border-radius: 18px;
+  font-size: 26px;
+  line-height: 1.2;
+  box-shadow: 0 8px 24px rgba(20, 83, 45, 0.28);
+  border-bottom: 3px solid var(--ambre);
+  overflow: hidden;
+  position: relative;
+}
+.espace-admin > h1::before {
+  content: 'ESPACE ADMIN';
+  display: block;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: #fbbf24;
+  margin-bottom: 6px;
+}
+/* Décor bogolan discret dans le héro : losanges dorés en filigrane. */
+.espace-admin > h1::after {
+  content: '';
+  position: absolute;
+  right: -14px;
+  top: -14px;
+  width: 72px;
+  height: 72px;
+  background:
+    linear-gradient(45deg, transparent 46%, rgba(245, 158, 11, 0.30) 46% 54%, transparent 54%),
+    linear-gradient(-45deg, transparent 46%, rgba(245, 158, 11, 0.30) 46% 54%, transparent 54%);
+  background-size: 18px 18px;
+  transform: rotate(12deg);
+  pointer-events: none;
+}
+/* Lignes admin : retour à la ligne autorisé — sans lui, les longues lignes
+   (critères J+90 aux Finances : libellé + valeur + pastille) débordent
+   d'environ 12 px à 360 px. Le retour ne change rien quand tout tient. */
+.espace-admin .ligne { flex-wrap: wrap; row-gap: 2px; }
+.espace-admin .ligne > * { min-width: 0; }
+/* Titres de section : pastille or carrée, vert profond. */
+.espace-admin h3 {
+  color: var(--vert-profond);
+  font-size: 16px;
+  letter-spacing: 0.01em;
+}
+.espace-admin h3::before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  background: var(--ambre);
+  border-radius: 2px;
+  margin-right: 8px;
+  vertical-align: 1px;
+}
+/* Cartes admin : blanches, ombre douce, liseré vert en haut. */
+.espace-admin .carte {
+  border: 1px solid var(--admin-ligne);
+  border-radius: 18px;
+  padding: 18px;
+  box-shadow: 0 1px 2px rgba(20, 83, 45, 0.05), 0 8px 24px rgba(20, 83, 45, 0.07);
+  border-top: 3px solid var(--vert-profond);
+}
+.espace-admin .carte-verte { border-top: none; }
+/* Cartes prioritaires : liseré or. */
+.espace-admin .admin-a-traiter, .espace-admin .admin-cmd-boutique, .espace-admin .admin-donut { border-top: 4px solid var(--ambre); }
+/* KPI : carte à liseré or, libellé en petites capitales, valeur nette. */
+.espace-admin .grille-kpi .carte { border-top: 4px solid var(--ambre); }
+.admin-kpi-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--texte-secondaire);
+}
+.admin-kpi-valeur { font-size: 30px; font-weight: 800; line-height: 1.15; color: var(--vert-profond); }
+.admin-kpi-alerte { color: var(--rouge); }
+.admin-kpi-sous { font-size: 13px; color: var(--texte-secondaire); }
+/* « Commandes par boutique » : lignes aérées, chiffres verts, total
+   réseau en fond vert clair. */
+.admin-cmd-boutique .admin-cmd-ligne {
+  padding: 10px 2px;
+  border-bottom: 1px solid #f0eee8;
+}
+.admin-cmd-boutique .admin-cmd-ligne span:first-child { font-weight: 600; }
+.admin-cmd-boutique .admin-cmd-ligne strong { color: var(--vert-profond); }
+.admin-total-reseau {
+  background: var(--vert-clair);
+  border-radius: 12px;
+  padding: 10px 12px !important;
+  margin-top: 10px;
+}
+/* « À traiter aujourd'hui » : bouton principal en pleine largeur, déjà le
+   cas ; on resserre juste la pile et on dore le compteur. */
+.admin-a-traiter .pile-actions { gap: 10px; }
+/* Donut « santé du stock » : titre centré, légende aérée. */
+.admin-donut { text-align: center; }
+.admin-donut h3 { text-align: left; }
+/* Carte boutique (tableau de bord + fiche) : nom plus grand, sections
+   séparées par un filet clair. */
+.admin-carte-boutique > .ligne > strong { font-size: 18px; }
+.admin-carte-boutique h3 { margin-top: 20px; padding-top: 14px; border-top: 1px solid #f0eee8; }
+.admin-carte-boutique h3:first-of-type { margin-top: 12px; padding-top: 0; border-top: none; }
+/* Stock en temps réel : bloc par boutique, lignes de stock plus lisibles. */
+.admin-boutique-bloc { border-top: 1px solid var(--admin-ligne); padding-top: 14px; margin-top: 14px; }
+.admin-boutique-bloc > .ligne > strong { font-size: 17px; }
+.espace-admin .ligne-stock { grid-template-columns: 48px 1fr; padding: 10px 0; }
+.espace-admin .ligne-stock img { width: 48px; height: 48px; border-radius: 12px; }
+.espace-admin .ligne-stock .nom { font-size: 15px; }
+/* Commandes (A02/A03) : carte commande au liseré vert renforcé. */
+.admin-carte-commande { border-top-width: 3px; }
+/* Catalogue & prix : lignes produit plus nettes, prix bien visible. */
+.espace-admin .ligne-catalogue { border-radius: 16px; overflow: hidden; }
+.espace-admin .ligne-catalogue.ouverte { box-shadow: 0 10px 28px rgba(20, 83, 45, 0.18); }
+.espace-admin .entete-ligne-catalogue img { width: 56px; height: 56px; }
+.espace-admin .prix-ligne strong { font-size: 18px; }
+/* Ajout de produit : carte de création dorée, aperçu soigné. */
+.espace-admin .carte-ajout { border-top: 4px solid var(--ambre); background: linear-gradient(180deg, #fef9ec 0, var(--blanc) 110px); }
+.espace-admin .apercu-produit { border: 1px solid var(--admin-ligne); }
+/* Boutons admin : secondaire blanc à bordure verte, primaire inchangé
+   (vert profond) avec un léger relief. */
+.espace-admin .btn-secondaire { background: var(--blanc); border: 1.5px solid var(--vert-profond); color: var(--vert-profond); }
+.espace-admin .btn-primaire { letter-spacing: 0.01em; box-shadow: 0 2px 0 rgba(0, 0, 0, 0.06), var(--ombre); }
+/* Règle de confidentialité + bandeaux : filet or à gauche. */
+.espace-admin .bandeau-info { border-left: 4px solid var(--ambre); }
+/* iOS : pas de flash gris au toucher ; Android : sans effet. */
+.espace-admin button, .espace-admin .chip { -webkit-tap-highlight-color: transparent; }
+/* Filtres catalogue : barre blanche collante, lisible sur fond papier. */
+.espace-admin .filtres-catalogue { background: var(--admin-fond); }
+
