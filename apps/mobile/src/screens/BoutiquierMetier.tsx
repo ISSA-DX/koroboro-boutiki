@@ -111,6 +111,10 @@ export function ConfirmationCommande({
         <p>
           Livraison : {REGLES.jourLivraison} · Paiement : {libellePaiement(commande.paiement)}
         </p>
+        <p style={{ fontWeight: 700 }}>
+          Prochaine étape : l’équipe Koroboro reçoit votre commande et la prend en compte. Vous suivez
+          l’avancement sur l’accueil, à l’étape 3.
+        </p>
         <p className="etiquette" style={{ color: '#bbf7d0' }}>
           {commande.lignes.map((l) => `${l.quantite} × ${l.nom}`).join(', ')}
         </p>

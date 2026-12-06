@@ -637,3 +637,16 @@ Un compte boutiquier est rattaché à **une** boutique et n'ouvre que celle-ci ;
 - **Mobile** : l'écran « Choisissez votre boutique » (qui listait les 5 boutiques après la connexion) est supprimé. La connexion ouvre directement la boutique du compte (`COMPTES_TEST[].boutiqueId` en démo, `boutiqueId` de la session serveur sinon). Un compte sans boutique voit un message d'erreur et n'entre pas.
 - **Serveur** : un boutiquier sans boutique rattachée n'obtient pas de session (403) et est refusé sur toute l'API (hors santé et authentification) — les filtres « si boutiqueId alors… » ne peuvent plus laisser passer toutes les données. Dans `/api/sync`, les actions `commande`, `credit`, `remboursement`, `stock` et `reception` d'un boutiquier ne visent que sa boutique (403 sinon) ; le cahier de crédit reste écrit par le boutiquier seul.
 - **Tests** : serveur 37/37 (2 ajoutés, qui échouent sans le correctif), mobile 67/67.
+
+## D24 — Accueil boutiquier en parcours guidé (2026-12-06, demande d'Issa)
+
+L'accueil du boutiquier suit un ordre logique, une étape après l'autre :
+
+1. **Présentation** : boutique, gérant, quartier, niveau (Membre, EXEMPLE), 3 chiffres (produits suivis, commandes en cours, jour de livraison) et la consigne de la semaine en une phrase.
+2. **Étape 1 — Mon stock aujourd'hui** : 3 compteurs (En stock / À surveiller / Urgent), graphique en barres des jours de stock par type de produit (le produit le plus faible compte, repère à 7 jours), puis les 4 produits qui manquent le plus. Le mot écrit accompagne toujours la couleur.
+3. **Étape 2 — Préparer ma commande** : quantités nécessaires pour 7 jours et montant estimé ; « Préparer ma commande » remplit le panier et ouvre le catalogue, où le boutiquier vérifie puis envoie.
+4. **Étape 3 — Suivre ma commande** : frise Envoyée → Reçue par Koroboro → En route → Livrée.
+
+**Côté admin** : carte « Nouvelles commandes reçues » en tête du tableau de bord ; « Prendre acte » passe la commande en « Confirmée », et le boutiquier voit « Reçue par Koroboro ».
+
+**Statut « en attente »** : une commande envoyée est désormais `en_attente` (avant : directement `confirmee`, donc l'admin ne la voyait jamais à valider). Serveur : valeur `EN_ATTENTE` ajoutée à `StatutCommande` (migrations `20261206120000` et `20261206120100`, appliquées après les `migrate resolve` de `docs/POSTGRES.md`), statut par défaut des nouvelles commandes, et `POST /api/commandes/:id/prise-en-compte` (admin, idempotent). Les actions admin du mobile restent locales comme avant (pas encore envoyées au serveur).

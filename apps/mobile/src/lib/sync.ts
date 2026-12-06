@@ -135,6 +135,8 @@ function moyenServeurVersMobile(moyen: string): MoyenPaiement {
 
 function statutServeurVersMobile(statut: string): StatutCommande {
   switch (statut) {
+    case 'EN_ATTENTE':
+      return 'en_attente';
     case 'PREPAREE':
       return 'preparee';
     case 'EN_ROUTE':

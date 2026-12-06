@@ -1207,3 +1207,53 @@ describe('v0.5.0 : un boutiquier ne voit que sa boutique', () => {
     }
   });
 });
+
+describe('v0.5.0 : parcours guidé boutiquier → commande → prise en compte admin', () => {
+  test('accueil : présentation, stock par type de produit, puis 3 étapes dans l’ordre', () => {
+    rendreEcran((m) => <AccueilBoutiquier magasin={m} nav={navFictive} />);
+    const texte = document.body.textContent ?? '';
+    expect(texte).toMatch(/Bonjour, Boutique Exemple #104/);
+    expect(screen.getByLabelText('Jours de stock par type de produit')).toBeTruthy();
+    for (const cat of ['Céréales', 'Huiles', 'Boissons', 'Hygiène']) expect(texte).toContain(cat);
+    const i1 = texte.indexOf('Mon stock aujourd’hui');
+    const i2 = texte.indexOf('Préparer ma commande');
+    const i3 = texte.indexOf('Suivre ma commande');
+    expect(i1).toBeGreaterThan(-1);
+    expect(i2).toBeGreaterThan(i1);
+    expect(i3).toBeGreaterThan(i2);
+  });
+
+  test('« Préparer ma commande » remplit le panier avec le nécessaire et ouvre le catalogue', () => {
+    vi.mocked(navFictive.allerOnglet).mockClear();
+    rendreEcran((m) => <AccueilBoutiquier magasin={m} nav={navFictive} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Préparer ma commande' }));
+    expect(navFictive.allerOnglet).toHaveBeenCalledWith('catalogue');
+    // Huile Dinor : 2 en stock, 1/jour → 5 pour tenir 7 jours.
+    expect(magasinCourant!.etat.panier.P02).toBe(5);
+  });
+
+  test('commande envoyée → l’admin la reçoit et prend acte → le boutiquier voit « Reçue par Koroboro »', async () => {
+    rendreEcran((m) => <CatalogueBoutiquier magasin={m} nav={navFictive} />);
+    act(() => {
+      magasinCourant!.mettreAJour({ panier: { P01: 1 } });
+    });
+    fireEvent.click(screen.getByText('Envoyer la commande'));
+    const envoyee = [...magasinCourant!.etat.commandes].sort((a, b) => b.id.localeCompare(a.id))[0];
+    expect(envoyee.statut).toBe('en_attente');
+    cleanup();
+
+    rendreEcran((m) => <AccueilAdmin magasin={m} />);
+    const carte = screen.getByText(/Nouvelles commandes reçues/).closest('.carte')! as HTMLElement;
+    expect(carte.textContent).toContain(envoyee.id);
+    const ligne = within(carte).getByText(envoyee.id).closest('li')! as HTMLElement;
+    fireEvent.click(within(ligne).getByText('Prendre acte'));
+    expect(await screen.findByText(new RegExp(`Commande ${envoyee.id} prise en compte`))).toBeTruthy();
+    cleanup();
+
+    rendreEcran((m) => <AccueilBoutiquier magasin={m} nav={navFictive} />);
+    const suivi = screen.getByText('Commande en cours').closest('.carte')! as HTMLElement;
+    expect(suivi.textContent).toContain(envoyee.id);
+    const etapeRecue = within(suivi).getByText('Reçue par Koroboro').closest('li')!;
+    expect(etapeRecue.className).toContain('faite');
+  });
+});

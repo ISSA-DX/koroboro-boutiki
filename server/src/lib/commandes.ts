@@ -103,7 +103,8 @@ export async function creerCommande(prisma: PrismaClient, donnees: DonneesComman
       quartier: boutique.quartier,
       total,
       paiement: donnees.paiement,
-      statut: 'CONFIRMEE',
+      // v0.5.0 : l'admin prend acte ensuite (POST /api/commandes/:id/prise-en-compte).
+      statut: 'EN_ATTENTE',
       grossiste: 'Grossiste Exemple',
       lignes: { create: lignesCreees },
     },

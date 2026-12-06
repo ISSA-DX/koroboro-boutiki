@@ -1044,3 +1044,22 @@ test('v0.5.0 — le boutiquier de B104 ne lit ni n’écrit les données de B109
   const admin = await api('/api/inventaire/B109', { entetes: ENTETE_ADMIN });
   assert.equal(admin.statut, 200);
 });
+
+test('v0.5.0 — commande envoyée = EN_ATTENTE ; l’admin prend acte -> CONFIRMEE (idempotent)', async () => {
+  const cree = await api('/api/commandes', {
+    methode: 'POST',
+    entetes: ENTETE_BOUTIQUIER,
+    corps: { boutiqueId: 'B104', lignes: [{ produitId: 'P01', quantite: 1 }], paiement: 'ESPECES' },
+  });
+  assert.equal(cree.statut, 201);
+  const id = String((cree.json as Record<string, unknown>).id);
+  assert.equal((await prisma.commande.findUnique({ where: { id } }))?.statut, 'EN_ATTENTE');
+  // Le boutiquier ne peut pas prendre acte lui-même.
+  const refus = await api(`/api/commandes/${id}/prise-en-compte`, { methode: 'POST', entetes: ENTETE_BOUTIQUIER });
+  assert.equal(refus.statut, 403);
+  const ok = await api(`/api/commandes/${id}/prise-en-compte`, { methode: 'POST', entetes: ENTETE_ADMIN });
+  assert.equal(ok.statut, 200);
+  assert.equal((ok.json as Record<string, unknown>).statut, 'CONFIRMEE');
+  const encore = await api(`/api/commandes/${id}/prise-en-compte`, { methode: 'POST', entetes: ENTETE_ADMIN });
+  assert.equal((encore.json as Record<string, unknown>).dejaPriseEnCompte, true);
+});

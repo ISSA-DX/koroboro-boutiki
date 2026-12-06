@@ -9,6 +9,7 @@ import {
   aEncaisserEspeces,
   libellePaiement,
   normaliserRecherche,
+  joursDeStock,
   pastilleStock,
   quantiteSuggeree,
 } from '../data/seed';
@@ -17,7 +18,8 @@ import { fcfa } from '../lib/format';
 import { prixPublie, useAdmin } from '../lib/adminStore';
 import type { useMagasin } from '../lib/store';
 import { BandeauExemple, BarreSynchro, CarteProduit, PastilleStock } from '../components/ui';
-import { pastilleStockBoutique, performanceBoutique } from '../data/admin';
+import { performanceBoutique } from '../data/admin';
+import { GraphiqueStockCategories, SuiviCommande, TitreEtape, stockParCategorie } from '../components/parcours';
 
 type Magasin = ReturnType<typeof useMagasin>;
 
@@ -86,7 +88,11 @@ export function PastillePaiement({ paiement }: { paiement: MoyenPaiement }) {
   );
 }
 
-/* --- Accueil boutiquier (B03) ------------------------------------------------ */
+/* --- Accueil boutiquier (B03) — parcours guidé v0.5.0 -------------------
+   Ordre logique, une étape après l'autre :
+     ma boutique → 1. mon stock (graphique par type) → 2. ma commande
+     (panier pré-rempli) → 3. le suivi, jusqu'à la prise en compte par
+     l'admin. Le reste (performances, notifications) vient après. */
 export function AccueilBoutiquier({
   magasin,
   nav,
@@ -94,57 +100,87 @@ export function AccueilBoutiquier({
   magasin: Magasin;
   nav: NavigationBoutiquier;
 }) {
+  const admin = useAdmin();
+  // Statut vu par le boutiquier : celui de l'admin s'il a pris acte (même
+  // appareil en démo ; en production, c'est le tirage serveur qui le ramène).
+  const commandes = magasin.etat.commandes.map((c) => {
+    const statutAdmin = admin.etat.statuts[c.id];
+    return statutAdmin && c.statut !== 'receptionnee' ? { ...c, statut: statutAdmin } : c;
+  });
   // Commande en cours = la PLUS RÉCENTE non terminée (tri par numéro
-  // décroissant — les ids KB-2026-XXXX sont à largeur fixe). Un simple
-  // find() sur l'ordre du tableau affichait la plus ancienne après un
-  // tirage serveur (les commandes locales pas encore synchronisées sont
-  // ajoutées après celles du serveur) — voir phase finale, point 3.
-  const commandeEnCours = [...magasin.etat.commandes]
+  // décroissant — les ids KB-2026-XXXX sont à largeur fixe).
+  const commandeEnCours = [...commandes]
     .filter((c) => c.statut !== 'livree' && c.statut !== 'receptionnee')
     .sort((a, b) => b.id.localeCompare(a.id))[0];
-  const alertes = magasin.produits.filter((p) => pastilleStock(p, magasin.stockDe(p.id)).niveau !== 'ok');
-  const aReceptionner = magasin.etat.commandes.filter((c) => c.statut === 'livree');
+  const aReceptionner = commandes.filter((c) => c.statut === 'livree');
   const boutique = magasin.boutiques.find((b) => b.id === magasin.etat.boutiqueId);
-  // Mes performances (v0.3.0) : MÊME calcul que le tableau de bord admin
-  // (performanceBoutique) — les deux écrans affichent des chiffres identiques.
   const perf = performanceBoutique(magasin.etat.boutiqueId, {
     commandes: magasin.etat.commandes,
     stocksB104: magasin.etat.stocks,
     creditsB104: magasin.etat.credits,
   });
-  const pirePastille = magasin.produits
-    .map((p) => pastilleStockBoutique(magasin.etat.boutiqueId, p, magasin.stockDe(p.id)))
-    .sort((a, b) => (a.niveau === 'rouge' ? 0 : a.niveau === 'ambre' ? 1 : 2) - (b.niveau === 'rouge' ? 0 : b.niveau === 'ambre' ? 1 : 2))[0];
-  // Liste de prix en vigueur : celle tirée du serveur si disponible,
-  // sinon la liste graine EXEMPLE (phase finale).
-  const listePrix = magasin.etat.donneesServeur?.listePrix
-    ? {
-        label: magasin.etat.donneesServeur.listePrix.label,
-        valideDu: magasin.etat.donneesServeur.listePrix.valideDu,
-        valideAu: magasin.etat.donneesServeur.listePrix.valideAu,
-      }
-    : LISTE_PRIX;
+
+  // Étape 1 — stock
+  const niveaux = magasin.produits.map((p) => pastilleStock(p, magasin.stockDe(p.id)).niveau);
+  const nbOk = niveaux.filter((n) => n === 'ok').length;
+  const nbAmbre = niveaux.filter((n) => n === 'ambre').length;
+  const nbRouge = niveaux.filter((n) => n === 'rouge').length;
+  const categories = stockParCategorie(magasin.produits, magasin.stockDe);
+  const alertes = magasin.produits
+    .filter((p) => pastilleStock(p, magasin.stockDe(p.id)).niveau !== 'ok')
+    .sort((x, y) => joursDeStock(x, magasin.stockDe(x.id)) - joursDeStock(y, magasin.stockDe(y.id)));
+
+  // Étape 2 — commande suggérée (couverture 7 jours, EXEMPLE)
+  const prixDe = (p: Produit): number =>
+    magasin.etat.donneesServeur?.prix.find((x) => x.id === p.id)?.prixVente ?? prixPublie(p.id, admin.etat).vente;
+  const suggestion = magasin.produits
+    .map((p) => ({ p, q: quantiteSuggeree(p, magasin.stockDe(p.id)) }))
+    .filter((l) => l.q > 0);
+  const totalSuggestion = suggestion.reduce((t, l) => t + l.q * prixDe(l.p), 0);
+  const articlesPanier = Object.values(magasin.etat.panier).reduce((t, q) => t + q, 0);
+
+  function preparerCommande() {
+    const panier = { ...magasin.etat.panier };
+    suggestion.forEach((l) => {
+      panier[l.p.id] = Math.max(panier[l.p.id] ?? 0, l.q);
+    });
+    magasin.mettreAJour({ panier });
+    nav.allerOnglet('catalogue');
+  }
+
+  const initiales = (boutique?.gerant ?? 'KB')
+    .split(' ')
+    .map((m) => m[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
   return (
     <div className="page">
       <Synchro magasin={magasin} />
-      <h1>Bonjour, {boutique?.nom ?? 'Boutique Exemple'}</h1>
-      <p className="etiquette">{boutique?.quartier} · Données EXEMPLE</p>
 
-      <div className="bandeau-info">
-        <strong>Commande jusqu’à {REGLES.fermetureCommandeJour} {REGLES.fermetureCommandeHeure}</strong>
-        <br />
-        Livraison : {REGLES.jourLivraison} · Commande minimale : {fcfa(REGLES.commandeMinimaleFcfa)}
-        <br />
-        {listePrix.label} : du {listePrix.valideDu} au {listePrix.valideAu} (EXEMPLE — à confirmer)
+      {/* Présentation : qui je suis, où je suis, quand je commande */}
+      <div className="carte carte-profil">
+        <div className="profil-entete">
+          <span className="avatar" aria-hidden="true">{initiales}</span>
+          <div>
+            <h1 style={{ margin: 0 }}>Bonjour, {boutique?.nom ?? 'Boutique Exemple'}</h1>
+            <p className="etiquette" style={{ margin: 0 }}>
+              {boutique?.gerant} · {boutique?.quartier} · Membre du réseau (EXEMPLE)
+            </p>
+          </div>
+        </div>
+        <div className="profil-chiffres">
+          <div><strong>{magasin.produits.length}</strong><span>produits suivis</span></div>
+          <div><strong>{perf.commandesEnCours}</strong><span>commande(s) en cours</span></div>
+          <div><strong>{REGLES.jourLivraison}</strong><span>jour de livraison</span></div>
+        </div>
+        <p className="profil-guide">
+          Votre semaine en 3 étapes : <strong>regardez votre stock</strong>, <strong>préparez la commande</strong>,
+          puis <strong>suivez-la</strong> jusqu’à la livraison. Commandes jusqu’à {REGLES.fermetureCommandeJour}{' '}
+          {REGLES.fermetureCommandeHeure} · minimum {fcfa(REGLES.commandeMinimaleFcfa)} (EXEMPLE).
+        </p>
       </div>
-
-      <button type="button" className="btn btn-primaire" onClick={() => nav.allerOnglet('catalogue')}>
-        Commander au catalogue
-      </button>
-
-      <button type="button" className="btn btn-ambre" onClick={() => nav.aller({ vue: 'inventaire' })}>
-        Mon inventaire — stock, ventes du jour, comptage
-      </button>
 
       {aReceptionner.length > 0 && (
         <div className="carte carte-ambre">
@@ -159,45 +195,83 @@ export function AccueilBoutiquier({
         </div>
       )}
 
+      {/* Étape 1 — Mon stock */}
+      <TitreEtape numero={1} titre="Mon stock aujourd’hui" sous="Ce qu’il vous reste, par type de produit." />
+      <div className="carte">
+        <div className="resume-stock">
+          <div className="resume-ok"><strong>{nbOk}</strong><span>En stock</span></div>
+          <div className="resume-ambre"><strong>{nbAmbre}</strong><span>À surveiller</span></div>
+          <div className="resume-rouge"><strong>{nbRouge}</strong><span>Urgent</span></div>
+        </div>
+        <GraphiqueStockCategories lignes={categories} />
+        {alertes.length > 0 && (
+          <>
+            <h3>Ce qui manque le plus</h3>
+            <ul className="liste-simple">
+              {alertes.slice(0, 4).map((p) => (
+                <li key={p.id} className="ligne-stock">
+                  <img src={p.image} alt="" loading="lazy" />
+                  <span className="nom">{p.nom} — {magasin.stockDe(p.id)}</span>
+                  <PastilleStock produit={p} stock={magasin.stockDe(p.id)} />
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        <button type="button" className="btn btn-secondaire" onClick={() => nav.aller({ vue: 'inventaire' })}>
+          Mon inventaire — stock, ventes du jour, comptage
+        </button>
+      </div>
+
+      {/* Étape 2 — Ma commande */}
+      <TitreEtape numero={2} titre="Préparer ma commande" sous={`Pour tenir ${REGLES.couvertureJours} jours jusqu’à la prochaine livraison.`} />
+      <div className="carte carte-commande">
+        {suggestion.length === 0 ? (
+          <p>Votre stock couvre déjà {REGLES.couvertureJours} jours : rien d’urgent à commander.</p>
+        ) : (
+          <>
+            <p>
+              Il vous faut <strong>{suggestion.length} produit(s)</strong> pour {REGLES.couvertureJours} jours, environ{' '}
+              <strong>{fcfa(totalSuggestion)}</strong> (prix de la liste en vigueur, EXEMPLE).
+            </p>
+            <p className="etiquette">
+              {suggestion.slice(0, 4).map((l) => `${l.q} × ${l.p.nom}`).join(' · ')}
+              {suggestion.length > 4 ? ` · et ${suggestion.length - 4} autre(s)` : ''}
+            </p>
+          </>
+        )}
+        <button type="button" className="btn btn-primaire" onClick={suggestion.length > 0 ? preparerCommande : () => nav.allerOnglet('catalogue')}>
+          {suggestion.length > 0 ? 'Préparer ma commande' : 'Commander au catalogue'}
+        </button>
+        <p className="etiquette" style={{ marginTop: 8, marginBottom: 0 }}>
+          {articlesPanier > 0
+            ? `Votre panier contient ${articlesPanier} article(s). Vous vérifiez les quantités et le paiement avant d’envoyer.`
+            : 'Le panier se remplit avec ces quantités ; vous les modifiez avant d’envoyer.'}
+        </p>
+      </div>
+
+      {/* Étape 3 — Suivi */}
+      <TitreEtape numero={3} titre="Suivre ma commande" sous="L’équipe Koroboro reçoit votre commande et la prend en compte." />
       {commandeEnCours ? (
-        <div className="carte carte-verte">
+        <div className="carte">
           <h3 style={{ marginTop: 0 }}>Commande en cours</h3>
-          <p>
-            <strong>{commandeEnCours.id}</strong> · {statutLabel(commandeEnCours.statut)}
-          </p>
-          <p>
-            {commandeEnCours.lignes.map((l) => `${l.quantite} × ${l.nom}`).join(', ')}
-          </p>
-          <p className="total" style={{ color: '#fff' }}>{fcfa(commandeEnCours.total)}</p>
+          <div className="ligne">
+            <strong>{commandeEnCours.id}</strong>
+            <span>{statutLabel(commandeEnCours.statut)}</span>
+          </div>
+          <SuiviCommande commande={commandeEnCours} />
+          <p className="etiquette">{commandeEnCours.lignes.map((l) => `${l.quantite} × ${l.nom}`).join(', ')}</p>
+          <div className="ligne"><span>Total</span><strong>{fcfa(commandeEnCours.total)}</strong></div>
           <small>Livraison {REGLES.jourLivraison} · Paiement à la livraison</small>
         </div>
       ) : (
-        <div className="carte"><p>Aucune commande en cours.</p></div>
+        <div className="carte"><p style={{ margin: 0 }}>Aucune commande en cours.</p></div>
       )}
 
-      <div className="carte">
-        <h3 style={{ marginTop: 0 }}>Alertes stock</h3>
-        {alertes.length === 0 ? (
-          <p>Tous vos stocks couvrent {REGLES.couvertureJours} jours ou plus.</p>
-        ) : (
-          <ul className="liste-simple">
-            {alertes.map((p) => (
-              <li key={p.id}>
-                <div className="ligne">
-                  <span>{p.nom}</span>
-                  <PastilleStock produit={p} stock={magasin.stockDe(p.id)} />
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
+      {/* Le reste, après le parcours */}
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Mes performances</h3>
         <p className="etiquette">Votre boutique, en un coup d’œil — mêmes chiffres que le tableau de bord de l’admin.</p>
-        <div className="ligne"><span>Stock en alerte</span><strong>{perf.nbAlertes} produit(s) en alerte dont {perf.nbRuptures} en rupture</strong></div>
-        <p className="etiquette">Pire pastille : {pirePastille.label}</p>
         <div className="ligne"><span>En cours</span><strong>{perf.commandesEnCours} — {fcfa(perf.totalEnCoursFcfa)}</strong></div>
         <div className="ligne"><span>Livrées</span><strong>{perf.commandesLivrees} — {fcfa(perf.totalLivreesFcfa)}</strong></div>
         <div className="ligne"><span>Total estimé — 14 jours (EXEMPLE)</span><strong>{perf.ventes14jUnites} unités — {fcfa(perf.ventes14jValeurFcfa)}</strong></div>
@@ -213,7 +287,6 @@ export function AccueilBoutiquier({
             </span>
           )}
         </h3>
-        <p className="etiquette">Prix de la semaine, livraisons, alertes de stock.</p>
         <button type="button" className="btn btn-secondaire" onClick={() => nav.aller({ vue: 'notifications' })}>
           Voir les notifications
         </button>
@@ -346,7 +419,8 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
       lignes,
       total,
       paiement,
-      statut: 'confirmee',
+      // v0.5.0 : envoyée, en attente que l'admin en prenne acte.
+      statut: 'en_attente',
       grossiste: 'Grossiste Exemple',
       livreur: 'Livreur Exemple',
       creeLe: new Date().toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),

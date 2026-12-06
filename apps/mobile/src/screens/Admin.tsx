@@ -680,6 +680,18 @@ export function AccueilAdmin({
     return { boutique: b, valeur: perf.ventes14jValeurFcfa, unites: perf.ventes14jUnites };
   });
   const maxVentes = Math.max(1, ...ventesParBoutique.map((v) => v.valeur));
+  const [messageActe, setMessageActe] = useState<string | null>(null);
+
+  /** L'admin accuse réception : la commande passe « Confirmée » (reçue et prise en compte). */
+  function prendreActe(id: string) {
+    if (!magasin.enLigne) {
+      setMessageActe('Connexion internet requise — la prise en compte ne se fait pas hors ligne.');
+      return;
+    }
+    admin.mettreAJour({ statuts: { ...admin.etat.statuts, [id]: 'confirmee' } });
+    setMessageActe(`Commande ${id} prise en compte — le boutiquier voit « Reçue par Koroboro ».`);
+    magasin.enregistrerAction('Prise en compte commande', `Commande ${id} reçue et confirmée par l’admin`);
+  }
 
   return (
     <div className="page">
@@ -687,6 +699,45 @@ export function AccueilAdmin({
       <h1>Tableau de bord</h1>
       <p className="etiquette">Pilote — données EXEMPLE · Semaine {LISTE_PRIX.valideDu} → {LISTE_PRIX.valideAu}.</p>
       <RegleConfidentialite />
+      <div className="carte carte-commandes-recues">
+        <h3 style={{ marginTop: 0 }}>
+          Nouvelles commandes reçues{' '}
+          <span className={`pastille ${enAttente.length > 0 ? 'pastille-ambre' : 'pastille-ok'}`}>{enAttente.length}</span>
+        </h3>
+        {enAttente.length === 0 ? (
+          <p className="etiquette" style={{ margin: 0 }}>Aucune commande en attente : tout a été pris en compte.</p>
+        ) : (
+          <ul className="liste-simple">
+            {[...enAttente].sort((a, b) => b.id.localeCompare(a.id)).map((c) => (
+              <li key={c.id}>
+                <div className="ligne">
+                  <strong>{c.id}</strong>
+                  <strong>{fcfa(c.total)}</strong>
+                </div>
+                <div className="etiquette">
+                  {magasin.boutiques.find((b) => b.id === c.boutiqueId)?.nom ?? c.boutiqueId} · {c.creeLe} ·{' '}
+                  {c.lignes.map((l) => `${l.quantite} × ${l.nom}`).join(', ')}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primaire btn-petit"
+                  style={{ marginTop: 8 }}
+                  disabled={!magasin.enLigne}
+                  onClick={() => prendreActe(c.id)}
+                >
+                  Prendre acte
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {messageActe && <p style={{ marginBottom: 0 }}><strong>{messageActe}</strong></p>}
+        <p className="etiquette" style={{ marginBottom: 0 }}>
+          « Prendre acte » confirme la commande : le boutiquier voit « Reçue par Koroboro ». Elle part ensuite en
+          tournée depuis l’onglet Tournées.
+        </p>
+      </div>
+
       {onNaviguer && (
         <div className="carte">
           <h3 style={{ marginTop: 0 }}>À traiter aujourd’hui</h3>

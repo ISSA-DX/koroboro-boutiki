@@ -455,6 +455,22 @@ app.post('/api/commandes', exigerRole('BOUTIQUIER'), async (req, res) => {
 });
 
 // --- Réception par produit (B26) ---------------------------------------------
+// v0.5.0 — l'admin prend acte d'une commande reçue : EN_ATTENTE -> CONFIRMEE.
+// Idempotent : une commande déjà prise en compte n'est pas modifiée.
+app.post('/api/commandes/:id/prise-en-compte', exigerRole('ADMIN'), async (req, res) => {
+  const commande = await prisma.commande.findUnique({ where: { id: String(req.params.id) } });
+  if (!commande) {
+    res.status(404).json({ erreur: 'Commande introuvable.' });
+    return;
+  }
+  if (commande.statut !== 'EN_ATTENTE') {
+    res.json({ id: commande.id, statut: commande.statut, dejaPriseEnCompte: true });
+    return;
+  }
+  const maj = await prisma.commande.update({ where: { id: commande.id }, data: { statut: 'CONFIRMEE' } });
+  res.json({ id: maj.id, statut: maj.statut, dejaPriseEnCompte: false });
+});
+
 app.post('/api/commandes/:id/reception', exigerRole('BOUTIQUIER'), async (req, res) => {
   try {
     const commandeId = String(req.params.id);
