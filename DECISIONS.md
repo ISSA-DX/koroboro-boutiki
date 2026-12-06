@@ -658,7 +658,7 @@ symbole centré, rien de coupé en portrait comme en paysage).
 
 Un sujet = un écran, un bouton par action. Fait sur cette branche :
 
-- **Déconnexion** : un seul bouton dans l'en-tête (contour blanc, 44 dp), sauf sur le tableau de bord admin où l'en-tête est masqué et le gros bouton rouge du bas est conservé, seul (D22, demande d'Issa — la version initiale de la PR retirait aussi le bouton du bas, ce qui a été corrigé à la fusion).
+- **Déconnexion** : voir D27 — le bouton unique « Se déconnecter » est en bas de chaque page pour tous les rôles (la version initiale de la PR mettait un seul bouton dans l'en-tête, ce qui a été changé à la demande d'Issa).
 - **Accueil boutiquier** : une seule entrée stock (« Mon inventaire ») ; « Voir mon stock » retiré de la carte Alertes ; galerie photo en double retirée de « Mes performances » ; liste de prix fusionnée dans le bandeau du cycle ; carte « File d'attente » masquée quand elle est vide ; « Revoir le guide » déplacé dans « Ma boutique ». Icône distincte pour « Ma boutique » (⚑).
 - **Tableau de bord admin** : « À traiter aujourd'hui » en tête ; le stock en temps réel et les cartes par boutique quittent l'accueil (15 580 px → 3 280 px à 360 px).
 - **Onglet Boutiques** : une seule liste, qui fusionne le stock en temps réel et la liste des boutiques ; l'allocation et le détail stock/commandes/crédit sont dans la fiche boutique ; la carte « Diagnostic remonté du terrain » (doublon de « Ce qui lui manque ») est retirée.
@@ -686,7 +686,7 @@ L'accueil du boutiquier suit un ordre logique, une étape après l'autre :
 
 **Statut « en attente »** : une commande envoyée est désormais `en_attente` (avant : directement `confirmee`, donc l'admin ne la voyait jamais à valider). Serveur : valeur `EN_ATTENTE` ajoutée à `StatutCommande` (migrations `20261206120000` et `20261206120100`, appliquées après les `migrate resolve` de `docs/POSTGRES.md`), statut par défaut des nouvelles commandes, et `POST /api/commandes/:id/prise-en-compte` (admin, idempotent). Les actions admin du mobile restent locales comme avant (pas encore envoyées au serveur).
 
-## D25 — L'admin ajoute des produits depuis l'interface (2026-12-06, demande d'Issa)
+## D26 — L'admin ajoute des produits depuis l'interface (2026-12-06, demande d'Issa, PR #1)
 
 Onglet admin « Produits » (ex-« Prix ») : bouton **« + Ajouter un produit »** en tête, sans toucher au code.
 
@@ -695,6 +695,8 @@ Onglet admin « Produits » (ex-« Prix ») : bouton **« + Ajouter un produit �
 - **Serveur** : colonnes `Produit.boutiques` (JSON d'ids, null = toutes) et `Produit.ventesSemaine` (migration `20261206130000`). Ajout par `POST /api/produits` ou par l'action de synchronisation `produit` (admin seul, 403 sinon, idempotente) ; le prix entre dans la liste en vigueur. `/api/produits`, `/api/prix`, `/api/sync/pull`, l'inventaire et la création de commande filtrent pour le boutiquier (commande d'un produit réservé à une autre boutique → 403).
 - **Liste** : une ligne compacte par produit (photo, prix publié, marge, pastilles « Toutes les boutiques » / « Boutiques : … », « Ajouté par l'admin », « Rupture », « Brouillon modifié »), recherche et filtres par type ; prix et rupture s'ouvrent au toucher.
 - **Pas encore** : modifier ou retirer un produit après coup (seuls prix et rupture se changent), changer sa liste de boutiques.
-- **Tests** : serveur 40/40, mobile 73/73.
+- **Tests** : serveur 40/40, mobile 73/73 (comptes de la branche PR #1 avant fusion finale).
 
-**Complément (même jour, demande d'Issa)** : « Se déconnecter » quitte l'en-tête et passe **en bas de chaque page**, juste au-dessus de la barre de navigation, une seule fois et pour tous les rôles. L'en-tête ne garde que le logo et le nom. Il reprend le style de D22 (gros bouton rouge) et remplace le bouton du bas propre au tableau de bord admin : un seul « Se déconnecter » par écran, partout.
+## D27 — « Se déconnecter » en bas de chaque page (2026-12-06, demande d'Issa, PR #1)
+
+« Se déconnecter » quitte l'en-tête et passe **en bas de chaque page**, juste au-dessus de la barre de navigation, une seule fois et pour tous les rôles. L'en-tête ne garde que le logo et le nom. Le bouton reprend le style de D22 (gros bouton rouge, 56 dp, un appui, hors ligne) et remplace le bouton du bas propre au tableau de bord admin : un seul « Se déconnecter » par écran, partout — le tableau de bord admin n'a donc ni bouton en haut, ni bouton propre en bas de sa carte, mais le bouton unique du pied de page.
