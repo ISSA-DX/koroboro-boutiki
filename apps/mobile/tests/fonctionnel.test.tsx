@@ -1213,8 +1213,13 @@ describe('v0.5.0 : parcours guidé boutiquier → commande → prise en compte a
     rendreEcran((m) => <AccueilBoutiquier magasin={m} nav={navFictive} />);
     const texte = document.body.textContent ?? '';
     expect(texte).toMatch(/Bonjour, Boutique Exemple #104/);
-    expect(screen.getByLabelText('Jours de stock par type de produit')).toBeTruthy();
-    for (const cat of ['Céréales', 'Huiles', 'Boissons', 'Hygiène']) expect(texte).toContain(cat);
+    // Graphique par produit : stock restant + quantité à commander.
+    const graphe = screen.getByLabelText('Stock restant et quantité à commander, par produit');
+    expect(within(graphe).getByLabelText('2 en stock, 5 à commander')).toBeTruthy(); // Huile Dinor
+    // Graphique « à payer » : Huile Dinor 5 × 18 500 = 92 500 F, et un total.
+    const paye = screen.getByLabelText('Montant à payer par produit');
+    expect(paye.textContent).toContain(fcfa(5 * 18500));
+    expect(paye.textContent).toContain('Total à payer à la livraison');
     const i1 = texte.indexOf('Mon stock aujourd’hui');
     const i2 = texte.indexOf('Préparer ma commande');
     const i3 = texte.indexOf('Suivre ma commande');

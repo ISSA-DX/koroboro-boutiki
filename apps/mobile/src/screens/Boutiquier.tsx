@@ -9,7 +9,6 @@ import {
   aEncaisserEspeces,
   libellePaiement,
   normaliserRecherche,
-  joursDeStock,
   pastilleStock,
   quantiteSuggeree,
 } from '../data/seed';
@@ -17,9 +16,9 @@ import type { Commande, MoyenPaiement, Produit } from '../data/seed';
 import { fcfa } from '../lib/format';
 import { prixPublie, useAdmin } from '../lib/adminStore';
 import type { useMagasin } from '../lib/store';
-import { BandeauExemple, BarreSynchro, CarteProduit, PastilleStock } from '../components/ui';
+import { BandeauExemple, BarreSynchro, CarteProduit } from '../components/ui';
 import { performanceBoutique } from '../data/admin';
-import { GraphiqueStockCategories, SuiviCommande, TitreEtape, stockParCategorie } from '../components/parcours';
+import { GraphiqueAPayer, GraphiqueStockProduits, SuiviCommande, TitreEtape, lignesProduits } from '../components/parcours';
 
 type Magasin = ReturnType<typeof useMagasin>;
 
@@ -125,18 +124,15 @@ export function AccueilBoutiquier({
   const nbOk = niveaux.filter((n) => n === 'ok').length;
   const nbAmbre = niveaux.filter((n) => n === 'ambre').length;
   const nbRouge = niveaux.filter((n) => n === 'rouge').length;
-  const categories = stockParCategorie(magasin.produits, magasin.stockDe);
-  const alertes = magasin.produits
-    .filter((p) => pastilleStock(p, magasin.stockDe(p.id)).niveau !== 'ok')
-    .sort((x, y) => joursDeStock(x, magasin.stockDe(x.id)) - joursDeStock(y, magasin.stockDe(y.id)));
+  const [toutVoir, setToutVoir] = useState(false);
 
   // Étape 2 — commande suggérée (couverture 7 jours, EXEMPLE)
   const prixDe = (p: Produit): number =>
     magasin.etat.donneesServeur?.prix.find((x) => x.id === p.id)?.prixVente ?? prixPublie(p.id, admin.etat).vente;
+  const lignes = lignesProduits(magasin.produits, magasin.stockDe, quantiteSuggeree, prixDe);
   const suggestion = magasin.produits
     .map((p) => ({ p, q: quantiteSuggeree(p, magasin.stockDe(p.id)) }))
     .filter((l) => l.q > 0);
-  const totalSuggestion = suggestion.reduce((t, l) => t + l.q * prixDe(l.p), 0);
   const articlesPanier = Object.values(magasin.etat.panier).reduce((t, q) => t + q, 0);
 
   function preparerCommande() {
@@ -203,20 +199,11 @@ export function AccueilBoutiquier({
           <div className="resume-ambre"><strong>{nbAmbre}</strong><span>À surveiller</span></div>
           <div className="resume-rouge"><strong>{nbRouge}</strong><span>Urgent</span></div>
         </div>
-        <GraphiqueStockCategories lignes={categories} />
-        {alertes.length > 0 && (
-          <>
-            <h3>Ce qui manque le plus</h3>
-            <ul className="liste-simple">
-              {alertes.slice(0, 4).map((p) => (
-                <li key={p.id} className="ligne-stock">
-                  <img src={p.image} alt="" loading="lazy" />
-                  <span className="nom">{p.nom} — {magasin.stockDe(p.id)}</span>
-                  <PastilleStock produit={p} stock={magasin.stockDe(p.id)} />
-                </li>
-              ))}
-            </ul>
-          </>
+        <GraphiqueStockProduits lignes={lignes} limite={toutVoir ? undefined : 8} />
+        {lignes.length > 8 && (
+          <button type="button" className="btn btn-secondaire btn-petit lien-tout-voir" onClick={() => setToutVoir((v) => !v)} aria-expanded={toutVoir}>
+            {toutVoir ? 'Voir seulement les plus urgents' : `Voir les ${lignes.length} produits`}
+          </button>
         )}
         <button type="button" className="btn btn-secondaire" onClick={() => nav.aller({ vue: 'inventaire' })}>
           Mon inventaire — stock, ventes du jour, comptage
@@ -231,13 +218,10 @@ export function AccueilBoutiquier({
         ) : (
           <>
             <p>
-              Il vous faut <strong>{suggestion.length} produit(s)</strong> pour {REGLES.couvertureJours} jours, environ{' '}
-              <strong>{fcfa(totalSuggestion)}</strong> (prix de la liste en vigueur, EXEMPLE).
+              Il vous faut <strong>{suggestion.length} produit(s)</strong> pour tenir {REGLES.couvertureJours} jours. Voici
+              ce que chacun coûte (prix de la liste en vigueur, EXEMPLE) :
             </p>
-            <p className="etiquette">
-              {suggestion.slice(0, 4).map((l) => `${l.q} × ${l.p.nom}`).join(' · ')}
-              {suggestion.length > 4 ? ` · et ${suggestion.length - 4} autre(s)` : ''}
-            </p>
+            <GraphiqueAPayer lignes={lignes} fcfa={fcfa} />
           </>
         )}
         <button type="button" className="btn btn-primaire" onClick={suggestion.length > 0 ? preparerCommande : () => nav.allerOnglet('catalogue')}>

@@ -643,8 +643,8 @@ Un compte boutiquier est rattaché à **une** boutique et n'ouvre que celle-ci ;
 L'accueil du boutiquier suit un ordre logique, une étape après l'autre :
 
 1. **Présentation** : boutique, gérant, quartier, niveau (Membre, EXEMPLE), 3 chiffres (produits suivis, commandes en cours, jour de livraison) et la consigne de la semaine en une phrase.
-2. **Étape 1 — Mon stock aujourd'hui** : 3 compteurs (En stock / À surveiller / Urgent), graphique en barres des jours de stock par type de produit (le produit le plus faible compte, repère à 7 jours), puis les 4 produits qui manquent le plus. Le mot écrit accompagne toujours la couleur.
-3. **Étape 2 — Préparer ma commande** : quantités nécessaires pour 7 jours et montant estimé ; « Préparer ma commande » remplit le panier et ouvre le catalogue, où le boutiquier vérifie puis envoie.
+2. **Étape 1 — Mon stock aujourd'hui** : 3 compteurs (En stock / À surveiller / Urgent), puis un graphique en barres **par produit** : partie pleine = stock restant, partie hachurée = quantité à commander, barre entière = objectif de 7 jours (8 produits les plus urgents, « Voir les 16 produits » pour le reste). Un produit non commandable garde son vide en gris. Le mot écrit accompagne toujours la couleur.
+3. **Étape 2 — Préparer ma commande** : graphique en barres du **montant à payer par produit** (FCFA, échelle commune, quantité × prix) et le total à payer à la livraison ; « Préparer ma commande » remplit le panier et ouvre le catalogue, où le boutiquier vérifie puis envoie.
 4. **Étape 3 — Suivre ma commande** : frise Envoyée → Reçue par Koroboro → En route → Livrée.
 
 **Côté admin** : carte « Nouvelles commandes reçues » en tête du tableau de bord ; « Prendre acte » passe la commande en « Confirmée », et le boutiquier voit « Reçue par Koroboro ».
