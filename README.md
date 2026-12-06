@@ -10,8 +10,8 @@ espèces ou en mobile money).
 Voir `DECISIONS.md` pour les décisions du projet (dont le contournement de la
 règle J+90 décidé par Issa le 2026-12-05, et D16 phase finale).
 
-Version : **0.4.2** (mobile `package.json`, `android/app/build.gradle`
-`versionName "0.4.2"`, `versionCode 5`, `applicationId com.koroboro.boutiki`).
+Version : **0.4.3** (mobile `package.json`, `android/app/build.gradle`
+`versionName "0.4.3"`, `versionCode 6`, `applicationId com.koroboro.boutiki`).
 
 ## Nouveautés 0.3.0 (2026-12-05, retour du test d'Issa sur la 0.2.0)
 
@@ -103,6 +103,14 @@ Version : **0.4.2** (mobile `package.json`, `android/app/build.gradle`
   nouveaux − 1 retiré du test d'en-tête, qui ne couvre plus l'admin
   sur le tableau de bord) ; builds 0 erreur. Détail : `DECISIONS.md`
   D22.
+
+## Nouveautés 0.4.3 (2026-12-06, refonte design de l'espace admin)
+
+- **Espace admin au niveau pro** : l'espace admin ressemble désormais à un vrai outil de gestion, présentable à un homme d'affaires — fond papier chaud, chaque écran s'ouvre sur un bandeau héro vert profond à liseré or avec le sur-titre « ESPACE ADMIN » et un décor bogolan discret, cartes blanches à ombre douce, KPI en cartes à liseré or, lignes aérées. Identité conservée : vert profond `#14532d`, or `#f59e0b`, logo officiel inchangé.
+- **Design seulement, rien ne change côté fonctionnel** : aucun texte, aucune donnée, aucune action, aucun flux modifié — « Commandes par boutique » par boutique conservée, un seul bouton « Se déconnecter » (gros bouton rouge du pied de page), démo hors ligne inchangée. `AdminCatalogue.tsx` et `App.tsx` ne sont pas touchés. Détail : `DECISIONS.md` D30.
+- **Toutes les plateformes** : le code est web partagé (React + Vite + Capacitor) — la même build sert Android et iOS (`npx cap sync` vérifié des deux côtés). Pas de version web iPhone (refusée par Issa). Connexion admin et tous les flux vérifiés à 360 px sur navigateur réel (login admin, prise en compte, ajout de produit, allocation, déconnexion + reconnexion).
+- **Tests** : mobile 79/79, build web 0 erreur. Serveur non modifié par cette version (tests serveur non relancés ici, base PostgreSQL locale indisponible au moment de la vérification).
+- **APK** : le build APK est bloqué dans la machine de développement (Gradle : « Could not receive a message from the daemon ») — la release `v0.4.3-android` attend un build réalisé ailleurs.
 
 ## Nouveautés 0.4.2 (2026-12-06, fusion de la PR #1 de Claude)
 

@@ -741,3 +741,69 @@ explicite d'Issa de fusionner et tester le code sur la machine.
   « Commandes par boutique » présent, « Choisissez votre boutique » 0
   occurrence.
 - **Version** : 0.4.2, versionCode 5. Tag de release : `v0.4.2-android`.
+
+## D30 — Espace admin : refonte design pro (2026-12-06, demande d'Issa)
+
+Demande d'Issa : l'espace admin doit ressembler à un vrai outil de gestion,
+présentable à un homme d'affaires malien — « très parfait et créatif », pas
+amateur. Refonte visuelle uniquement (design, pas de fonctionnel), sur
+toutes les plateformes : le code est web partagé (React + Vite + Capacitor),
+la même build sert Android et iOS (`npx cap sync`) — pas de version web
+iPhone, refusée par Issa (D20).
+
+- **Numérotation** : cette entrée est D30 parce que la PR #2 (phase 2,
+  modification complète + retrait des produits, branche
+  `phase2/produits-modifier-retirer`, tête `9d2e82f`) prendra D29 à sa
+  fusion — son entrée « D26 — Phase 2 » doit être renumérotée D29 (voir
+  rapport de vérification PR #2 du 2026-12-06). Ordre décidé par Issa le
+  2026-12-06 : « On attend le redesign, on rebase après » — le design
+  part d'abord (sur main 0.4.2), la PR #2 est rebasée une fois sur
+  l'admin redesigné, après que le design a atterri. Ne pas fusionner ni
+  rebaser la PR #2 avant.
+- **Ce qui change (visuel seulement)** : fond papier chaud `#f7f5f0` sur
+  les écrans admin ; chaque titre d'écran devient un bandeau héro vert
+  profond dégradé, liseré or, sur-titre « ESPACE ADMIN » (en CSS `::before`,
+  aucun texte ajouté au DOM) et décor bogolan discret en filigrane ;
+  cartes blanches à ombre douce, liseré vert, liseré or sur les cartes
+  prioritaires (« À traiter aujourd'hui », « Commandes par boutique »,
+  santé du stock) ; titres de section avec pastille or ; KPI en cartes à
+  liseré or, libellé en petites capitales, valeur 30 px ; lignes
+  « Commandes par boutique » aérées, total réseau en fond vert clair ;
+  lignes de stock à vignettes 48 px ; boutons secondaires blancs à
+  bordure verte. Identité conservée : vert profond `#14532d`, or `#f59e0b`,
+  logo officiel inchangé.
+- **Implémentation** : tout le visuel est scopé sous `.espace-admin`
+  (racine de chaque écran admin) dans `apps/mobile/src/theme.css` (section
+  « Espace admin — design pro ») ; `apps/mobile/src/screens/Admin.tsx` ne
+  reçoit que des ajouts de noms de classe (18 remplacements, vérifiés un
+  par un) ; `AdminCatalogue.tsx` n'est pas touché ; `App.tsx` (en-tête,
+  pied de page, déconnexion) n'est pas touché. Les styles en ligne du
+  composant `Kpi` et des blocs « Stock en temps réel » sont déplacés en
+  classes CSS, valeurs identiques.
+- **Garanties** : aucun texte, aucune donnée, aucune action, aucun flux
+  modifié ; « Commandes par boutique » par boutique conservée, aucun
+  retour du total global « Commandes du jour » ; exactement UN bouton
+  « Se déconnecter » (gros bouton rouge du pied de page, tous rôles) ;
+  démo hors ligne inchangée (aucune URL serveur, paiements simulés,
+  WhatsApp en liens wa.me). Tests : mobile 79/79, serveur 40/40.
+- **Plateformes (connexion + fonctionnement)** : la connexion admin
+  (e-mail seul `admin@koroboro.example`, code 1234, session 7 jours en
+  `localStorage`) et tous les flux admin (tableau de bord, « Prendre
+  acte », catalogue et ajout de produit, allocations, déconnexion unique)
+  sont du code web partagé, sans appel natif — la même build `dist/`
+  est copiée par `cap sync` dans Android et iOS (vérifié : le CSS
+  compilé contient 29 occurrences de `espace-admin` des deux côtés).
+  Vérification navigateur réel à 360 px (login admin, prise en compte,
+  ajout de produit, allocation, déconnexion + reconnexion) : voir le
+  rapport de contrôle visuel dans `koroboro-boutiki-admin-design/
+  visual-check/` (32 captures ; 2 défauts trouvés et corrigés :
+  débordement Finances J+90 — `flex-wrap` des lignes admin ;
+  titre héro « Fournisseurs & litiges » — padding droit 76 px ;
+  revérifiés 360 px / 0 débordement dans `visual-check/recheck-fixes/`).
+  iOS : pas de Mac ni de compte Apple Developer — pas de compilation
+  Xcode ni de test sur appareil ; restent impossibles tant que le
+  compte Apple Developer n'existe pas (D20). Police système
+  (San Francisco iOS / Roboto Android), safe-area via
+  `env(safe-area-inset-bottom)`, tap-highlight iOS neutralisé dans
+  l'espace admin.
+- **Version** : 0.4.3, versionCode 6. Tag de release : `v0.4.3-android` (décision d'Issa le 2026-12-06 : le design sort seul en 0.4.3 ; la 0.5.0 combinée PR #2 + design n'est plus d'actualité — la PR #2 sera rebasée après et prendra le numéro suivant).
