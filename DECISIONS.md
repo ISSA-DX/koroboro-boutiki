@@ -700,8 +700,49 @@ Onglet admin « Produits » (ex-« Prix ») : bouton **« + Ajouter un produit �
 ## D27 — « Se déconnecter » en bas de chaque page (2026-12-06, demande d'Issa, PR #1)
 
 « Se déconnecter » quitte l'en-tête et passe **en bas de chaque page**, juste au-dessus de la barre de navigation, une seule fois et pour tous les rôles. L'en-tête ne garde que le logo et le nom. Le bouton reprend le style de D22 (gros bouton rouge, 56 dp, un appui, hors ligne) et remplace le bouton du bas propre au tableau de bord admin : un seul « Se déconnecter » par écran, partout — le tableau de bord admin n'a donc ni bouton en haut, ni bouton propre en bas de sa carte, mais le bouton unique du pied de page.
+## D28 — Version 0.4.2 : fusion finale de la PR #1 (2026-12-06)
 
-## D28 — Phase 2 : modifier toute la fiche d'un produit, le retirer, le remettre (2026-12-06, demande d'Issa, PR #2)
+Fusion locale de la PR #1 (branche `design/structure-et-doublons`, tête
+gelée `e14356d`, 10 commits) dans `main` 0.4.1, avec l'autorisation
+explicite d'Issa de fusionner et tester le code sur la machine.
+
+- **Conflits résolus (4)** : `DECISIONS.md`, `App.tsx`, `Admin.tsx`,
+  `fonctionnel.test.tsx`. `App.tsx` : l'en-tête ne porte plus aucun
+  bouton (côté PR) ; `Admin.tsx` : la prise en compte `prendreActe`
+  (côté PR) rejoint le code 0.4.1, carte « Commandes par boutique »
+  conservée ; `DECISIONS.md` : D22 (0.4.1) conservée, entrées PR
+  renumérotées D23–D27 (le second « D25 » de la PR, sur l'ajout de
+  produits, devient D26, et la déconnexion en bas de page devient D27),
+  la mention « un seul bouton dans l'en-tête » de la D23 initiale étant
+  corrigée pour le comportement réel fusionné ; tests : le test
+  d'en-tête prend la version PR (4 rôles, nom générique), le
+  comportement fusionné étant couvert par le test v0.5.0 (un seul
+  bouton, en bas, dans le pied de page).
+- **Déconnexion** : un seul « Se déconnecter » par écran, en bas de
+  page (pied de page de `App.tsx`, gros bouton rouge 56 dp), pour tous
+  les rôles — le tableau de bord admin n'a donc ni bouton en haut, ni
+  bouton propre en bas de sa carte. Vérifié : aucun écran ne montre
+  deux boutons, aucun n'en montre zéro.
+- **Contenu fusionné** : accès boutiquier cloisonné (D24), parcours
+  guidé + graphiques par produit (D25), ajout de produits par l'admin
+  (D26), statut `en_attente` + prise en compte (D25), nettoyage des
+  accueils et « À traiter » (D23), déconnexion en bas (D27).
+- **Migrations** : `20261206120000` (valeur `EN_ATTENTE`), `20261206120100`
+  (défaut `EN_ATTENTE`), `20261206130000` (colonnes `Produit.boutiques`,
+  `Produit.ventesSemaine`) — additives, existants inchangés. Sur un
+  serveur hébergé, appliquer après la fusion :
+  `npx prisma migrate deploy`. Aucun serveur hébergé pour l'instant ;
+  la démo hors ligne (APK) n'est pas concernée.
+- **Vérification** : mobile `npm run build` 0 erreur, `npm test` 79/79 ;
+  serveur `npm run build` 0 erreur, `npm test` 40/40 (Postgres local ;
+  rôle `koroboro` / base `koroboro_dev` recréés dans la VM, mot de passe
+  `koroboro`, `DATABASE_URL` locale mise en forme canonique sans
+  guillemets). Grep : « Commandes du jour » 0 occurrence,
+  « Commandes par boutique » présent, « Choisissez votre boutique » 0
+  occurrence.
+- **Version** : 0.4.2, versionCode 5. Tag de release : `v0.4.2-android`.
+
+## D29 — Phase 2 : modifier toute la fiche d'un produit, le retirer, le remettre (2026-12-06, demande d'Issa, PR #2)
 
 Dans l'onglet admin « Produits », chaque produit ouvert propose maintenant, en plus des prix et de la rupture :
 
@@ -711,3 +752,69 @@ Dans l'onglet admin « Produits », chaque produit ouvert propose maintenant, en
 - **Serveur** : `PATCH /api/produits/:id` et `POST /api/produits/:id/retrait` (`{ retire: false }` pour remettre), mêmes actions en synchro ; admin seul (403 sinon). Retrait = `actif = false`, rien n'est effacé ; un produit retiré n'est plus servi (`/api/produits`, `/api/prix`, `/api/sync/pull`, inventaire) ni commandable (409).
 - **Limite connue** : un autre téléphone admin ne reçoit pas encore les modifications ni les retraits faits ailleurs (le tirage n'ajoute que les produits nouveaux).
 - **Tests** : serveur 42/42, mobile 85/85 (après fusion de main).
+
+## D30 — Espace admin : refonte design pro (2026-12-06, demande d'Issa)
+
+Demande d'Issa : l'espace admin doit ressembler à un vrai outil de gestion,
+présentable à un homme d'affaires malien — « très parfait et créatif », pas
+amateur. Refonte visuelle uniquement (design, pas de fonctionnel), sur
+toutes les plateformes : le code est web partagé (React + Vite + Capacitor),
+la même build sert Android et iOS (`npx cap sync`) — pas de version web
+iPhone, refusée par Issa (D20).
+
+- **Numérotation** : cette entrée est D30 parce que la PR #2 (phase 2,
+  modification complète + retrait des produits, branche
+  `phase2/produits-modifier-retirer`, tête `9d2e82f`) prendra D29 à sa
+  fusion — son entrée « D26 — Phase 2 » doit être renumérotée D29 (voir
+  rapport de vérification PR #2 du 2026-12-06). Ordre décidé par Issa le
+  2026-12-06 : « On attend le redesign, on rebase après » — le design
+  part d'abord (sur main 0.4.2), la PR #2 est rebasée une fois sur
+  l'admin redesigné, après que le design a atterri. Ne pas fusionner ni
+  rebaser la PR #2 avant.
+- **Ce qui change (visuel seulement)** : fond papier chaud `#f7f5f0` sur
+  les écrans admin ; chaque titre d'écran devient un bandeau héro vert
+  profond dégradé, liseré or, sur-titre « ESPACE ADMIN » (en CSS `::before`,
+  aucun texte ajouté au DOM) et décor bogolan discret en filigrane ;
+  cartes blanches à ombre douce, liseré vert, liseré or sur les cartes
+  prioritaires (« À traiter aujourd'hui », « Commandes par boutique »,
+  santé du stock) ; titres de section avec pastille or ; KPI en cartes à
+  liseré or, libellé en petites capitales, valeur 30 px ; lignes
+  « Commandes par boutique » aérées, total réseau en fond vert clair ;
+  lignes de stock à vignettes 48 px ; boutons secondaires blancs à
+  bordure verte. Identité conservée : vert profond `#14532d`, or `#f59e0b`,
+  logo officiel inchangé.
+- **Implémentation** : tout le visuel est scopé sous `.espace-admin`
+  (racine de chaque écran admin) dans `apps/mobile/src/theme.css` (section
+  « Espace admin — design pro ») ; `apps/mobile/src/screens/Admin.tsx` ne
+  reçoit que des ajouts de noms de classe (18 remplacements, vérifiés un
+  par un) ; `AdminCatalogue.tsx` n'est pas touché ; `App.tsx` (en-tête,
+  pied de page, déconnexion) n'est pas touché. Les styles en ligne du
+  composant `Kpi` et des blocs « Stock en temps réel » sont déplacés en
+  classes CSS, valeurs identiques.
+- **Garanties** : aucun texte, aucune donnée, aucune action, aucun flux
+  modifié ; « Commandes par boutique » par boutique conservée, aucun
+  retour du total global « Commandes du jour » ; exactement UN bouton
+  « Se déconnecter » (gros bouton rouge du pied de page, tous rôles) ;
+  démo hors ligne inchangée (aucune URL serveur, paiements simulés,
+  WhatsApp en liens wa.me). Tests : mobile 79/79, serveur 40/40.
+- **Plateformes (connexion + fonctionnement)** : la connexion admin
+  (e-mail seul `admin@koroboro.example`, code 1234, session 7 jours en
+  `localStorage`) et tous les flux admin (tableau de bord, « Prendre
+  acte », catalogue et ajout de produit, allocations, déconnexion unique)
+  sont du code web partagé, sans appel natif — la même build `dist/`
+  est copiée par `cap sync` dans Android et iOS (vérifié : le CSS
+  compilé contient 29 occurrences de `espace-admin` des deux côtés).
+  Vérification navigateur réel à 360 px (login admin, prise en compte,
+  ajout de produit, allocation, déconnexion + reconnexion) : voir le
+  rapport de contrôle visuel dans `koroboro-boutiki-admin-design/
+  visual-check/` (32 captures ; 2 défauts trouvés et corrigés :
+  débordement Finances J+90 — `flex-wrap` des lignes admin ;
+  titre héro « Fournisseurs & litiges » — padding droit 76 px ;
+  revérifiés 360 px / 0 débordement dans `visual-check/recheck-fixes/`).
+  iOS : pas de Mac ni de compte Apple Developer — pas de compilation
+  Xcode ni de test sur appareil ; restent impossibles tant que le
+  compte Apple Developer n'existe pas (D20). Police système
+  (San Francisco iOS / Roboto Android), safe-area via
+  `env(safe-area-inset-bottom)`, tap-highlight iOS neutralisé dans
+  l'espace admin.
+- **Version** : 0.4.3, versionCode 6. Tag de release : `v0.4.3-android` (décision d'Issa le 2026-12-06 : le design sort seul en 0.4.3 ; la 0.5.0 combinée PR #2 + design n'est plus d'actualité — la PR #2 sera rebasée après et prendra le numéro suivant).
