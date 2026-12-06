@@ -728,6 +728,64 @@ describe('v0.4.1 : commandes par boutique et un seul bouton de déconnexion admi
   });
 });
 
+describe('v0.4.1 : commandes par boutique et un seul bouton de déconnexion admin', () => {
+  test('tableau de bord : les commandes sont détaillées par boutique, pas un seul total global', () => {
+    rendreEcran((m) => <AccueilAdmin magasin={m} />);
+    // L'ancien indicateur global ambigu a disparu.
+    expect(screen.queryByText('Commandes du jour')).toBeNull();
+    // La nouvelle carte par boutique existe.
+    const carte = screen.getByText('Commandes par boutique').closest('.carte')!;
+    // Chaque boutique a sa propre ligne, avec ses propres chiffres
+    // (graine fusionnée : B104 2 en cours / 1 livrée, B105 1 / 0,
+    // B106 0 / 0, B109 1 / 1, B112 1 / 0).
+    const lignes = Array.from(carte.querySelectorAll('.ligne'));
+    const ligneDe = (nom: string) => lignes.find((l) => l.textContent?.includes(nom));
+    expect(ligneDe('Boutique Exemple #104')?.textContent).toContain('2 en cours');
+    expect(ligneDe('Boutique Exemple #104')?.textContent).toContain('1 livrée(s)');
+    expect(ligneDe('Boutique Exemple #105')?.textContent).toContain('1 en cours');
+    expect(ligneDe('Boutique Exemple #105')?.textContent).toContain('0 livrée(s)');
+    expect(ligneDe('Boutique Exemple #106')?.textContent).toContain('0 en cours');
+    expect(ligneDe('Boutique Exemple #106')?.textContent).toContain('0 livrée(s)');
+    expect(ligneDe('Boutique Exemple #109')?.textContent).toContain('1 en cours');
+    expect(ligneDe('Boutique Exemple #109')?.textContent).toContain('1 livrée(s)');
+    expect(ligneDe('Boutique Exemple #112')?.textContent).toContain('1 en cours');
+    expect(ligneDe('Boutique Exemple #112')?.textContent).toContain('0 livrée(s)');
+    // Le seul total qui reste est étiqueté explicitement comme total réseau.
+    expect(carte.textContent).toContain('Total réseau (toutes boutiques)');
+    expect(carte.textContent).toContain('7 commande(s)');
+    expect(carte.textContent).toContain('2 en attente de validation');
+    // Les chiffres viennent du même helper que les cartes boutiques :
+    // B104 a les mêmes nombres ici et sur sa carte.
+    const perf = performanceBoutique('B104', {
+      commandes: magasinCourant!.etat.commandes,
+      stocksB104: magasinCourant!.etat.stocks,
+      creditsB104: magasinCourant!.etat.credits,
+    });
+    expect(`${perf.commandesEnCours} en cours · ${perf.commandesLivrees} livrée(s)`).toBe('2 en cours · 1 livrée(s)');
+  });
+
+  test('admin : le tableau de bord n’a plus qu’un seul bouton « Se déconnecter » (celui du bas)', () => {
+    connecterRole('admin');
+    render(<App />);
+    expect(screen.getByText('Tableau de bord')).toBeTruthy();
+    const boutons = screen.getAllByRole('button', { name: 'Se déconnecter' });
+    expect(boutons).toHaveLength(1);
+    fireEvent.click(boutons[0]);
+    expect(screen.getByText('Connexion')).toBeTruthy();
+  });
+
+  test('admin : les autres écrans gardent le bouton « Se déconnecter » de l’en-tête', () => {
+    connecterRole('admin');
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Commandes' }));
+    expect(screen.getByRole('heading', { name: 'Commandes' })).toBeTruthy();
+    const boutons = screen.getAllByRole('button', { name: 'Se déconnecter' });
+    expect(boutons).toHaveLength(1);
+    fireEvent.click(boutons[0]);
+    expect(screen.getByText('Connexion')).toBeTruthy();
+  });
+});
+
 describe('v0.3.0 : tableau de bord admin par boutique', () => {
   test('chaque boutique apparaît avec son stock et une pastille (B104 et B109)', () => {
     rendreEcran((m) => <BoutiquesAdmin magasin={m} />);

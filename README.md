@@ -10,8 +10,8 @@ espèces ou en mobile money).
 Voir `DECISIONS.md` pour les décisions du projet (dont le contournement de la
 règle J+90 décidé par Issa le 2026-12-05, et D16 phase finale).
 
-Version : **0.4.0** (mobile `package.json`, `android/app/build.gradle`
-`versionName "0.4.0"`, `versionCode 3`, `applicationId com.koroboro.boutiki`).
+Version : **0.4.1** (mobile `package.json`, `android/app/build.gradle`
+`versionName "0.4.1"`, `versionCode 4`, `applicationId com.koroboro.boutiki`).
 
 ## Nouveautés 0.3.0 (2026-12-05, retour du test d'Issa sur la 0.2.0)
 
@@ -82,6 +82,27 @@ Version : **0.4.0** (mobile `package.json`, `android/app/build.gradle`
 - **Tests** : serveur 35/35, mobile 62/62 ; builds 0 erreur ;
   contrôle visuel à 360 px des écrans de connexion (12/12) et de
   l'inventaire + tableau de bord temps réel (12/12).
+
+## Nouveautés 0.4.1 (2026-12-06, retour du test d'Issa sur la 0.4.0)
+
+- **Commandes par boutique (admin)** : le nombre de commandes affiché
+  sur le tableau de bord n'est plus un seul total global (« Commandes
+  du jour », supprimé) : une nouvelle carte « Commandes par boutique »
+  donne, pour chaque boutique, ses propres chiffres (« X en cours ·
+  Y livrée(s) »), calculés avec le même helper partagé
+  `performanceBoutique` que les cartes boutiques et que
+  « Mes performances » du boutiquier — les trois écrans montrent les
+  mêmes nombres. Le seul total qui reste est étiqueté explicitement
+  « Total réseau (toutes boutiques) », sous le détail par boutique.
+- **Déconnexion admin** : sur le tableau de bord admin, il n'y a plus
+  qu'un seul bouton « Se déconnecter » — le gros bouton rouge en bas
+  de la page (56 dp, un appui, hors ligne). Le bouton de l'en-tête est
+  supprimé sur cet écran uniquement ; les autres rôles et les autres
+  écrans admin gardent le bouton d'en-tête, inchangés.
+- **Tests** : serveur 35/35 (inchangé), mobile 64/64 (62 avant + 3
+  nouveaux − 1 retiré du test d'en-tête, qui ne couvre plus l'admin
+  sur le tableau de bord) ; builds 0 erreur. Détail : `DECISIONS.md`
+  D22.
 
 ## Arborescence
 
@@ -415,7 +436,7 @@ inconnue, rôle non autorisé…). Protocole complet : `docs/SYNC.md`.
   + 7 tests v0.4.0 (daily_sale création + idempotence + stock
   insuffisant, stock_count avec/sans écart, stock_adjust CASSE ± motif
   + rôles refusés, inventaire par boutique et global, pull inventaire).
-- **Mobile : 62/62** (`apps/mobile/tests/fonctionnel.test.tsx`, vitest +
+- **Mobile : 64/64** (`apps/mobile/tests/fonctionnel.test.tsx`, vitest +
   jsdom) — cycle 7 étapes, pastilles de stock, quantité suggérée 7 jours,
   paiement respecté, plafond crédit 350 000 FCFA, prix publiés, catalogue
   sur prix serveur, unicité des IDs (compteur 150, anti-collision),
@@ -423,7 +444,11 @@ inconnue, rôle non autorisé…). Protocole complet : `docs/SYNC.md`.
   ChoixPaiement 409, **panier vidé après commande** et **commande en cours
   = la plus récente**, + 18 tests v0.4.0 (vente du jour + charge
   daily_sale, refus de sur-vente, comptage + écart, ajustement casse ±
-  motif, écran inventaire, tableau de bord temps réel, pull inventaire).
+  motif, écran inventaire, tableau de bord temps réel, pull inventaire),
+  + 3 tests v0.4.1 (commandes par boutique, un seul bouton de
+  déconnexion sur le tableau de bord admin, en-tête conservé sur les
+  autres écrans admin) et −1 (le test d'en-tête ne couvre plus l'admin
+  sur le tableau de bord).
 - **Vérification visuelle** : 12 captures à 360 px (connexion, accueil,
   catalogue haut/bas, panier, confirmation B09, commandes, accueil après
   commande, catalogue après commande, stock, admin accueil/prix) +
@@ -455,10 +480,10 @@ comme pour Yobou). Étapes :
 1. Créer le dépôt GitHub (ex. `ISSA-DX/koroboro-boutiki`) et pousser ce
    projet (il n'est pas encore un dépôt git, pas de remote).
 2. Déclencher le workflow manuellement (onglet Actions → « Build APK Android
-   (debug) » → Run workflow) ou pousser un tag `v*` (ex. `v0.4.0-android`).
+   (debug) » → Run workflow) ou pousser un tag `v*` (ex. `v0.4.1-android`).
 3. Télécharger l'artefact `koroboro-boutiki-debug-apk` (`app-debug.apk`).
 4. Vérifier l'APK comme pour Yobou avant de l'envoyer : package
-   `com.koroboro.boutiki`, `versionCode 3`, `versionName 0.4.0`, taille,
+   `com.koroboro.boutiki`, `versionCode 4`, `versionName 0.4.1`, taille,
    SHA-256, et icône launcher = logo KB (comparer aux fichiers de
    `~/workspace/koroboro-logo-delivery/`).
 
