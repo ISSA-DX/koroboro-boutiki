@@ -10,8 +10,8 @@ espèces ou en mobile money).
 Voir `DECISIONS.md` pour les décisions du projet (dont le contournement de la
 règle J+90 décidé par Issa le 2026-12-05, et D16 phase finale).
 
-Version : **0.4.1** (mobile `package.json`, `android/app/build.gradle`
-`versionName "0.4.1"`, `versionCode 4`, `applicationId com.koroboro.boutiki`).
+Version : **0.4.2** (mobile `package.json`, `android/app/build.gradle`
+`versionName "0.4.2"`, `versionCode 5`, `applicationId com.koroboro.boutiki`).
 
 ## Nouveautés 0.3.0 (2026-12-05, retour du test d'Issa sur la 0.2.0)
 
@@ -103,6 +103,53 @@ Version : **0.4.1** (mobile `package.json`, `android/app/build.gradle`
   nouveaux − 1 retiré du test d'en-tête, qui ne couvre plus l'admin
   sur le tableau de bord) ; builds 0 erreur. Détail : `DECISIONS.md`
   D22.
+
+## Nouveautés 0.4.2 (2026-12-06, fusion de la PR #1 de Claude)
+
+- **Accès boutiquier cloisonné** : après la connexion, le boutiquier
+  n'a plus le choix entre toutes les boutiques — l'écran
+  « Choisissez votre boutique » est supprimé et la connexion ouvre
+  directement sa propre boutique ; un compte sans boutique voit une
+  erreur et n'entre pas. Côté serveur, un boutiquier sans boutique
+  n'obtient pas de session et est refusé sur toute l'API, et `/api/sync`
+  limite ses commandes, son crédit, son stock et ses réceptions à sa
+  boutique. Seul l'admin voit tout le réseau.
+- **Accueil boutiquier en parcours guidé** : présentation de la boutique
+  et de sa semaine, puis étape 1 « Mon stock aujourd'hui » (compteurs
+  et graphique en barres par produit : stock restant, quantité à
+  commander, objectif 7 jours), étape 2 « Préparer ma commande »
+  (montant à payer par produit en FCFA et total à la livraison, panier
+  pré-rempli), étape 3 « Suivre ma commande » (frise Envoyée → Reçue
+  par Koroboro → En route → Livrée).
+- **Commande « en attente » et prise en compte admin** : une commande
+  envoyée est désormais `en_attente` ; l'admin la voit dans « Nouvelles
+  commandes reçues » et « Prendre acte » la passe en « Confirmée »,
+  ce que le boutiquier voit (« Reçue par Koroboro »).
+- **L'admin ajoute des produits depuis l'interface** : onglet
+  « Produits » (ex-« Prix »), bouton « + Ajouter un produit » —
+  nom, type, formats, prix de vente et d'achat (marge affichée),
+  ventes estimées par semaine, photo, et « visible par » toutes les
+  boutiques ou une sélection. Le produit rejoint aussitôt le catalogue
+  des boutiques concernées (pastille « Nouveau — pas encore en stock »).
+  Pour l'instant, après création, seuls le prix et la rupture se
+  modifient ; la modification complète et le retrait viendront après
+  (phase 2 de Claude, nouvelle branche).
+- **Déconnexion en bas de chaque page** : « Se déconnecter » quitte
+  l'en-tête et passe en bas de chaque page, une seule fois, pour tous
+  les rôles — gros bouton rouge (56 dp, un appui, hors ligne). Le
+  tableau de bord admin n'a donc ni bouton en haut, ni bouton propre
+  en bas de sa carte, mais le bouton unique du pied de page. La carte
+  « Commandes par boutique » de la 0.4.1 est conservée, et
+  « Commandes du jour » reste supprimé.
+- **Migrations** : 3 nouvelles migrations Prisma (`20261206120000` et
+  `20261206120100` : statut `EN_ATTENTE` des commandes ;
+  `20261206130000` : colonnes `Produit.boutiques` et
+  `Produit.ventesSemaine`), additives et sûres. Sur un serveur hébergé,
+  les appliquer après la fusion avec `npx prisma migrate deploy`
+  (aucun serveur hébergé pour l'instant ; la démo hors ligne n'est
+  pas concernée).
+- **Tests** : serveur 40/40, mobile 79/79 ; builds 0 erreur. Détail :
+  `DECISIONS.md` D23–D28.
 
 ## Arborescence
 
@@ -480,10 +527,10 @@ comme pour Yobou). Étapes :
 1. Créer le dépôt GitHub (ex. `ISSA-DX/koroboro-boutiki`) et pousser ce
    projet (il n'est pas encore un dépôt git, pas de remote).
 2. Déclencher le workflow manuellement (onglet Actions → « Build APK Android
-   (debug) » → Run workflow) ou pousser un tag `v*` (ex. `v0.4.1-android`).
+   (debug) » → Run workflow) ou pousser un tag `v*` (ex. `v0.4.2-android`).
 3. Télécharger l'artefact `koroboro-boutiki-debug-apk` (`app-debug.apk`).
 4. Vérifier l'APK comme pour Yobou avant de l'envoyer : package
-   `com.koroboro.boutiki`, `versionCode 4`, `versionName 0.4.1`, taille,
+   `com.koroboro.boutiki`, `versionCode 5`, `versionName 0.4.2`, taille,
    SHA-256, et icône launcher = logo KB (comparer aux fichiers de
    `~/workspace/koroboro-logo-delivery/`).
 

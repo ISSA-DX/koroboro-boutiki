@@ -700,3 +700,44 @@ Onglet admin « Produits » (ex-« Prix ») : bouton **« + Ajouter un produit �
 ## D27 — « Se déconnecter » en bas de chaque page (2026-12-06, demande d'Issa, PR #1)
 
 « Se déconnecter » quitte l'en-tête et passe **en bas de chaque page**, juste au-dessus de la barre de navigation, une seule fois et pour tous les rôles. L'en-tête ne garde que le logo et le nom. Le bouton reprend le style de D22 (gros bouton rouge, 56 dp, un appui, hors ligne) et remplace le bouton du bas propre au tableau de bord admin : un seul « Se déconnecter » par écran, partout — le tableau de bord admin n'a donc ni bouton en haut, ni bouton propre en bas de sa carte, mais le bouton unique du pied de page.
+## D28 — Version 0.4.2 : fusion finale de la PR #1 (2026-12-06)
+
+Fusion locale de la PR #1 (branche `design/structure-et-doublons`, tête
+gelée `e14356d`, 10 commits) dans `main` 0.4.1, avec l'autorisation
+explicite d'Issa de fusionner et tester le code sur la machine.
+
+- **Conflits résolus (4)** : `DECISIONS.md`, `App.tsx`, `Admin.tsx`,
+  `fonctionnel.test.tsx`. `App.tsx` : l'en-tête ne porte plus aucun
+  bouton (côté PR) ; `Admin.tsx` : la prise en compte `prendreActe`
+  (côté PR) rejoint le code 0.4.1, carte « Commandes par boutique »
+  conservée ; `DECISIONS.md` : D22 (0.4.1) conservée, entrées PR
+  renumérotées D23–D27 (le second « D25 » de la PR, sur l'ajout de
+  produits, devient D26, et la déconnexion en bas de page devient D27),
+  la mention « un seul bouton dans l'en-tête » de la D23 initiale étant
+  corrigée pour le comportement réel fusionné ; tests : le test
+  d'en-tête prend la version PR (4 rôles, nom générique), le
+  comportement fusionné étant couvert par le test v0.5.0 (un seul
+  bouton, en bas, dans le pied de page).
+- **Déconnexion** : un seul « Se déconnecter » par écran, en bas de
+  page (pied de page de `App.tsx`, gros bouton rouge 56 dp), pour tous
+  les rôles — le tableau de bord admin n'a donc ni bouton en haut, ni
+  bouton propre en bas de sa carte. Vérifié : aucun écran ne montre
+  deux boutons, aucun n'en montre zéro.
+- **Contenu fusionné** : accès boutiquier cloisonné (D24), parcours
+  guidé + graphiques par produit (D25), ajout de produits par l'admin
+  (D26), statut `en_attente` + prise en compte (D25), nettoyage des
+  accueils et « À traiter » (D23), déconnexion en bas (D27).
+- **Migrations** : `20261206120000` (valeur `EN_ATTENTE`), `20261206120100`
+  (défaut `EN_ATTENTE`), `20261206130000` (colonnes `Produit.boutiques`,
+  `Produit.ventesSemaine`) — additives, existants inchangés. Sur un
+  serveur hébergé, appliquer après la fusion :
+  `npx prisma migrate deploy`. Aucun serveur hébergé pour l'instant ;
+  la démo hors ligne (APK) n'est pas concernée.
+- **Vérification** : mobile `npm run build` 0 erreur, `npm test` 79/79 ;
+  serveur `npm run build` 0 erreur, `npm test` 40/40 (Postgres local ;
+  rôle `koroboro` / base `koroboro_dev` recréés dans la VM, mot de passe
+  `koroboro`, `DATABASE_URL` locale mise en forme canonique sans
+  guillemets). Grep : « Commandes du jour » 0 occurrence,
+  « Commandes par boutique » présent, « Choisissez votre boutique » 0
+  occurrence.
+- **Version** : 0.4.2, versionCode 5. Tag de release : `v0.4.2-android`.
