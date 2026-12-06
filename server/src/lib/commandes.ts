@@ -84,6 +84,9 @@ export async function creerCommande(prisma: PrismaClient, donnees: DonneesComman
     }
     // v0.5.0 : un produit réservé à certaines boutiques ne se commande que par elles.
     const produit = await prisma.produit.findUnique({ where: { id: l.produitId } });
+    if (produit && !produit.actif) {
+      throw erreurMetier(409, `Produit ${l.produitId} retiré du catalogue.`);
+    }
     if (produit && !produitVisible(produit, 'BOUTIQUIER', donnees.boutiqueId)) {
       throw erreurMetier(403, `Produit ${l.produitId} non proposé à cette boutique.`);
     }

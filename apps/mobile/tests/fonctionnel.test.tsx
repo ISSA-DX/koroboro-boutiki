@@ -40,7 +40,7 @@ import { TourneeLivreur } from '../src/screens/Livreur';
 import { VisitesAnimateur } from '../src/screens/Animateur';
 import { ChoixPaiement } from '../src/screens/Paiement';
 import { PrixAdmin } from '../src/screens/Admin';
-import { ajouterProduit, chargerCatalogue, estVisible, produitsDeLaBoutique, verifierNouveauProduit } from '../src/lib/catalogue';
+import { PRODUITS_RETIRES, ajouterProduit, chargerCatalogue, estVisible, produitsDeLaBoutique, verifierNouveauProduit } from '../src/lib/catalogue';
 
 const CLE_MAGASIN = 'koroboro-boutiki-v1';
 const CLE_ADMIN = 'koroboro-boutiki-admin-v1';
@@ -1391,5 +1391,73 @@ describe('v0.5.0 — catalogue admin : ajout de produit pour toutes ou certaines
     fireEvent.click(screen.getByRole('button', { name: 'Ajouter au catalogue' }));
     expect(screen.getByRole('alert').textContent).toMatch(/Cochez au moins une boutique/);
     expect(PRODUITS.length).toBe(avant);
+  });
+});
+
+// --- Phase 2 : modifier toute la fiche d'un produit, le retirer, le remettre ---
+
+describe('phase 2 — catalogue admin : modification complète et retrait', () => {
+  afterEach(() => {
+    localStorage.clear();
+    chargerCatalogue();
+  });
+
+  function ouvrirLigne(nom: string) {
+    const entete = screen.getAllByRole('button').find((b) => b.className === 'entete-ligne-catalogue' && b.textContent?.includes(nom));
+    fireEvent.click(entete!);
+  }
+
+  test('l’admin change le nom, le type, le format et les boutiques d’un produit de la graine', () => {
+    rendreEcran((m) => <PrixAdmin magasin={m} />);
+    const riz = PRODUITS.find((p) => p.id === 'P01')!;
+    ouvrirLigne(riz.nom);
+    fireEvent.click(screen.getByRole('button', { name: 'Modifier la fiche' }));
+    fireEvent.change(screen.getByLabelText('Nom du produit'), { target: { value: 'Riz parfumé Exemple 25 kg' } });
+    fireEvent.change(screen.getByLabelText('Vendu en boutique'), { target: { value: 'au kilo' } });
+    fireEvent.change(screen.getByLabelText('Ventes estimées par semaine'), { target: { value: '10' } });
+    fireEvent.click(screen.getByLabelText('Seulement certaines boutiques'));
+    fireEvent.click(screen.getByLabelText(/Boutique Exemple #109/));
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer la fiche' }));
+    expect(screen.getByRole('status').textContent).toMatch(/Riz parfumé Exemple 25 kg/);
+    const maj = PRODUITS.find((p) => p.id === 'P01')!;
+    expect(maj.nom).toBe('Riz parfumé Exemple 25 kg');
+    expect(maj.formatVente).toBe('au kilo');
+    expect(maj.ventes14j).toBe(20);
+    expect(maj.boutiques).toEqual(['B109']);
+    expect(produitsDeLaBoutique('B104').some((p) => p.id === 'P01')).toBe(false);
+    expect(magasinCourant!.etat.file.find((a) => a.type === 'produit_modif')?.charge).toMatchObject({ produitId: 'P01', boutiques: ['B109'] });
+    // Garde la modification au redémarrage.
+    chargerCatalogue();
+    expect(PRODUITS.find((p) => p.id === 'P01')?.nom).toBe('Riz parfumé Exemple 25 kg');
+  });
+
+  test('nom déjà pris -> refus clair, rien n’est changé', () => {
+    rendreEcran((m) => <PrixAdmin magasin={m} />);
+    const [a, b] = PRODUITS;
+    ouvrirLigne(a.nom);
+    fireEvent.click(screen.getByRole('button', { name: 'Modifier la fiche' }));
+    fireEvent.change(screen.getByLabelText('Nom du produit'), { target: { value: b.nom } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer la fiche' }));
+    expect(screen.getByRole('alert').textContent).toMatch(/déjà ce nom/);
+    expect(PRODUITS.find((p) => p.id === a.id)?.nom).toBe(a.nom);
+  });
+
+  test('retrait avec confirmation : le produit disparaît pour tous, puis « Remettre » le rend', () => {
+    rendreEcran((m) => <PrixAdmin magasin={m} />);
+    const cible = PRODUITS.find((p) => p.id === 'P02')!;
+    const avant = PRODUITS.length;
+    ouvrirLigne(cible.nom);
+    fireEvent.click(screen.getByRole('button', { name: 'Retirer du catalogue' }));
+    // Rien n'est retiré avant la confirmation.
+    expect(PRODUITS.length).toBe(avant);
+    fireEvent.click(screen.getByRole('button', { name: 'Oui, retirer' }));
+    expect(PRODUITS.length).toBe(avant - 1);
+    expect(produitsDeLaBoutique('B104').some((p) => p.id === 'P02')).toBe(false);
+    expect(PRODUITS_RETIRES.map((p) => p.id)).toContain('P02');
+    expect(screen.getByText(/Produits retirés \(1\)/)).toBeTruthy();
+    expect(magasinCourant!.etat.file.find((a) => a.type === 'produit_retrait')?.charge).toEqual({ produitId: 'P02', retire: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Remettre' }));
+    expect(PRODUITS.some((p) => p.id === 'P02')).toBe(true);
+    expect(PRODUITS_RETIRES).toHaveLength(0);
   });
 });

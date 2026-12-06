@@ -1133,3 +1133,83 @@ test('v0.5.0 — ajout de produit par synchro (toutes les boutiques), idempotent
   assert.ok(refus.statut === 403 || r.statut === 'erreur' || r.resultats?.[0]?.statut === 'erreur', JSON.stringify(refus.json));
   assert.equal(await prisma.produit.count({ where: { id: 'P92' } }), 0);
 });
+
+test('phase 2 — l’admin modifie toute la fiche d’un produit ; boutiquier refusé', async () => {
+  await api('/api/produits', {
+    methode: 'POST',
+    entetes: ENTETE_ADMIN,
+    corps: { produitId: 'P93', nom: 'Thé Exemple', categorie: 'Épicerie', formatLivraison: 'Carton', prixVente: 5000, prixAchat: 4000 },
+  });
+  const refus = await api('/api/produits/P93', { methode: 'PATCH', entetes: ENTETE_BOUTIQUIER, corps: { nom: 'Pirate' } });
+  assert.equal(refus.statut, 403);
+  const vide = await api('/api/produits/P93', { methode: 'PATCH', entetes: ENTETE_ADMIN, corps: {} });
+  assert.equal(vide.statut, 400);
+  const ok = await api('/api/produits/P93', {
+    methode: 'PATCH',
+    entetes: ENTETE_ADMIN,
+    corps: { nom: 'Thé vert Exemple', categorie: 'Boissons', formatLivraison: 'Boîte', formatVente: 'au sachet', ventesSemaine: 6, boutiques: ['B109'] },
+  });
+  assert.equal(ok.statut, 200);
+  const p = await prisma.produit.findUnique({ where: { id: 'P93' } });
+  assert.equal(p?.nom, 'Thé vert Exemple');
+  assert.equal(p?.categorie, 'Boissons');
+  assert.equal(p?.formatVente, 'au sachet');
+  assert.equal(p?.ventesSemaine, 6);
+  assert.equal(p?.boutiques, JSON.stringify(['B109']));
+  // Désormais réservé à B109 : B104 ne le voit plus.
+  const vus104 = (await api('/api/produits', { entetes: ENTETE_BOUTIQUIER })).json as { id: string }[];
+  assert.ok(!vus104.some((x) => x.id === 'P93'));
+  // Par synchro : de nouveau toutes les boutiques.
+  const sync = await api('/api/sync', {
+    methode: 'POST',
+    entetes: ENTETE_ADMIN,
+    corps: { idempotenceKey: 'A-modif-93', type: 'produit_modif', payload: { produitId: 'P93', boutiques: [] } },
+  });
+  assert.equal(sync.statut, 200);
+  assert.equal((await prisma.produit.findUnique({ where: { id: 'P93' } }))?.boutiques, null);
+  const inconnu = await api('/api/produits/P999', { methode: 'PATCH', entetes: ENTETE_ADMIN, corps: { nom: 'X Exemple' } });
+  assert.equal(inconnu.statut, 404);
+});
+
+test('phase 2 — retrait d’un produit : invisible et non commandable, historique gardé ; remise possible', async () => {
+  await api('/api/produits', {
+    methode: 'POST',
+    entetes: ENTETE_ADMIN,
+    corps: { produitId: 'P94', nom: 'Farine Exemple', categorie: 'Céréales', formatLivraison: 'Sac', prixVente: 25000, prixAchat: 22000 },
+  });
+  const avant = await api('/api/commandes', {
+    methode: 'POST',
+    entetes: ENTETE_BOUTIQUIER,
+    corps: { boutiqueId: 'B104', lignes: [{ produitId: 'P94', quantite: 1 }], paiement: 'ESPECES' },
+  });
+  assert.equal(avant.statut, 201);
+  const refus = await api('/api/produits/P94/retrait', { methode: 'POST', entetes: ENTETE_BOUTIQUIER, corps: {} });
+  assert.equal(refus.statut, 403);
+  const retrait = await api('/api/produits/P94/retrait', { methode: 'POST', entetes: ENTETE_ADMIN, corps: {} });
+  assert.equal(retrait.statut, 200);
+  assert.equal((retrait.json as { actif: boolean }).actif, false);
+  for (const entetes of [ENTETE_BOUTIQUIER, ENTETE_ADMIN]) {
+    const vus = (await api('/api/produits', { entetes })).json as { id: string }[];
+    assert.ok(!vus.some((x) => x.id === 'P94'));
+  }
+  const pull = (await api('/api/sync/pull', { entetes: ENTETE_BOUTIQUIER })).json as { prix: { id: string }[] };
+  assert.ok(!pull.prix.some((x) => x.id === 'P94'));
+  const apres = await api('/api/commandes', {
+    methode: 'POST',
+    entetes: ENTETE_BOUTIQUIER,
+    corps: { boutiqueId: 'B104', lignes: [{ produitId: 'P94', quantite: 1 }], paiement: 'ESPECES' },
+  });
+  assert.equal(apres.statut, 409);
+  // L'ancienne commande garde sa ligne.
+  const id = String((avant.json as Record<string, unknown>).id);
+  assert.equal(await prisma.ligneCommande.count({ where: { commandeId: id, produitId: 'P94' } }), 1);
+  // Remise au catalogue par synchro.
+  const remise = await api('/api/sync', {
+    methode: 'POST',
+    entetes: ENTETE_ADMIN,
+    corps: { idempotenceKey: 'A-remise-94', type: 'produit_retrait', payload: { produitId: 'P94', retire: false } },
+  });
+  assert.equal(remise.statut, 200);
+  const vus = (await api('/api/produits', { entetes: ENTETE_BOUTIQUIER })).json as { id: string }[];
+  assert.ok(vus.some((x) => x.id === 'P94'));
+});

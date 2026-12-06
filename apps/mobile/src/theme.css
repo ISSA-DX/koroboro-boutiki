@@ -527,3 +527,9 @@ label.radio input { width: 20px; height: 20px; margin: 0; flex: 0 0 auto; }
 .prix-ligne { display: flex; flex-direction: column; align-items: flex-end; text-align: right; flex: 0 0 auto; }
 .ligne-catalogue.ouverte { box-shadow: var(--ombre-forte); }
 .detail-ligne-catalogue { padding: 0 12px 12px; border-top: 1px solid var(--fond-doux); }
+
+/* --- Phase 2 : modifier / retirer un produit ------------------------------ */
+.formulaire-fiche { margin-top: 12px; padding-top: 4px; border-top: 1px dashed var(--bordure); }
+.btn-danger { background: var(--rouge); color: var(--blanc); border: none; }
+.btn-danger-doux { background: var(--blanc); color: var(--rouge); border: 2px solid var(--rouge-clair); }
+.confirmation-retrait { flex: 1 1 100%; margin-top: 8px; padding: 12px; border-radius: 14px; background: var(--rouge-clair); color: var(--texte); }

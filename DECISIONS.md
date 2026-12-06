@@ -698,3 +698,14 @@ Onglet admin « Produits » (ex-« Prix ») : bouton **« + Ajouter un produit �
 - **Tests** : serveur 40/40, mobile 73/73.
 
 **Complément (même jour, demande d'Issa)** : « Se déconnecter » quitte l'en-tête et passe **en bas de chaque page**, juste au-dessus de la barre de navigation, une seule fois et pour tous les rôles. L'en-tête ne garde que le logo et le nom. Il reprend le style de D22 (gros bouton rouge) et remplace le bouton du bas propre au tableau de bord admin : un seul « Se déconnecter » par écran, partout.
+
+## D26 — Phase 2 : modifier toute la fiche d'un produit, le retirer, le remettre (2026-12-06, demande d'Issa)
+
+Dans l'onglet admin « Produits », chaque produit ouvert propose maintenant, en plus des prix et de la rupture :
+
+- **« Modifier la fiche »** : nom, type, format livré, format vendu, ventes estimées par semaine, photo et boutiques qui le voient (toutes ou une sélection). Vaut pour les produits de départ comme pour ceux ajoutés par l'admin. Refus clair si le nom est déjà pris. Les **prix** restent dans le brouillon puis la publication datée et journalisée (règle CDC n° 6), juste au-dessus dans la même carte.
+- **« Retirer du catalogue »**, avec confirmation sur place (« Oui, retirer » / « Non, garder ») : le produit disparaît pour toutes les boutiques (catalogue, stock, commande) ; les commandes passées gardent leurs lignes. Une carte « Produits retirés » permet de le **remettre**.
+- **Mobile** : modifications et retraits sauvegardés sur l'appareil (`koroboro-boutiki-catalogue-modifs-v1`) et envoyés par la file de synchronisation (actions `produit_modif`, `produit_retrait`).
+- **Serveur** : `PATCH /api/produits/:id` et `POST /api/produits/:id/retrait` (`{ retire: false }` pour remettre), mêmes actions en synchro ; admin seul (403 sinon). Retrait = `actif = false`, rien n'est effacé ; un produit retiré n'est plus servi (`/api/produits`, `/api/prix`, `/api/sync/pull`, inventaire) ni commandable (409).
+- **Limite connue** : un autre téléphone admin ne reçoit pas encore les modifications ni les retraits faits ailleurs (le tirage n'ajoute que les produits nouveaux).
+- **Tests** : serveur 42/42, mobile 79/79.
