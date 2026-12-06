@@ -166,6 +166,8 @@ export default function App() {
           <img src="/images/logo-symbole.png" alt="" style={{ width: 32, height: 32, borderRadius: 8 }} />
           Koroboro Boutiki
         </strong>
+        {/* v0.4.2 (fusion PR #1) : plus de bouton d'en-tête — « Se déconnecter »
+            est en bas de chaque page, une seule fois (pied de page, D27). */}
       </header>
 
       {role === 'boutiquier' && detail?.vue === 'confirmation' && (
