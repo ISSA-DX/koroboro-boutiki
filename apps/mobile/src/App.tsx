@@ -175,25 +175,31 @@ export default function App() {
           <img src="/images/logo-symbole.png" alt="" style={{ width: 32, height: 32, borderRadius: 8 }} />
           Koroboro Boutiki
         </strong>
-        <button
-          type="button"
-          onClick={seDeconnecter}
-          aria-label="Se déconnecter"
-          style={{
-            background: '#b91c1c',
-            border: 'none',
-            color: '#fff',
-            borderRadius: 12,
-            padding: '6px 16px',
-            fontSize: 18,
-            fontWeight: 800,
-            minHeight: 56,
-            whiteSpace: 'nowrap',
-            flexShrink: 0,
-          }}
-        >
-          Se déconnecter
-        </button>
+        {/* v0.4.1 : sur le tableau de bord admin, pas de bouton en haut —
+            la déconnexion est le gros bouton rouge en bas de la page (demande
+            d'Issa). Les autres rôles et les autres écrans admin gardent le
+            bouton d'en-tête, inchangés. */}
+        {!(role === 'admin' && ongletActif === 'accueil') && (
+          <button
+            type="button"
+            onClick={seDeconnecter}
+            aria-label="Se déconnecter"
+            style={{
+              background: '#b91c1c',
+              border: 'none',
+              color: '#fff',
+              borderRadius: 12,
+              padding: '6px 16px',
+              fontSize: 18,
+              fontWeight: 800,
+              minHeight: 56,
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+            }}
+          >
+            Se déconnecter
+          </button>
+        )}
       </header>
 
       {role === 'boutiquier' && detail?.vue === 'confirmation' && (
