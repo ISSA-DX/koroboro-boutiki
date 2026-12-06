@@ -85,6 +85,9 @@ export interface PrixServeur {
   enStock: boolean;
   prixVente: number;
   prixAchat?: number;
+  /** v0.5.0 : boutiques qui voient le produit (absent ou vide = toutes). */
+  boutiques?: string[] | null;
+  ventesSemaine?: number | null;
 }
 
 export interface AllocationServeur {

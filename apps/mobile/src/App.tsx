@@ -58,7 +58,7 @@ const ONGLETS: Record<Role, Onglet[]> = {
   admin: [
     { id: 'accueil', label: 'Accueil', icone: '⌂' },
     { id: 'commandes', label: 'Commandes', icone: '☰' },
-    { id: 'prix', label: 'Prix', icone: '₣' },
+    { id: 'prix', label: 'Produits', icone: '₣' },
     { id: 'tournees', label: 'Tournées', icone: '➤' },
     { id: 'boutiques', label: 'Boutiques', icone: '▦' },
     { id: 'menu', label: 'Menu', icone: '⋮' },

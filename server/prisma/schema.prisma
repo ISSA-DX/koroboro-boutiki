@@ -212,6 +212,12 @@ model Produit {
   formatVente      String
   image            String?
   actif            Boolean  @default(true)
+  /// v0.5.0 : boutiques qui voient le produit (tableau JSON d'ids) ;
+  /// null = toutes les boutiques. Choisi par l'admin à l'ajout.
+  boutiques        String?
+  /// v0.5.0 : ventes estimées par semaine et par boutique (produit ajouté
+  /// par l'admin, avant tout historique de ventes).
+  ventesSemaine    Int?
   prix             Prix[]
   lignes           LigneCommande[]
   mouvements       MouvementStock[]

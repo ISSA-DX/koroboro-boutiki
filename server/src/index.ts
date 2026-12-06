@@ -40,6 +40,7 @@ import {
   type ErreurMetier,
 } from './lib/commandes.js';
 import { traiterAction, type ActionSyncRecue } from './lib/sync.js';
+import { boutiquesDuProduit, creerProduit, produitVisible } from './lib/catalogue.js';
 import { calculerInventaireBoutique } from './lib/inventaire.js';
 import { calculerStocks, jourCourant } from './lib/stock.js';
 
@@ -303,7 +304,7 @@ app.get('/api/produits', async (req, res) => {
   });
   const admin = req.role === 'ADMIN';
   res.json(
-    prix.map((p) => ({
+    prix.filter((p) => produitVisible(p.produit, req.role, req.boutiqueId)).map((p) => ({
       id: p.produit.id,
       nom: p.produit.nom,
       categorie: p.produit.categorie,
@@ -314,9 +315,23 @@ app.get('/api/produits', async (req, res) => {
       prixVente: p.prixVente,
       // Prix d'achat : admin seul (CDC §7.4).
       ...(admin ? { prixAchat: p.prixAchat } : {}),
+      boutiques: boutiquesDuProduit(p.produit),
       liste: { id: liste.id, label: liste.label, valideDu: liste.valideDu, valideAu: liste.valideAu },
     })),
   );
+});
+
+// --- Ajout de produit (admin, v0.5.0) : sans coder, depuis l'interface ------
+// Corps : { produitId?, nom, categorie, formatLivraison, formatVente?,
+// prixVente, prixAchat, ventesSemaine?, image?, boutiques?: string[] }
+// boutiques vide ou absent = toutes les boutiques.
+app.post('/api/produits', exigerRole('ADMIN'), async (req, res) => {
+  try {
+    const { produit, dejaExistant } = await creerProduit(prisma, req.body ?? {});
+    res.status(dejaExistant ? 200 : 201).json({ ...produit, boutiques: boutiquesDuProduit(produit), dejaExistant });
+  } catch (e) {
+    gererErreur(res, e);
+  }
 });
 
 app.get('/api/prix', async (req, res) => {
@@ -332,7 +347,7 @@ app.get('/api/prix', async (req, res) => {
       valideDu: l.valideDu,
       valideAu: l.valideAu,
       publieLe: l.publieLe,
-      prix: l.prix.map((p) => ({
+      prix: l.prix.filter((p) => produitVisible(p.produit, req.role, req.boutiqueId)).map((p) => ({
         produitId: p.produitId,
         nom: p.produit.nom,
         prixVente: p.prixVente,
@@ -1046,7 +1061,7 @@ app.get('/api/sync/pull', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR', 'ANIMATEU
       include: { produit: true },
       orderBy: { produit: { nom: 'asc' } },
     });
-    prix = lignes.map((p) => ({
+    prix = lignes.filter((p) => produitVisible(p.produit, req.role, req.boutiqueId)).map((p) => ({
       id: p.produit.id,
       nom: p.produit.nom,
       categorie: p.produit.categorie,
@@ -1056,6 +1071,8 @@ app.get('/api/sync/pull', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR', 'ANIMATEU
       enStock: p.enStock,
       prixVente: p.prixVente,
       ...(admin ? { prixAchat: p.prixAchat } : {}),
+      boutiques: boutiquesDuProduit(p.produit),
+      ventesSemaine: p.produit.ventesSemaine,
     }));
   }
   const ouCommandes: Record<string, unknown> = {};

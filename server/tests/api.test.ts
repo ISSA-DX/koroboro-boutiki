@@ -1063,3 +1063,73 @@ test('v0.5.0 — commande envoyée = EN_ATTENTE ; l’admin prend acte -> CONFIR
   const encore = await api(`/api/commandes/${id}/prise-en-compte`, { methode: 'POST', entetes: ENTETE_ADMIN });
   assert.equal((encore.json as Record<string, unknown>).dejaPriseEnCompte, true);
 });
+
+test('v0.5.0 — l’admin ajoute un produit pour une boutique ; seul ce boutiquier le voit et le commande', async () => {
+  const corps = {
+    produitId: 'P90',
+    nom: 'Huile Exemple 5 L',
+    categorie: 'Huiles',
+    formatLivraison: 'Bidon',
+    formatVente: 'au litre',
+    prixVente: 9000,
+    prixAchat: 7500,
+    ventesSemaine: 4,
+    boutiques: ['B109'],
+  };
+  // Le boutiquier ne peut pas ajouter de produit.
+  const refus = await api('/api/produits', { methode: 'POST', entetes: ENTETE_BOUTIQUIER, corps });
+  assert.equal(refus.statut, 403);
+  // Prix d'achat ≥ prix de vente -> 400.
+  const invalide = await api('/api/produits', { methode: 'POST', entetes: ENTETE_ADMIN, corps: { ...corps, prixAchat: 9000 } });
+  assert.equal(invalide.statut, 400);
+  const cree = await api('/api/produits', { methode: 'POST', entetes: ENTETE_ADMIN, corps });
+  assert.equal(cree.statut, 201);
+  assert.deepEqual((cree.json as Record<string, unknown>).boutiques, ['B109']);
+
+  const ids = (json: unknown) => (json as { id: string }[]).map((p) => p.id);
+  // B104 ne le voit ni dans le catalogue ni au tirage ; l'admin et B109 oui.
+  assert.ok(!ids((await api('/api/produits', { entetes: ENTETE_BOUTIQUIER })).json).includes('P90'));
+  const pull104 = await api('/api/sync/pull', { entetes: ENTETE_BOUTIQUIER });
+  assert.ok(!ids((pull104.json as { prix: unknown }).prix).includes('P90'));
+  const entete109 = { 'X-Koroboro-Role': 'BOUTIQUIER', 'X-Koroboro-Boutique': 'B109' };
+  assert.ok(ids((await api('/api/produits', { entetes: entete109 })).json).includes('P90'));
+  assert.ok(ids((await api('/api/produits', { entetes: ENTETE_ADMIN })).json).includes('P90'));
+
+  // Commande : refusée pour B104 (403), acceptée pour B109.
+  const commande104 = await api('/api/commandes', {
+    methode: 'POST',
+    entetes: ENTETE_BOUTIQUIER,
+    corps: { boutiqueId: 'B104', lignes: [{ produitId: 'P90', quantite: 3 }], paiement: 'ESPECES' },
+  });
+  assert.equal(commande104.statut, 403);
+  const commande109 = await api('/api/commandes', {
+    methode: 'POST',
+    entetes: entete109,
+    corps: { boutiqueId: 'B109', lignes: [{ produitId: 'P90', quantite: 3 }], paiement: 'ESPECES' },
+  });
+  assert.equal(commande109.statut, 201);
+});
+
+test('v0.5.0 — ajout de produit par synchro (toutes les boutiques), idempotent ; boutiquier refusé', async () => {
+  const action = {
+    idempotenceKey: 'A-produit-91',
+    type: 'produit',
+    payload: { produitId: 'P91', nom: 'Savon Exemple', categorie: 'Hygiène', formatLivraison: 'Carton', prixVente: 6000, prixAchat: 5000, boutiques: [] },
+  };
+  const ok = await api('/api/sync', { methode: 'POST', entetes: ENTETE_ADMIN, corps: action });
+  assert.equal(ok.statut, 200);
+  const encore = await api('/api/sync', { methode: 'POST', entetes: ENTETE_ADMIN, corps: action });
+  assert.equal(encore.statut, 200);
+  assert.equal(await prisma.produit.count({ where: { id: 'P91' } }), 1);
+  // Toutes les boutiques : B104 le voit.
+  const produits = (await api('/api/produits', { entetes: ENTETE_BOUTIQUIER })).json as { id: string }[];
+  assert.ok(produits.some((p) => p.id === 'P91'));
+  const refus = await api('/api/sync', {
+    methode: 'POST',
+    entetes: ENTETE_BOUTIQUIER,
+    corps: { ...action, idempotenceKey: 'A-produit-92', payload: { ...action.payload, produitId: 'P92' } },
+  });
+  const r = refus.json as { statut?: string; resultats?: { statut: string }[] };
+  assert.ok(refus.statut === 403 || r.statut === 'erreur' || r.resultats?.[0]?.statut === 'erreur', JSON.stringify(refus.json));
+  assert.equal(await prisma.produit.count({ where: { id: 'P92' } }), 0);
+});

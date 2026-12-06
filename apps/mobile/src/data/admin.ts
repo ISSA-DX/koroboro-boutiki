@@ -13,6 +13,7 @@
 
 import type { Commande, Produit, StatutCommande, VenteJourLocal } from './seed';
 import { PRODUITS, REGLES, jourISO } from './seed';
+import { estVisible } from '../lib/catalogue';
 
 /** Prélèvement État de 1 % sur les retraits en espèces (EXEMPLE — prototype). */
 export const PRELEVEMENT_ETAT_TAUX = 0.01;
@@ -333,7 +334,7 @@ export interface PerformanceBoutique {
 export function performanceBoutique(boutiqueId: string, ctx: ContextePerformance): PerformanceBoutique {
   let nbAlertes = 0;
   let nbRuptures = 0;
-  PRODUITS.forEach((p) => {
+  PRODUITS.filter((p) => estVisible(p, boutiqueId)).forEach((p) => {
     const stock =
       boutiqueId === 'B104'
         ? (ctx.stocksB104[p.id] ?? p.stockB104)
@@ -348,7 +349,7 @@ export function performanceBoutique(boutiqueId: string, ctx: ContextePerformance
   const enCours = commandes.filter((c) => c.statut !== 'livree' && c.statut !== 'receptionnee' && c.statut !== 'refusee');
   let ventes14jUnites = 0;
   let ventes14jValeurFcfa = 0;
-  PRODUITS.forEach((p) => {
+  PRODUITS.filter((p) => estVisible(p, boutiqueId)).forEach((p) => {
     const unites = ventes14jPour(boutiqueId, p);
     ventes14jUnites += unites;
     ventes14jValeurFcfa += unites * p.prixVente;
@@ -433,7 +434,7 @@ export function inventaireBoutique(
   } else if (ventesJour) {
     Object.assign(ventesParProduit, ventesJour);
   }
-  const lignes: LigneInventaire[] = PRODUITS.map((p) => {
+  const lignes: LigneInventaire[] = PRODUITS.filter((p) => estVisible(p, boutiqueId)).map((p) => {
     const quantite = stocks?.[p.id] ?? stockRepli(boutiqueId, p) ?? 0;
     const jours = joursRestantsBoutique(boutiqueId, p, quantite);
     // Quantité suggérée — même formule que quantiteSuggeree (seed.ts) :
@@ -572,7 +573,7 @@ export function alertesRuptureParQuartier(
   boutiques.forEach((b) => {
     const entree = parQuartier.get(b.quartier) ?? { quartier: b.quartier, ruptures: [], aSurveiller: [], sansDonnees: [] };
     let aDesDonnees = false;
-    PRODUITS.forEach((p) => {
+    PRODUITS.filter((p) => estVisible(p, b.id)).forEach((p) => {
       const stock = stockDeclare(b.id, p);
       if (stock === null) return;
       aDesDonnees = true;

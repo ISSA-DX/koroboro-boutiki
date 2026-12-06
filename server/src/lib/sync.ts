@@ -12,6 +12,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { confirmerReception, creerCommande, erreurMetier, type ErreurMetier } from './commandes.js';
 import { calculerStock, calculerStocks, jourCourant } from './stock.js';
+import { creerProduit } from './catalogue.js';
 
 export type TypeActionSync =
   | 'commande'
@@ -26,7 +27,8 @@ export type TypeActionSync =
   | 'allocation'
   | 'daily_sale'
   | 'stock_count'
-  | 'stock_adjust';
+  | 'stock_adjust'
+  | 'produit';
 
 export interface ActionSyncRecue {
   /** Clé unique générée par le mobile (ex. `A-xxxx` + horodatage). */
@@ -338,6 +340,21 @@ async function executer(
         statut: 'ok',
         message: `Allocation ${allocation.id} créée pour ${boutiqueId} — ${lignes.length} produit(s), livraison ${allocation.jour}.`,
         donnees: { allocationId: allocation.id },
+      };
+    }
+
+    case 'produit': {
+      // v0.5.0 : l'admin ajoute un produit depuis l'interface (sans coder),
+      // pour toutes les boutiques ou une sélection.
+      if (ctx.role !== 'ADMIN') {
+        throw erreurMetier(403, 'Seul l’admin peut ajouter un produit au catalogue.');
+      }
+      const { produit, dejaExistant } = await creerProduit(prisma, p);
+      return {
+        statut: 'ok',
+        dejaExistante: dejaExistant || undefined,
+        message: `Produit ${produit.id} (${produit.nom}) ${dejaExistant ? 'déjà au catalogue' : 'ajouté au catalogue'}.`,
+        donnees: { produitId: produit.id },
       };
     }
 

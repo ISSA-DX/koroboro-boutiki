@@ -45,6 +45,7 @@ import {
 import { fcfa, formaterDate } from './format';
 import type { SessionMobile } from './api';
 import { contextePour, envoyerUneAction, tirerDonnees, type DonneesServeur } from './sync';
+import { fusionnerProduitsServeur, produitsDeLaBoutique } from './catalogue';
 import { fusionnerAllocationsServeur } from './adminStore';
 import type { Allocation } from '../data/admin';
 
@@ -287,6 +288,8 @@ export function useMagasin() {
         const tirees = await tirerDonnees(ctx);
         donneesServeur = tirees;
         pullOk = true;
+        // Produits créés par l'admin sur un autre téléphone (v0.5.0).
+        fusionnerProduitsServeur(tirees.prix);
         // Le serveur fait foi pour les commandes connues ; les commandes
         // locales pas encore sur le serveur sont conservées.
         const parId = new Map(tirees.commandes.map((c) => [c.id, c]));
@@ -812,7 +815,9 @@ export function useMagasin() {
     ajouterCommande,
     reinitialiserDonneesExemple,
     // Données de référence (EXEMPLE) — lecture seule, partagées par les écrans.
-    produits: PRODUITS,
+    // v0.5.0 : catalogue vivant (produits ajoutés par l'admin) ; le boutiquier
+    // ne voit que les produits ouverts à SA boutique.
+    produits: etat.role === 'boutiquier' ? produitsDeLaBoutique(etat.boutiqueId) : [...PRODUITS],
     boutiques: BOUTIQUES,
     // Visites graine + visites planifiées par l'animateur (N02).
     visites: [...VISITES_GRAINE, ...etat.visitesAjoutees],

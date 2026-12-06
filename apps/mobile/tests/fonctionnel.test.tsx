@@ -39,6 +39,8 @@ import type { NavigationBoutiquier } from '../src/screens/Boutiquier';
 import { TourneeLivreur } from '../src/screens/Livreur';
 import { VisitesAnimateur } from '../src/screens/Animateur';
 import { ChoixPaiement } from '../src/screens/Paiement';
+import { PrixAdmin } from '../src/screens/Admin';
+import { ajouterProduit, chargerCatalogue, estVisible, produitsDeLaBoutique, verifierNouveauProduit } from '../src/lib/catalogue';
 
 const CLE_MAGASIN = 'koroboro-boutiki-v1';
 const CLE_ADMIN = 'koroboro-boutiki-admin-v1';
@@ -1324,5 +1326,74 @@ describe('v0.5.0 : parcours guidé boutiquier → commande → prise en compte a
     expect(suivi.textContent).toContain(envoyee.id);
     const etapeRecue = within(suivi).getByText('Reçue par Koroboro').closest('li')!;
     expect(etapeRecue.className).toContain('faite');
+  });
+});
+
+// --- v0.5.0 : l'admin ajoute des produits sans coder -------------------------
+
+describe('v0.5.0 — catalogue admin : ajout de produit pour toutes ou certaines boutiques', () => {
+  afterEach(() => {
+    localStorage.clear();
+    chargerCatalogue();
+  });
+
+  test('règles du formulaire : nom, prix de vente, prix d’achat inférieur', () => {
+    const base = {
+      nom: 'Huile Exemple 5 L', categorie: 'Huiles', formatLivraison: 'Bidon', formatVente: '',
+      prixVente: 9000, prixAchat: 7500, ventesSemaine: 3, boutiques: [] as string[],
+    };
+    expect(verifierNouveauProduit(base)).toBeNull();
+    expect(verifierNouveauProduit({ ...base, nom: '' })).toMatch(/nom/i);
+    expect(verifierNouveauProduit({ ...base, prixAchat: 9500 })).toMatch(/achat/i);
+  });
+
+  test('un produit réservé à B105 apparaît chez B105, pas chez B104 ; « toutes » = partout', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ statut: 'ok', message: 'ok' }), { status: 200 })));
+    const avant = PRODUITS.length;
+    rendreEcran((m) => <PrixAdmin magasin={m} />);
+    fireEvent.click(screen.getByRole('button', { name: /Ajouter un produit/ }));
+    fireEvent.change(screen.getByLabelText('Nom du produit'), { target: { value: 'Huile Exemple 5 L' } });
+    fireEvent.change(screen.getByLabelText('Prix de vente (FCFA)'), { target: { value: '9000' } });
+    fireEvent.change(screen.getByLabelText(/Prix d’achat \(admin seul\)/), { target: { value: '7500' } });
+    fireEvent.click(screen.getByLabelText('Seulement certaines boutiques'));
+    fireEvent.click(screen.getByLabelText(/Boutique Exemple #105/));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Ajouter au catalogue' }));
+    });
+    expect(screen.getByText(/ajouté au catalogue/)).toBeTruthy();
+    expect(PRODUITS.length).toBe(avant + 1);
+    const cree = PRODUITS[PRODUITS.length - 1];
+    expect(cree.nom).toBe('Huile Exemple 5 L');
+    expect(cree.boutiques).toEqual(['B105']);
+    expect(produitsDeLaBoutique('B105').some((p) => p.id === cree.id)).toBe(true);
+    expect(produitsDeLaBoutique('B104').some((p) => p.id === cree.id)).toBe(false);
+    // Il part au serveur par la file de synchronisation (action « produit »).
+    const action = magasinCourant!.etat.file.find((a) => a.type === 'produit');
+    expect(action?.charge).toMatchObject({ produitId: cree.id, boutiques: ['B105'], prixVente: 9000 });
+    // Survit au redémarrage (sauvegarde locale).
+    chargerCatalogue();
+    expect(PRODUITS.some((p) => p.id === cree.id)).toBe(true);
+
+    // Un produit pour toutes les boutiques est visible partout.
+    const tous = ajouterProduit({
+      nom: 'Savon Exemple', categorie: 'Hygiène', formatLivraison: 'Carton', formatVente: '',
+      prixVente: 6000, prixAchat: 5000, ventesSemaine: 2, boutiques: [],
+    });
+    expect(estVisible(tous, 'B104')).toBe(true);
+    expect(estVisible(tous, 'B109')).toBe(true);
+    expect(pastilleStock(tous, 0).label).toMatch(/Nouveau/);
+  });
+
+  test('refus clair si « certaines boutiques » sans aucune case cochée', () => {
+    rendreEcran((m) => <PrixAdmin magasin={m} />);
+    const avant = PRODUITS.length;
+    fireEvent.click(screen.getByRole('button', { name: /Ajouter un produit/ }));
+    fireEvent.change(screen.getByLabelText('Nom du produit'), { target: { value: 'Thé Exemple' } });
+    fireEvent.change(screen.getByLabelText('Prix de vente (FCFA)'), { target: { value: '3000' } });
+    fireEvent.change(screen.getByLabelText(/Prix d’achat \(admin seul\)/), { target: { value: '2000' } });
+    fireEvent.click(screen.getByLabelText('Seulement certaines boutiques'));
+    fireEvent.click(screen.getByRole('button', { name: 'Ajouter au catalogue' }));
+    expect(screen.getByRole('alert').textContent).toMatch(/Cochez au moins une boutique/);
+    expect(PRODUITS.length).toBe(avant);
   });
 });

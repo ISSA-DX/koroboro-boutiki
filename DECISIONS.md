@@ -685,3 +685,14 @@ L'accueil du boutiquier suit un ordre logique, une étape après l'autre :
 **Côté admin** : carte « Nouvelles commandes reçues » en tête du tableau de bord ; « Prendre acte » passe la commande en « Confirmée », et le boutiquier voit « Reçue par Koroboro ».
 
 **Statut « en attente »** : une commande envoyée est désormais `en_attente` (avant : directement `confirmee`, donc l'admin ne la voyait jamais à valider). Serveur : valeur `EN_ATTENTE` ajoutée à `StatutCommande` (migrations `20261206120000` et `20261206120100`, appliquées après les `migrate resolve` de `docs/POSTGRES.md`), statut par défaut des nouvelles commandes, et `POST /api/commandes/:id/prise-en-compte` (admin, idempotent). Les actions admin du mobile restent locales comme avant (pas encore envoyées au serveur).
+
+## D25 — L'admin ajoute des produits depuis l'interface (2026-12-06, demande d'Issa)
+
+Onglet admin « Produits » (ex-« Prix ») : bouton **« + Ajouter un produit »** en tête, sans toucher au code.
+
+- **Formulaire** : nom, type (existant ou nouveau), format de livraison, format de vente, prix de vente, prix d'achat (admin seul, marge affichée), ventes estimées par semaine (pour les jours de stock et la quantité suggérée), photo (prise sur le téléphone, réduite à 256 px, ou reprise du catalogue), et **visible par** : toutes les boutiques, ou une sélection de boutiques cochées.
+- **Effet** : le produit rejoint aussitôt le catalogue partagé (`lib/catalogue.ts`, sauvegardé sur l'appareil) ; le boutiquier ne voit que les produits ouverts à sa boutique (catalogue, stock, graphiques, commande), avec la pastille « Nouveau — pas encore en stock ». Les tableaux admin (performance, inventaire, alertes) ne comptent un produit que pour les boutiques qui l'ont.
+- **Serveur** : colonnes `Produit.boutiques` (JSON d'ids, null = toutes) et `Produit.ventesSemaine` (migration `20261206130000`). Ajout par `POST /api/produits` ou par l'action de synchronisation `produit` (admin seul, 403 sinon, idempotente) ; le prix entre dans la liste en vigueur. `/api/produits`, `/api/prix`, `/api/sync/pull`, l'inventaire et la création de commande filtrent pour le boutiquier (commande d'un produit réservé à une autre boutique → 403).
+- **Liste** : une ligne compacte par produit (photo, prix publié, marge, pastilles « Toutes les boutiques » / « Boutiques : … », « Ajouté par l'admin », « Rupture », « Brouillon modifié »), recherche et filtres par type ; prix et rupture s'ouvrent au toucher.
+- **Pas encore** : modifier ou retirer un produit après coup (seuls prix et rupture se changent), changer sa liste de boutiques.
+- **Tests** : serveur 40/40, mobile 73/73.
