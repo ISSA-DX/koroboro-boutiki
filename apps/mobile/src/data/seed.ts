@@ -44,6 +44,9 @@ export interface Boutique {
   gerant: string;
   telephone: string;
   quartier: string;
+  /** Adresse descriptive (EXEMPLE) : repère simple pour trouver la
+   *  boutique sur la tournée (« près du marché de… »). */
+  adresse: string;
   rccm: string;
   statut: 'active' | 'en_attente';
   capacite: string;
@@ -161,6 +164,9 @@ export interface LivraisonConfirmee {
   id: string;
   commandeId: string;
   boutiqueNom: string;
+  /** Montant qui aurait dû être encaissé pour ce qui a été livré
+   *  (total de la commande si livraison complète, valeur des lignes
+   *  livrées si livraison partielle). */
   montantAttendu: number;
   /** Montant réellement encaissé en espèces ; null si payé par mobile money. */
   montantEncaisse: number | null;
@@ -173,6 +179,12 @@ export interface LivraisonConfirmee {
   /** Nom de la personne qui a reçu les produits. */
   recuPar: string;
   creeLe: string;
+  /** Vrai si une partie de la commande n'a pas été livrée (manquant /
+   *  abîmé) : la livraison est confirmée pour les lignes livrées et un
+   *  signalement est envoyé automatiquement pour le reste (v0.6.0). */
+  partielle: boolean;
+  /** Lignes non livrées (manquant / abîmé) — vides si livraison complète. */
+  lignesNonLivrees: { nom: string; quantite: number; etat: 'manquant' | 'abime' }[];
 }
 
 /** Les 5 manques du diagnostic animateur (N04/B02 — tels que demandés pour
@@ -223,6 +235,58 @@ export interface TourneePassee {
   especesEncaissees: number;
   mobileMoney: number;
   problemes: string[];
+  /** Détail des arrêts (v0.6.0) : visible au tap sur la tournée. */
+  arrets?: { boutiqueNom: string; montant: number; statut: 'livre' | 'probleme' }[];
+}
+
+/** Remise d'espèces du livreur à l'admin (v0.6.0, caisse du jour) :
+ *  enregistrée localement puis tracée dans la file (action locale,
+ *  sans charge serveur — pas d'endpoint de remise côté serveur). */
+export interface RemiseCaisse {
+  id: string;
+  montant: number;
+  creeLe: string;
+}
+
+/** État d'une ligne de commande vérifiée par le livreur à l'arrêt
+ *  (v0.6.0, livraison partielle) : livrée, manquante ou abîmée. */
+export type EtatLigneLivraison = 'livre' | 'manquant' | 'abime';
+
+/** Valeur des lignes livrées (prix unitaire × quantité) — sert au
+ *  montant à encaisser d'une livraison partielle : seuls les produits
+ *  livrés sont facturés. Les lignes non vérifiées comptent comme livrées
+ *  (elles le sont par défaut quand le livreur touche « Tout livré »). */
+export function montantLivre(
+  lignes: LigneCommande[],
+  etats: Record<number, EtatLigneLivraison>,
+): number {
+  return lignes.reduce((s, l, i) => (etats[i] === 'manquant' || etats[i] === 'abime' ? s : s + l.prix * l.quantite), 0);
+}
+
+/** Lignes non livrées d'un arrêt, avec leur état (manquant / abîmé). */
+export function lignesNonLivrees(
+  lignes: LigneCommande[],
+  etats: Record<number, EtatLigneLivraison>,
+): { nom: string; quantite: number; etat: 'manquant' | 'abime' }[] {
+  const out: { nom: string; quantite: number; etat: 'manquant' | 'abime' }[] = [];
+  lignes.forEach((l, i) => {
+    const etat = etats[i];
+    if (etat === 'manquant' || etat === 'abime') out.push({ nom: l.nom, quantite: l.quantite, etat });
+  });
+  return out;
+}
+
+/** Espèces encaissées au total sur les livraisons données. */
+export function especesEncaisseesTotal(livraisons: LivraisonConfirmee[]): number {
+  return livraisons
+    .filter((l) => l.moyen === 'especes')
+    .reduce((s, l) => s + (l.montantEncaisse ?? 0), 0);
+}
+
+/** Espèces restant à remettre à l'admin (encaissées − déjà remises). */
+export function resteARemettre(livraisons: LivraisonConfirmee[], remises: RemiseCaisse[]): number {
+  const remis = remises.reduce((s, r) => s + r.montant, 0);
+  return Math.max(0, especesEncaisseesTotal(livraisons) - remis);
 }
 
 /** Mouvement de stock (B23) : quantités seules, jamais de montant (CDC §7.4). */
@@ -370,11 +434,11 @@ export const PRODUITS: Produit[] = [
 
 // --- Boutiques affiliées (EXEMPLE) -------------------------------------------
 export const BOUTIQUES: Boutique[] = [
-  { id: 'B104', nom: 'Boutique Exemple #104', gerant: 'Gérant Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Kalaban Coura', rccm: 'RCCM-EXEMPLE-104', statut: 'active', capacite: '18 m² · Stock sec' },
-  { id: 'B105', nom: 'Boutique Exemple #105', gerant: 'Gérante Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Kalaban Coura', rccm: 'RCCM-EXEMPLE-105', statut: 'active', capacite: '15 m² · Stock sec' },
-  { id: 'B106', nom: 'Boutique Exemple #106', gerant: 'Gérant Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Kalaban Coura', rccm: 'RCCM-EXEMPLE-106', statut: 'active', capacite: '20 m² · Stock sec' },
-  { id: 'B109', nom: 'Boutique Exemple #109', gerant: 'Gérante Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Sébénikoro', rccm: 'RCCM-EXEMPLE-109', statut: 'active', capacite: '14 m² · Stock sec' },
-  { id: 'B112', nom: 'Boutique Exemple #112', gerant: 'Gérant Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Badalabougou', rccm: 'RCCM-EXEMPLE-112', statut: 'en_attente', capacite: '22 m² · Zone Sud' },
+  { id: 'B104', nom: 'Boutique Exemple #104', gerant: 'Gérant Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Kalaban Coura', adresse: 'Près du marché de Kalaban Coura', rccm: 'RCCM-EXEMPLE-104', statut: 'active', capacite: '18 m² · Stock sec' },
+  { id: 'B105', nom: 'Boutique Exemple #105', gerant: 'Gérante Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Kalaban Coura', adresse: 'Rue principale, face à la mosquée de Kalaban Coura', rccm: 'RCCM-EXEMPLE-105', statut: 'active', capacite: '15 m² · Stock sec' },
+  { id: 'B106', nom: 'Boutique Exemple #106', gerant: 'Gérant Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Kalaban Coura', adresse: 'À côté de la station de Kalaban Coura', rccm: 'RCCM-EXEMPLE-106', statut: 'active', capacite: '20 m² · Stock sec' },
+  { id: 'B109', nom: 'Boutique Exemple #109', gerant: 'Gérante Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Sébénikoro', adresse: 'Près du grand marché de Sébénikoro', rccm: 'RCCM-EXEMPLE-109', statut: 'active', capacite: '14 m² · Stock sec' },
+  { id: 'B112', nom: 'Boutique Exemple #112', gerant: 'Gérant Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Badalabougou', adresse: 'Rue du fleuve, Badalabougou', rccm: 'RCCM-EXEMPLE-112', statut: 'en_attente', capacite: '22 m² · Zone Sud' },
 ];
 
 // --- Commande graine (EXEMPLE) ------------------------------------------------
@@ -446,7 +510,7 @@ export const COMMANDES_GRAINE: Commande[] = [
 
 // --- Tournée du jour (EXEMPLE) -------------------------------------------------
 export const TOURNEE: Tournee = {
-  id: 'T-2026-12-05',
+  id: 'T-2026-12-12',
   jour: 'Samedi 12 déc. 2026',
   quartier: 'Kalaban Coura',
   livreur: 'Livreur Exemple',
@@ -469,6 +533,10 @@ export const TOURNEES_PASSEES: TourneePassee[] = [
     especesEncaissees: 48500,
     mobileMoney: 22500,
     problemes: [],
+    arrets: [
+      { boutiqueNom: 'Boutique Exemple #104', montant: 48500, statut: 'livre' },
+      { boutiqueNom: 'Boutique Exemple #105', montant: 22500, statut: 'livre' },
+    ],
   },
   {
     id: 'T-2026-11-28',
@@ -479,6 +547,10 @@ export const TOURNEES_PASSEES: TourneePassee[] = [
     especesEncaissees: 31000,
     mobileMoney: 0,
     problemes: ['Boutique fermée — KB-2026-0139'],
+    arrets: [
+      { boutiqueNom: 'Boutique Exemple #109', montant: 31000, statut: 'livre' },
+      { boutiqueNom: 'Boutique Exemple #112', montant: 0, statut: 'probleme' },
+    ],
   },
 ];
 
