@@ -1264,3 +1264,257 @@ test('v0.5.0 — validation alignée côté serveur : vente ≥ 1 000 F, achat <
   const modifOk = await api('/api/produits/P95', { methode: 'PATCH', entetes: ENTETE_ADMIN, corps: { nom: 'Thé vert' } });
   assert.equal(modifOk.statut, 200);
 });
+
+// --- v0.9.0 : promotions ---------------------------------------------------------
+
+test('v0.9.0 — promotions : création admin, validation 400/404/409, boutiquier refusé', async () => {
+  const base = { produitId: 'P01', debut: '2026-01-01', fin: '2030-12-31' };
+  // Boutiquier refusé (403).
+  const refuse = await api('/api/promotions', {
+    methode: 'POST',
+    entetes: ENTETE_BOUTIQUIER,
+    corps: { ...base, type: 'POURCENTAGE', valeur: 10 },
+  });
+  assert.equal(refuse.statut, 403);
+  // % hors bornes -> 400.
+  const pct = await api('/api/promotions', {
+    methode: 'POST',
+    entetes: { Authorization: `Bearer ${tokenAdmin}` },
+    corps: { ...base, type: 'POURCENTAGE', valeur: 95 },
+  });
+  assert.equal(pct.statut, 400);
+  // Montant fixe >= prix -> 400.
+  const fixe = await api('/api/promotions', {
+    methode: 'POST',
+    entetes: { Authorization: `Bearer ${tokenAdmin}` },
+    corps: { ...base, type: 'MONTANT_FIXE', valeur: 22500 },
+  });
+  assert.equal(fixe.statut, 400);
+  // Produit inconnu -> 404.
+  const inconnu = await api('/api/promotions', {
+    methode: 'POST',
+    entetes: { Authorization: `Bearer ${tokenAdmin}` },
+    corps: { ...base, produitId: 'P999', type: 'POURCENTAGE', valeur: 10 },
+  });
+  assert.equal(inconnu.statut, 404);
+  // Montant fixe sans prix publié -> 409 (produit sans prix dans la liste).
+  await prisma.produit.create({
+    data: { id: 'P07', nom: 'Produit Exemple Sans Prix', categorie: 'Divers', formatLivraison: 'Carton', formatVente: 'Paquet' },
+  });
+  const sansPrix = await api('/api/promotions', {
+    methode: 'POST',
+    entetes: { Authorization: `Bearer ${tokenAdmin}` },
+    corps: { ...base, produitId: 'P07', type: 'MONTANT_FIXE', valeur: 500 },
+  });
+  assert.equal(sansPrix.statut, 409);
+  // Création valide (utilisée par les tests suivants).
+  const cree = await api('/api/promotions', {
+    methode: 'POST',
+    entetes: { Authorization: `Bearer ${tokenAdmin}` },
+    corps: { ...base, type: 'POURCENTAGE', valeur: 10 },
+  });
+  assert.equal(cree.statut, 201);
+  const promo = cree.json as Record<string, unknown>;
+  assert.equal(promo.produitId, 'P01');
+  assert.equal(promo.valeur, 10);
+  assert.equal(promo.actif, true);
+  (globalThis as Record<string, unknown>).promoTestId = promo.id as string;
+  // Liste lisible par tous les rôles.
+  const liste = await api('/api/promotions', { entetes: { Authorization: `Bearer ${tokenBoutiquier}` } });
+  assert.equal(liste.statut, 200);
+  assert.ok((liste.json as unknown[]).some((p) => (p as Record<string, unknown>).id === promo.id));
+});
+
+test('v0.9.0 — commande avec promotion active : total remisé recalculé côté serveur', async () => {
+  const r = await api('/api/commandes', {
+    methode: 'POST',
+    entetes: ENTETE_BOUTIQUIER,
+    corps: { id: 'KB-TEST-PROMO', boutiqueId: 'B104', lignes: [{ produitId: 'P01', quantite: 1 }], paiement: 'ESPECES' },
+  });
+  assert.equal(r.statut, 201);
+  const j = r.json as Record<string, unknown>;
+  assert.equal(j.sousTotal, 22500);
+  assert.equal(j.remise, 2250);
+  assert.equal(j.total, 20250);
+  assert.ok(Array.isArray(j.promotionsAppliquees) && (j.promotionsAppliquees as unknown[]).length === 1);
+  // Le minimum de commande (20 000) est testé sur le total remisé : 20 250 passe.
+  // La transaction du registre est créée à la commande (espèces : EN_ATTENTE).
+  const tx = await prisma.transaction.findUnique({ where: { reference: 'TRX-KB-TEST-PROMO' } });
+  assert.ok(tx, 'transaction du registre absente');
+  assert.equal(tx.montant, 20250);
+  assert.equal(tx.statut, 'EN_ATTENTE');
+  assert.equal(tx.simulation, false);
+});
+
+test('v0.9.0 — désactivation d’une promotion : la commande suivante est au prix plein', async () => {
+  const id = (globalThis as Record<string, unknown>).promoTestId as string;
+  const patch = await api(`/api/promotions/${id}`, {
+    methode: 'PATCH',
+    entetes: { Authorization: `Bearer ${tokenAdmin}` },
+    corps: { actif: false },
+  });
+  assert.equal(patch.statut, 200);
+  assert.equal((patch.json as Record<string, unknown>).actif, false);
+  const r = await api('/api/commandes', {
+    methode: 'POST',
+    entetes: ENTETE_BOUTIQUIER,
+    corps: { id: 'KB-TEST-PROMO-OFF', boutiqueId: 'B104', lignes: [{ produitId: 'P01', quantite: 1 }], paiement: 'ESPECES' },
+  });
+  assert.equal(r.statut, 201);
+  assert.equal((r.json as Record<string, unknown>).total, 22500);
+  assert.equal((r.json as Record<string, unknown>).remise, 0);
+});
+
+// --- v0.9.0 : moyens de paiement enregistrés (masqués, jamais de données brutes) --
+
+test('v0.9.0 — moyens enregistrés : création masquée, 422 sur donnée brute, isolation boutique', async () => {
+  // Donnée brute refusée : numéro complet.
+  const brut = await api('/api/moyens-enregistres', {
+    methode: 'POST',
+    entetes: { Authorization: `Bearer ${tokenBoutiquier}` },
+    corps: { boutiqueId: 'B104', type: 'ORANGE_MONEY', labelMasque: 'Orange Money ••• •• 01', derniersChiffres: '01', numeroComplet: '70000001' },
+  });
+  assert.equal(brut.statut, 422);
+  // Donnée brute refusée : code PIN.
+  const pin = await api('/api/moyens-enregistres', {
+    methode: 'POST',
+    entetes: { Authorization: `Bearer ${tokenBoutiquier}` },
+    corps: { boutiqueId: 'B104', type: 'ORANGE_MONEY', labelMasque: 'Orange Money ••• •• 01', derniersChiffres: '01', pin: '1234' },
+  });
+  assert.equal(pin.statut, 422);
+  // Autre boutique dans le corps : le serveur l'ignore et utilise la
+  // boutique de la session (B104) — on ne peut pas enregistrer pour B109.
+  const autre = await api('/api/moyens-enregistres', {
+    methode: 'POST',
+    entetes: { Authorization: `Bearer ${tokenBoutiquier}` },
+    corps: { boutiqueId: 'B109', type: 'WAVE', labelMasque: 'Wave ••• •• 04', derniersChiffres: '04' },
+  });
+  assert.equal(autre.statut, 201);
+  assert.equal((autre.json as Record<string, unknown>).boutiqueId, 'B104');
+  // Nettoyage : on désactive ce moyen (il ne sert qu'à prouver l'isolation).
+  const autreSuppr = await api(`/api/moyens-enregistres/${(autre.json as Record<string, unknown>).id}`, {
+    methode: 'DELETE',
+    entetes: { Authorization: `Bearer ${tokenBoutiquier}` },
+  });
+  assert.equal(autreSuppr.statut, 200);
+  // Création valide : seul le masqué est stocké.
+  const cree = await api('/api/moyens-enregistres', {
+    methode: 'POST',
+    entetes: { Authorization: `Bearer ${tokenBoutiquier}` },
+    corps: { boutiqueId: 'B104', type: 'ORANGE_MONEY', labelMasque: 'Orange Money ••• •• 01', derniersChiffres: '01' },
+  });
+  assert.equal(cree.statut, 201);
+  const moyen = cree.json as Record<string, unknown>;
+  assert.equal(moyen.labelMasque, 'Orange Money ••• •• 01');
+  assert.equal(moyen.derniersChiffres, '01');
+  assert.equal('numeroComplet' in moyen, false);
+  const enBase = await prisma.moyenEnregistre.findUnique({ where: { id: moyen.id as string } });
+  assert.ok(enBase);
+  assert.equal(enBase.labelMasque, 'Orange Money ••• •• 01');
+  (globalThis as Record<string, unknown>).moyenTestId = moyen.id as string;
+  // Lecture admin : voit le masqué ; lecture boutiquier : la sienne seulement.
+  const admin = await api('/api/moyens-enregistres', { entetes: { Authorization: `Bearer ${tokenAdmin}` } });
+  assert.equal(admin.statut, 200);
+  assert.ok((admin.json as unknown[]).some((m) => (m as Record<string, unknown>).id === moyen.id));
+  const bout = await api('/api/moyens-enregistres', { entetes: { Authorization: `Bearer ${tokenBoutiquier}` } });
+  assert.equal(bout.statut, 200);
+  assert.ok((bout.json as unknown[]).every((m) => (m as Record<string, unknown>).boutiqueId === 'B104'));
+  // Suppression = désactivation (actif=false), l'entrée disparaît de la liste.
+  const suppr = await api(`/api/moyens-enregistres/${moyen.id}`, {
+    methode: 'DELETE',
+    entetes: { Authorization: `Bearer ${tokenBoutiquier}` },
+  });
+  assert.equal(suppr.statut, 200);
+  assert.equal((suppr.json as Record<string, unknown>).ok, true);
+  const enBaseApres = await prisma.moyenEnregistre.findUnique({ where: { id: moyen.id as string } });
+  assert.equal(enBaseApres?.actif, false);
+  const apres = await api('/api/moyens-enregistres', { entetes: { Authorization: `Bearer ${tokenAdmin}` } });
+  assert.ok(!(apres.json as unknown[]).some((m) => (m as Record<string, unknown>).id === moyen.id));
+});
+
+test('v0.9.0 — synchro moyen_paiement : masqué accepté, donnée brute rejetée', async () => {
+  const ok = await api('/api/sync', {
+    methode: 'POST',
+    entetes: ENTETE_BOUTIQUIER,
+    corps: {
+      idempotenceKey: 'SYNC-MOYEN-1',
+      type: 'moyen_paiement',
+      payload: { boutiqueId: 'B104', type: 'WAVE', labelMasque: 'Wave ••• •• 04', derniersChiffres: '04' },
+    },
+  });
+  assert.equal(ok.statut, 200);
+  assert.equal((ok.json as Record<string, unknown>).statut, 'ok');
+  const enBase = await prisma.moyenEnregistre.findFirst({ where: { boutiqueId: 'B104', type: 'WAVE', actif: true } });
+  assert.ok(enBase);
+  assert.equal(enBase.labelMasque, 'Wave ••• •• 04');
+  const brut = await api('/api/sync', {
+    methode: 'POST',
+    entetes: ENTETE_BOUTIQUIER,
+    corps: {
+      idempotenceKey: 'SYNC-MOYEN-2',
+      type: 'moyen_paiement',
+      payload: { boutiqueId: 'B104', type: 'ORANGE_MONEY', labelMasque: 'Orange Money ••• •• 01', derniersChiffres: '01', numeroTelephone: '70000001' },
+    },
+  });
+  assert.equal(brut.statut, 422);
+});
+
+// --- v0.9.0 : carte bancaire + registre des transactions --------------------------
+
+test('v0.9.0 — paiement par carte bancaire : adaptateur SIMULATION, statut SIMULATION_PAYE', async () => {
+  const cmd = await api('/api/commandes', {
+    methode: 'POST',
+    entetes: ENTETE_BOUTIQUIER,
+    corps: { id: 'KB-TEST-CARTE', boutiqueId: 'B104', lignes: [{ produitId: 'P01', quantite: 1 }], paiement: 'ESPECES' },
+  });
+  assert.equal(cmd.statut, 201);
+  const init = await api('/api/paiements/initier', {
+    methode: 'POST',
+    entetes: { Authorization: `Bearer ${tokenBoutiquier}` },
+    corps: { commandeId: 'KB-TEST-CARTE', moyen: 'CARTE_BANCAIRE' },
+  });
+  assert.equal(init.statut, 201);
+  const p = init.json as Record<string, unknown>;
+  assert.equal(p.statut, 'SIMULATION_PAYE');
+  assert.equal(p.simulation, true);
+  assert.match(String(p.reference), /^CARTE-SIM-KB-TEST-CARTE/);
+  assert.match(String(p.message), /SIMULATION/);
+  const tx = await prisma.transaction.findUnique({ where: { reference: 'TRX-KB-TEST-CARTE' } });
+  assert.ok(tx);
+  assert.equal(tx.moyen, 'CARTE_BANCAIRE');
+  assert.equal(tx.statut, 'SIMULATION_PAYE');
+});
+
+test('v0.9.0 — registre des transactions : lecture admin, boutiquier refusé, journal d’audit', async () => {
+  const refuse = await api('/api/transactions', { entetes: { Authorization: `Bearer ${tokenBoutiquier}` } });
+  assert.equal(refuse.statut, 403);
+  const liste = await api('/api/transactions', { entetes: { Authorization: `Bearer ${tokenAdmin}` } });
+  assert.equal(liste.statut, 200);
+  const lignes = liste.json as Record<string, unknown>[];
+  assert.ok(lignes.some((t) => t.reference === 'TRX-KB-TEST-MIN'));
+  const min = lignes.find((t) => t.reference === 'TRX-KB-TEST-MIN')!;
+  assert.equal(min.statut, 'SIMULATION_PAYE');
+  assert.equal(min.moyen, 'ORANGE_MONEY');
+  assert.ok(Array.isArray(min.journal) && (min.journal as unknown[]).length >= 2);
+  // Détail par référence : journal lisible, nom de boutique résolu.
+  const detail = await api('/api/transactions/TRX-KB-TEST-MIN', { entetes: { Authorization: `Bearer ${tokenAdmin}` } });
+  assert.equal(detail.statut, 200);
+  assert.equal((detail.json as Record<string, unknown>).boutiqueNom, 'Boutique Exemple #104');
+  assert.ok(Array.isArray((detail.json as Record<string, unknown>).journal));
+  // Référence inconnue -> 404.
+  const inconnu = await api('/api/transactions/TRX-INCONNUE', { entetes: { Authorization: `Bearer ${tokenAdmin}` } });
+  assert.equal(inconnu.statut, 404);
+  // Filtre par boutique : seules les transactions B104.
+  const filtre = await api('/api/transactions?boutiqueId=B109', { entetes: { Authorization: `Bearer ${tokenAdmin}` } });
+  assert.equal(filtre.statut, 200);
+  assert.ok((filtre.json as unknown[]).every((t) => (t as Record<string, unknown>).boutiqueId === 'B109'));
+});
+
+test('v0.9.0 — sync/pull renvoie les promotions (toutes, actives ou non)', async () => {
+  const r = await api('/api/sync/pull', { entetes: { Authorization: `Bearer ${tokenBoutiquier}` } });
+  assert.equal(r.statut, 200);
+  const j = r.json as Record<string, unknown>;
+  assert.ok(Array.isArray(j.promotions));
+  const id = (globalThis as Record<string, unknown>).promoTestId as string;
+  assert.ok((j.promotions as Record<string, unknown>[]).some((p) => p.id === id));
+});
