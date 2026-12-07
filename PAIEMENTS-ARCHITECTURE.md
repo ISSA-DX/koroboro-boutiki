@@ -107,8 +107,8 @@ simulation étiquetée comme les mobile money.
 
 ### 3.4 Promotions
 
-L'admin crée une promotion : un produit, une remise **en % (1–90 %) ou
-en montant fixe (100 FCFA minimum, toujours inférieure au prix)**,
+L'admin crée une promotion : un produit, une remise **en % (1–99 %) ou
+en montant fixe (1 FCFA minimum, toujours inférieure au prix)**,
 une période de validité (début / fin), active ou non.
 
 - **Application** : le prix remisé s'applique dans le catalogue
@@ -129,6 +129,14 @@ une période de validité (début / fin), active ou non.
 - **Création** : admin en ligne uniquement (comme les autres actions
   admin) ; la promotion est créée sur le serveur et reprise dans le
   tirage (`GET /api/sync/pull`) pour tous les téléphones.
+- **Remise sur la fiche produit (v0.9.1, D44)** : la remise se définit
+  aussi directement sur le produit, à la création comme à l'édition
+  (section « Promotion / remise » de la fiche) — même modèle, mêmes
+  règles, même liste : la remise créée sur une fiche apparaît dans la
+  section « Promotions » et inversement. Elle voyage vers le serveur
+  dans la charge des actions de synchro `produit` / `produit_modif`
+  (création atomique avec le produit, sans course) ; à l'édition,
+  l'ancienne remise en vigueur est désactivée et remplacée.
 
 ## 4. Registre des transactions (modèle de données)
 
@@ -443,7 +451,7 @@ signature**.
 | GET | `/api/paiements/:id` | boutiquier / admin / livreur | Statut, libellé, `montantAEncaisser` (inchangé) |
 | POST | `/api/paiements/webhook` | public (opérateur) | **501** tant que l'intégration réelle n'est pas configurée (inchangé) |
 | GET | `/api/promotions` | tous | Promotions (actives + passées ; le mobile n'applique que les actives en période) |
-| POST | `/api/promotions` | admin | Crée une promotion (validation : % 1–90, montant fixe < prix, fin > début) |
+| POST | `/api/promotions` | admin | Crée une promotion (validation : % 1–99, montant fixe < prix, fin > début) |
 | PATCH | `/api/promotions/:id` | admin | Active / désactive une promotion |
 | GET | `/api/moyens-enregistres` | boutiquier (sa boutique) / admin (toutes) | Moyens enregistrés — **masqués uniquement** |
 | POST | `/api/moyens-enregistres` | boutiquier | Enregistre un moyen — refuse tout numéro complet / PIN / CVV (422) |

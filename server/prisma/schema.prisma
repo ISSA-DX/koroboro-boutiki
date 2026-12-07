@@ -147,6 +147,10 @@ model Notification {
   id         String   @id @default(cuid())
   role       Role?
   boutiqueId String?
+  /// Livreur destinataire (v0.9.1, D42) : quand il est renseigné, seul
+  /// ce livreur voit la notification (les autres livreurs ne la voient
+  /// pas). Null = tous les livreurs du rôle.
+  livreurNom String?
   titre      String
   message    String
   lue        Boolean  @default(false)
@@ -215,9 +219,20 @@ model Boutique {
   gerant      String
   telephone   String
   quartier    String
+  /// v0.9.1 (D41) : repère pour trouver la boutique (comme côté mobile).
+  adresse     String?
   rccm        String?
   statut      StatutBoutique  @default(EN_ATTENTE)
   capacite    String?
+  /// v0.9.1 (D41) : moyen de paiement par défaut du boutiquier — type +
+  /// référence MASQUÉE seulement (labelMasque + derniersChiffres).
+  /// `moyenDefautMoyenId` relie le défaut à un moyen enregistré (null
+  /// pour « Espèces »). Aucune colonne pour un numéro complet, un PIN
+  /// ou un CVV : le schéma lui-même rend le stockage impossible.
+  moyenDefautType           MoyenPaiement?
+  moyenDefautLabelMasque    String?
+  moyenDefautDerniersChiffres String?
+  moyenDefautMoyenId        String?
   creeLe      DateTime        @default(now())
   users       User[]
   commandes   Commande[]
@@ -230,6 +245,7 @@ model Boutique {
   comptages   Comptage[]
   moyensEnregistres MoyenEnregistre[]
   transactions Transaction[]
+  demandesChangementMoyen DemandeChangementMoyen[]
 }
 
 model Produit {
@@ -451,7 +467,7 @@ model Promotion {
   id        String   @id @default(cuid())
   produitId String
   produit   Produit  @relation(fields: [produitId], references: [id])
-  /// POURCENTAGE (valeur 1–90) ou MONTANT_FIXE (FCFA, < prix de vente).
+  /// POURCENTAGE (valeur 1–99) ou MONTANT_FIXE (FCFA, < prix de vente).
   type      String
   valeur    Int
   debut     DateTime
@@ -480,6 +496,27 @@ model MoyenEnregistre {
   actif            Boolean       @default(true)
   creeLe           DateTime      @default(now())
   majLe            DateTime      @updatedAt
+}
+
+/// Demande du boutiquier à l'admin : changer son moyen de paiement par
+/// défaut (v0.9.1, D41). Le nouveau moyen est décrit sous forme masquée
+/// uniquement (type + labelMasque + derniersChiffres) — jamais de numéro
+/// complet. Statut : EN_ATTENTE | APPLIQUEE | REFUSEE.
+model DemandeChangementMoyen {
+  id               String   @id @default(cuid())
+  boutiqueId       String
+  boutique         Boutique @relation(fields: [boutiqueId], references: [id])
+  type             MoyenPaiement
+  labelMasque      String
+  derniersChiffres String
+  moyenId          String?
+  reseau           String?
+  titulaire        String?
+  statut           String   @default("EN_ATTENTE")
+  motifRefus       String?
+  creeLe           DateTime @default(now())
+  traiteLe         DateTime?
+  traitePar        String?
 }
 
 /// Ligne du registre des transactions (v0.9.0) : chaque opération

@@ -10,8 +10,60 @@ espèces ou en mobile money).
 Voir `DECISIONS.md` pour les décisions du projet (dont le contournement de la
 règle J+90 décidé par Issa le 2026-12-05, et D16 phase finale).
 
-Version : **0.9.0** (mobile `package.json`, `android/app/build.gradle`
-`versionName "0.9.0"`, `versionCode 12`, `applicationId com.koroboro.boutiki`).
+Version : **0.9.1** (mobile `package.json`, `android/app/build.gradle`
+`versionName "0.9.1"`, `versionCode 13`, `applicationId com.koroboro.boutiki`).
+
+## Nouveautés 0.9.1 (2026-12-08, cinq chantiers — retours de test d'Issa sur la 0.9.0)
+
+### D40 — Visibilité livreur : les nouveautés 0.9.0 doivent se voir dès l'ouverture
+
+- **Cause du problème** : le travail 0.9.0 du livreur était bien dans l'APK, mais invisible à l'ouverture — la file « Commandes reçues » ne s'affichait que si une commande était assignée (aucune dans la graine), et la carte n'apparaissait qu'après le démarrage de la tournée (ou dans le détail d'un arrêt).
+- **« Commandes reçues » toujours visible** : la section s'affiche même vide, avec un état vide clair (« Aucune commande reçue pour le moment — l'admin vous assignera des commandes ici ») ; dès qu'une commande est assignée, elle apparaît avec accepter / refuser.
+- **Graine : 4 commandes assignées** (fusion D40 + D42) : KB-2026-0142 Ibrahim Diallo (B109, Sébénikoro, 27 300 FCFA Orange Money), KB-2026-0143 Seydou Keïta (B112, Badalabougou, 24 300 FCFA espèces), KB-2026-0144 Moussa Traoré (B106, Kalaban Coura, 41 000 FCFA espèces), KB-2026-0145 Moussa Traoré (B109, Sébénikoro, 30 800 FCFA Orange Money). Numéros sous le compteur (150) ; le tableau de bord admin passe à 11 commandes (B106 1 en cours, B109 3 en cours, B112 2 en cours).
+- **Carte GPS visible dès l'ouverture** : aperçu de la carte (arrêts du jour, Bamako, prochain arrêt + heure estimée) en haut de « Ma tournée du jour », en mode compact ; la carte complète reste dans le détail d'un arrêt.
+- **Repères « Nouveau »** : pastille discrète sur les sections 0.9.0 du livreur (Commandes reçues, carte, messagerie).
+
+### D41 — Moyen de paiement par défaut du boutiquier
+
+- **Création du compte boutiquier (admin)** : formulaire « Créer un compte boutiquier » dans « Boutiques affiliées » avec le choix obligatoire du **moyen de paiement par défaut** — Orange Money / Moov Money / Wave / Carte bancaire / **Espèces (proposé par défaut)**. Le numéro saisi sert uniquement à construire le libellé masqué, puis il est jeté. La boutique naît « en attente » ; après approbation, le boutiquier se connecte avec son numéro + code 1234 (démo).
+- **Affichage du défaut** : fiche boutique admin (« Moyen de paiement par défaut »), « Ma boutique » du boutiquier (ligne dédiée + pastille « Par défaut »), « Paiements & registre » par boutique.
+- **Changement par le boutiquier** : bouton « Définir par défaut » sur chaque moyen enregistré dans « Mes moyens de paiement » ; retirer le moyen par défaut fait retomber le défaut sur « Espèces ».
+- **Demande à l'admin** : le boutiquier peut « Demander le changement à l'admin » (une seule demande en attente à la fois) ; l'admin l'applique ou la refuse avec un motif dans « Paiements & registre » ; le boutiquier suit le statut. L'admin peut aussi changer directement le défaut depuis la fiche boutique.
+- **Graine EXEMPLE** : B104 a pour défaut Orange Money `••• •• 01` ; les autres boutiques ont « Espèces ».
+- **Sécurité** : seul le masqué est accepté et stocké — donnée brute refusée avec 422, aucun numéro complet, PIN ou CVV.
+
+### D42 — Isolation des comptes livreurs : chaque livreur ne voit que SON compte
+
+- **3 comptes livreurs EXEMPLE distincts** (codes personnels distincts) :
+
+  | Livreur | Téléphone | Code personnel | Tournée (EXEMPLE) |
+  |---|---|---|---|
+  | Moussa Traoré | +223 00 00 00 03 | 1234 | Kalaban Coura |
+  | Ibrahim Diallo | +223 00 00 00 05 | 5678 | Sébénikoro |
+  | Seydou Keïta | +223 00 00 00 06 | 9012 | Badalabougou |
+
+  Chaque livreur se connecte avec SON téléphone + SON code ; le code d'un autre livreur est refusé. La session porte son identité (« Connecté : … » sur « Ma tournée du jour », « Ma caisse », « Mes tournées passées »).
+- **Isolation réelle, local ET serveur** : le livreur ne voit que SES tournées, SES commandes reçues, SES paiements, SES gains et SES messages. 4 trous serveur bouchés (refuser / retirer / échec de livraison et messages n'avaient aucun contrôle de propriété) — tentative sur la commande d'un collègue = 403 (REST) ou statut `erreur` (synchro). Les notifications peuvent être adressées à UN livreur.
+- **Ce qui ne change pas** : un seul bouton « Se déconnecter » rouge en pied de chaque écran ; les autres comptes de test et leurs codes sont inchangés.
+
+### D43 — Bouton « Ajouter le produit » introuvable
+
+- **Le bouton existait mais ne se voyait pas** : il s'appelait « Ajouter au catalogue », tout en bas d'un long formulaire, sous les miniatures de photos. Il s'appelle désormais **« Ajouter le produit »**.
+- **Barre d'action collante** : le bouton reste visible sans défiler, au-dessus de la navigation basse et du bouton « + » central — il n'est plus recouvert.
+- **Validation claire** : si un champ obligatoire manque, le tap affiche un message précis juste au-dessus du bouton et le champ en cause est entouré de rouge — jamais un silence, jamais un bouton invisible.
+- **Flux inchangé** : après l'ajout, la carte récapitulative avec « Allouer le stock de départ » et l'état « Nouveau — pas encore en stock » par boutique.
+
+### D44 — Remise (discount) directement sur la fiche produit
+
+- **Section « Promotion / remise »** sur le formulaire d'ajout ET d'édition d'un produit — « Sans remise » / « Remise en % » / « Montant fixe (FCFA) », valeur, dates de validité (facultatives : 30 jours par défaut), aperçu en direct du prix remisé (prix barré + pastille Promo). Même moteur que la section « Promotions » de l'admin : la remise créée sur une fiche apparaît dans « Promotions », et inversement.
+- **Bornes élargies** : remise en % de 1 à 99, montant fixe de 1 FCFA au moins et inférieur au prix — partout, dans les deux sens de création.
+- **Affichage** : carte produit du catalogue admin (pastille + prix barré), fiche détail boutiquier (nouvelle carte « Prix ») ; catalogue, panier et confirmation déjà couverts par le moteur 0.9.0.
+
+### Tests 0.9.1 (fusionnés — voir `VERIFICATION-091-MERGE.md`)
+
+- Mobile et serveur verts sur l'arbre fusionné, build web 0 erreur, `tsc` propre, `cap sync ios` OK.
+- Détail par chantier : `DECISIONS.md` D40, D41, D42, D43, D44.
+- **APK** : non publié — la mise en ligne attend la revue du parent.
 
 ## Nouveautés 0.9.0 (2026-12-08, cinq chantiers — demande d'Issa, en staging)
 

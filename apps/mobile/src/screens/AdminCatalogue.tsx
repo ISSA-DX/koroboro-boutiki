@@ -8,11 +8,24 @@
 // ---------------------------------------------------------------------------
 
 import { useEffect, useState } from 'react';
-import { PRODUITS, type Boutique, type Produit } from '../data/seed';
+import { PRODUITS, libellePromotion, type Boutique, type Produit, type Promotion } from '../data/seed';
 import { fcfa } from '../lib/format';
 import type { useMagasin } from '../lib/store';
+import { useAdmin } from '../lib/adminStore';
+import {
+  apercuRemise,
+  chargePromotion,
+  promotionDepuisSaisie,
+  remiseEnVigueur,
+  saisieDepuisPromotion,
+  saisieRemiseModifiee,
+  saisieRemiseVide,
+  type ActionPromotionFiche,
+  type SaisieRemise,
+} from '../lib/promotions';
 import {
   ajouterProduit,
+  champRefusNouveauProduit,
   ficheDe,
   modifierProduit,
   remettreProduit,
@@ -21,12 +34,137 @@ import {
   verifierNouveauProduit,
   IMAGE_PAR_DEFAUT,
   PRODUITS_RETIRES,
+  type ChampNouveauProduit,
   type NouveauProduit,
 } from '../lib/catalogue';
 
 type Magasin = ReturnType<typeof useMagasin>;
 
 export const FORMATS = ['Sac', 'Carton', 'Bidon', 'Paquet', 'Boîte', 'Pièce'];
+
+type Admin = ReturnType<typeof useAdmin>;
+
+/** Section « Promotion / remise » d'une fiche produit (v0.9.1, D44) :
+ *  la remise se définit ici, sur le produit — même moteur que la
+ *  section « Promotions » de l'admin (même modèle, mêmes règles).
+ *  `produitId` ne sert qu'à la validation : à la création, le produit
+ *  n'existe pas encore — on passe 'nouveau', le vrai id est mis à
+ *  l'enregistrement. */
+export function SectionRemiseProduit({
+  prixVente,
+  produitId,
+  saisie,
+  onChange,
+  remiseExistante,
+  idPrefix,
+}: {
+  prixVente: number;
+  produitId: string;
+  saisie: SaisieRemise;
+  onChange: (s: SaisieRemise) => void;
+  /** Remise en vigueur (édition) — remplacée si la saisie change. */
+  remiseExistante?: Promotion | null;
+  idPrefix: string;
+}) {
+  const apercu = apercuRemise(saisie, produitId, prixVente);
+  const prixValide = Number.isFinite(prixVente) && prixVente >= 1000;
+  return (
+    <fieldset className="portee">
+      <legend>Promotion / remise (facultatif)</legend>
+      <p className="etiquette" style={{ marginTop: 0 }}>
+        La remise s’applique dans le catalogue, le panier et la confirmation du boutiquier —
+        et elle apparaît aussi dans la section « Promotions » de l’admin.
+      </p>
+      <label className="radio">
+        <input
+          type="radio"
+          name={`${idPrefix}-remise`}
+          checked={saisie.mode === 'aucune'}
+          onChange={() => onChange({ ...saisie, mode: 'aucune' })}
+        />
+        Sans remise
+      </label>
+      <label className="radio">
+        <input
+          type="radio"
+          name={`${idPrefix}-remise`}
+          checked={saisie.mode === 'pourcentage'}
+          onChange={() => onChange({ ...saisie, mode: 'pourcentage' })}
+        />
+        Remise en %
+      </label>
+      <label className="radio">
+        <input
+          type="radio"
+          name={`${idPrefix}-remise`}
+          checked={saisie.mode === 'montant_fixe'}
+          onChange={() => onChange({ ...saisie, mode: 'montant_fixe' })}
+        />
+        Montant fixe (FCFA)
+      </label>
+      {saisie.mode !== 'aucune' && (
+        <>
+          {!prixValide && (
+            <p className="texte-erreur">Saisissez d’abord le prix de vente (1 000 FCFA au moins) pour définir une remise.</p>
+          )}
+          <label htmlFor={`${idPrefix}-remise-valeur`}>
+            {saisie.mode === 'pourcentage'
+              ? 'Remise en % (1–99)'
+              : 'Remise fixe en FCFA (1 FCFA au moins, inférieure au prix)'}
+            <input
+              id={`${idPrefix}-remise-valeur`}
+              type="number"
+              inputMode="numeric"
+              min={1}
+              step={1}
+              value={saisie.valeur}
+              onChange={(e) => onChange({ ...saisie, valeur: e.target.value })}
+              placeholder={saisie.mode === 'pourcentage' ? 'Ex. 10' : 'Ex. 500'}
+            />
+          </label>
+          <div className="deux-colonnes">
+            <label htmlFor={`${idPrefix}-remise-debut`}>
+              Début (AAAA-MM-JJ)
+              <input
+                id={`${idPrefix}-remise-debut`}
+                type="text"
+                value={saisie.debut}
+                onChange={(e) => onChange({ ...saisie, debut: e.target.value })}
+                placeholder="Ex. 2026-12-08"
+              />
+            </label>
+            <label htmlFor={`${idPrefix}-remise-fin`}>
+              Fin (AAAA-MM-JJ)
+              <input
+                id={`${idPrefix}-remise-fin`}
+                type="text"
+                value={saisie.fin}
+                onChange={(e) => onChange({ ...saisie, fin: e.target.value })}
+                placeholder="Ex. 2027-01-07"
+              />
+            </label>
+          </div>
+          <p className="etiquette">Dates modifiables — sans changement, la remise vaut 30 jours.</p>
+          {apercu && (
+            <p className="etiquette">
+              Prix actuel : <s>{fcfa(prixVente)}</s> → prix remisé : <strong>{fcfa(apercu.prixFinal)}</strong>{' '}
+              <span className="pastille pastille-ok">Promo {apercu.libelle}</span>
+            </p>
+          )}
+        </>
+      )}
+      {remiseExistante && saisieRemiseModifiee(saisie, remiseExistante) && (
+        <p className="etiquette">
+          Remise en vigueur : {libellePromotion(remiseExistante)} (du {remiseExistante.debut} au{' '}
+          {remiseExistante.fin}) —{' '}
+          {saisie.mode === 'aucune'
+            ? 'elle sera supprimée.'
+            : 'elle sera désactivée et remplacée par la nouvelle.'}
+        </p>
+      )}
+    </fieldset>
+  );
+}
 
 /** Réduit une photo choisie sur le téléphone (256 px max) pour la garder légère. */
 function lirePhoto(fichier: File): Promise<string> {
@@ -55,12 +193,16 @@ function lirePhoto(fichier: File): Promise<string> {
 
 export function AjoutProduitAdmin({
   magasin,
+  admin: adminProp,
   onAjoute,
   ouvertInitial,
   onOuvertInitialConsomme,
   onAllouerStock,
 }: {
   magasin: Magasin;
+  /** État admin partagé (Promotions, prix publiés) — passé par PrixAdmin ;
+   *  à défaut, une instance propre chargée depuis le stockage local. */
+  admin?: Admin;
   onAjoute?: (p: Produit) => void;
   /** Ouvrir le formulaire dès le montage (raccourci du tableau de bord). */
   ouvertInitial?: boolean;
@@ -69,6 +211,8 @@ export function AjoutProduitAdmin({
   /** « Allouer le stock de départ » : ouvre la fiche de la boutique. */
   onAllouerStock?: (boutiqueId: string) => void;
 }) {
+  const adminLocal = useAdmin();
+  const admin = adminProp ?? adminLocal;
   const categories = Array.from(new Set(PRODUITS.map((p) => p.categorie)));
   const [ouvert, setOuvert] = useState(ouvertInitial ?? false);
   // 0.5.0 : la demande d'ouverture ne vaut qu'une fois (au montage).
@@ -88,13 +232,23 @@ export function AjoutProduitAdmin({
   const [portee, setPortee] = useState<'toutes' | 'choix'>('toutes');
   const [boutiques, setBoutiques] = useState<string[]>([]);
   const [erreur, setErreur] = useState('');
+  // 0.9.1 (D43) : champ en cause, mis en évidence (bordure rouge) quand la
+  // validation refuse l'ajout — jamais un silence, jamais un bouton invisible.
+  const [champErreur, setChampErreur] = useState<ChampNouveauProduit | 'portee' | null>(null);
   const [message, setMessage] = useState('');
+  // v0.9.1 (D44) : remise définie sur la fiche produit.
+  const [remise, setRemise] = useState<SaisieRemise>(() => saisieRemiseVide());
   // 0.5.0 : récapitulatif par boutique après l'ajout (A7).
-  const [confirmation, setConfirmation] = useState<{ produit: Produit; boutiques: string[] } | null>(null);
+  const [confirmation, setConfirmation] = useState<{
+    produit: Produit;
+    boutiques: string[];
+    promotion?: Promotion | null;
+  } | null>(null);
 
   const vente = parseInt(prixVente, 10);
   const achat = parseInt(prixAchat, 10);
   const marge = Number.isFinite(vente) && Number.isFinite(achat) ? vente - achat : null;
+  const apercuRemiseProduit = apercuRemise(remise, 'nouveau', vente);
 
   function reinitialiser() {
     setNom('');
@@ -106,6 +260,13 @@ export function AjoutProduitAdmin({
     setPortee('toutes');
     setBoutiques([]);
     setAutreCategorie('');
+    setRemise(saisieRemiseVide());
+  }
+
+  /** L'erreur s'efface dès que l'admin retouche un champ. */
+  function effacerErreur() {
+    setErreur('');
+    setChampErreur(null);
   }
 
   function enregistrer() {
@@ -124,28 +285,53 @@ export function AjoutProduitAdmin({
     const refus = verifierNouveauProduit(nouveau);
     if (refus) {
       setErreur(refus);
+      setChampErreur(champRefusNouveauProduit(nouveau));
       return;
     }
     if (portee === 'choix' && boutiques.length === 0) {
       setErreur('Cochez au moins une boutique, ou choisissez « Toutes les boutiques ».');
+      setChampErreur('portee');
       return;
     }
+    // v0.9.1 (D44) : remise définie sur la fiche — validée contre le prix
+    // saisi, créée avec le produit (même promotion que dans la section
+    // « Promotions » de l'admin).
+    let promotion: Promotion | null = null;
+    if (remise.mode !== 'aucune') {
+      const construit = promotionDepuisSaisie(remise, 'nouveau', vente);
+      if ('erreur' in construit) {
+        setErreur(construit.erreur);
+        return;
+      }
+      promotion = construit.promotion;
+    }
     const produit = ajouterProduit(nouveau);
+    if (promotion) {
+      promotion = { ...promotion, produitId: produit.id };
+      admin.mettreAJour({ promotions: [promotion, ...admin.etat.promotions] });
+    }
     // Part au serveur par la file de synchronisation (rejouée au retour du
     // réseau, sans doublon grâce à la clé d'idempotence — docs/SYNC.md).
+    // La promotion voyage dans la même action que le produit (D44).
     magasin.enregistrerAction(
       'produit',
       `Produit ajouté : ${produit.nom} (${produit.id}) — ${portee === 'toutes' ? 'toutes les boutiques' : boutiques.join(', ')}`,
-      { produitId: produit.id, ...nouveau, image: nouveau.image ?? null },
+      {
+        produitId: produit.id,
+        ...nouveau,
+        image: nouveau.image ?? null,
+        ...(promotion ? { promotion: chargePromotion(promotion) } : {}),
+      },
     );
     setErreur('');
+    setChampErreur(null);
     setMessage('');
     // 0.5.0 (A7) : récapitulatif par boutique, avec le stock de départ à allouer.
     const boutiquesConcernees =
       portee === 'toutes'
         ? magasin.boutiques.map((b) => b.id)
         : [...boutiques];
-    setConfirmation({ produit, boutiques: boutiquesConcernees });
+    setConfirmation({ produit, boutiques: boutiquesConcernees, promotion });
     reinitialiser();
     setOuvert(false);
     onAjoute?.(produit);
@@ -178,6 +364,12 @@ export function AjoutProduitAdmin({
           ))}
         </ul>
         <p className="etiquette">Le produit est commandable par les boutiques, avec un stock de 0 pour l’instant.</p>
+        {confirmation.promotion && (
+          <p className="etiquette">
+            Remise {libellePromotion(confirmation.promotion)} du {confirmation.promotion.debut} au{' '}
+            {confirmation.promotion.fin} — visible dans la section « Promotions ».
+          </p>
+        )}
         <div className="rangee-actions">
           {onAllouerStock && boutiquesConcernees.length > 0 && (
             <button type="button" className="btn btn-primaire" onClick={() => onAllouerStock(boutiquesConcernees[0].id)}>
@@ -221,17 +413,26 @@ export function AjoutProduitAdmin({
           <div className="etiquette">
             {(categorie === '__autre' ? autreCategorie : categorie) || 'Type'} · {formatLivraison}
           </div>
-          <div className="produit-prix">{Number.isFinite(vente) ? fcfa(vente) : '— F CFA'}</div>
+          <div className="produit-prix">
+            {apercuRemiseProduit ? (
+              <>
+                <s>{fcfa(vente)}</s> {fcfa(apercuRemiseProduit.prixFinal)}{' '}
+                <span className="pastille pastille-ok">Promo {apercuRemiseProduit.libelle}</span>
+              </>
+            ) : (
+              Number.isFinite(vente) ? fcfa(vente) : '— F CFA'
+            )}
+          </div>
         </div>
       </div>
 
-      <label>
+      <label className={champErreur === 'nom' ? 'champ-erreur' : undefined}>
         Nom du produit
-        <input type="text" value={nom} onChange={(e) => setNom(e.target.value)} placeholder="Ex. Huile Dinor 5 L" />
+        <input type="text" value={nom} aria-invalid={champErreur === 'nom' || undefined} onChange={(e) => { effacerErreur(); setNom(e.target.value); }} placeholder="Ex. Huile Dinor 5 L" />
       </label>
-      <label>
+      <label className={champErreur === 'categorie' ? 'champ-erreur' : undefined}>
         Type de produit
-        <select value={categorie} onChange={(e) => setCategorie(e.target.value)}>
+        <select value={categorie} aria-invalid={champErreur === 'categorie' || undefined} onChange={(e) => { effacerErreur(); setCategorie(e.target.value); }}>
           {categories.map((c) => (
             <option key={c} value={c}>{c}</option>
           ))}
@@ -239,15 +440,15 @@ export function AjoutProduitAdmin({
         </select>
       </label>
       {categorie === '__autre' && (
-        <label>
+        <label className={champErreur === 'categorie' ? 'champ-erreur' : undefined}>
           Nouveau type
-          <input type="text" value={autreCategorie} onChange={(e) => setAutreCategorie(e.target.value)} placeholder="Ex. Boissons fraîches" />
+          <input type="text" value={autreCategorie} aria-invalid={champErreur === 'categorie' || undefined} onChange={(e) => { effacerErreur(); setAutreCategorie(e.target.value); }} placeholder="Ex. Boissons fraîches" />
         </label>
       )}
       <div className="deux-colonnes">
-        <label>
+        <label className={champErreur === 'formatLivraison' ? 'champ-erreur' : undefined}>
           Livré en
-          <select value={formatLivraison} onChange={(e) => setFormatLivraison(e.target.value)}>
+          <select value={formatLivraison} aria-invalid={champErreur === 'formatLivraison' || undefined} onChange={(e) => { effacerErreur(); setFormatLivraison(e.target.value); }}>
             {FORMATS.map((f) => (
               <option key={f} value={f}>{f}</option>
             ))}
@@ -259,13 +460,13 @@ export function AjoutProduitAdmin({
         </label>
       </div>
       <div className="deux-colonnes">
-        <label>
+        <label className={champErreur === 'prixVente' ? 'champ-erreur' : undefined}>
           Prix de vente (FCFA, 1 000 au moins)
-          <input type="number" inputMode="numeric" min={1000} step={100} value={prixVente} onChange={(e) => setPrixVente(e.target.value)} />
+          <input type="number" inputMode="numeric" min={1000} step={100} value={prixVente} aria-invalid={champErreur === 'prixVente' || undefined} onChange={(e) => { effacerErreur(); setPrixVente(e.target.value); }} />
         </label>
-        <label>
+        <label className={champErreur === 'prixAchat' ? 'champ-erreur' : undefined}>
           Prix d’achat (admin seul)
-          <input type="number" inputMode="numeric" min={0} step={100} value={prixAchat} onChange={(e) => setPrixAchat(e.target.value)} />
+          <input type="number" inputMode="numeric" min={0} step={100} value={prixAchat} aria-invalid={champErreur === 'prixAchat' || undefined} onChange={(e) => { effacerErreur(); setPrixAchat(e.target.value); }} />
         </label>
       </div>
       {marge !== null && (
@@ -273,9 +474,16 @@ export function AjoutProduitAdmin({
           Marge par unité : <strong>{fcfa(marge)}</strong>
         </p>
       )}
-      <label>
+      <SectionRemiseProduit
+        prixVente={vente}
+        produitId="nouveau"
+        saisie={remise}
+        onChange={setRemise}
+        idPrefix="ajout"
+      />
+      <label className={champErreur === 'ventesSemaine' ? 'champ-erreur' : undefined}>
         Ventes estimées par semaine et par boutique
-        <input type="number" inputMode="numeric" min={0} step={1} value={ventesSemaine} onChange={(e) => setVentesSemaine(e.target.value)} />
+        <input type="number" inputMode="numeric" min={0} step={1} value={ventesSemaine} aria-invalid={champErreur === 'ventesSemaine' || undefined} onChange={(e) => { effacerErreur(); setVentesSemaine(e.target.value); }} />
       </label>
       <p className="etiquette">Sert à calculer les jours de stock et la quantité suggérée au boutiquier.</p>
 
@@ -304,14 +512,14 @@ export function AjoutProduitAdmin({
         ))}
       </div>
 
-      <fieldset className="portee">
+      <fieldset className={champErreur === 'portee' ? 'portee champ-erreur' : 'portee'}>
         <legend>Visible par</legend>
         <label className="radio">
-          <input type="radio" name="portee" checked={portee === 'toutes'} onChange={() => setPortee('toutes')} />
+          <input type="radio" name="portee" checked={portee === 'toutes'} onChange={() => { effacerErreur(); setPortee('toutes'); }} />
           Toutes les boutiques ({magasin.boutiques.length})
         </label>
         <label className="radio">
-          <input type="radio" name="portee" checked={portee === 'choix'} onChange={() => setPortee('choix')} />
+          <input type="radio" name="portee" checked={portee === 'choix'} onChange={() => { effacerErreur(); setPortee('choix'); }} />
           Seulement certaines boutiques
         </label>
         {portee === 'choix' && (
@@ -334,13 +542,18 @@ export function AjoutProduitAdmin({
         )}
       </fieldset>
 
-      {erreur && <p className="texte-erreur" role="alert">{erreur}</p>}
-      <button type="button" className="btn btn-primaire" onClick={enregistrer}>
-        Ajouter au catalogue
-      </button>
-      <button type="button" className="btn btn-secondaire espacement-haut" onClick={() => { setOuvert(false); setErreur(''); setConfirmation(null); }}>
-        Annuler
-      </button>
+      {/* 0.9.1 (D43) : barre d'action collante — le bouton « Ajouter le
+          produit » reste visible sans défiler, au-dessus de la navigation
+          basse et du bouton « + » central qui dépasse de 22 px. */}
+      <div className="barre-action-ajout">
+        {erreur && <p className="texte-erreur" role="alert">{erreur}</p>}
+        <button type="button" className="btn btn-primaire" onClick={enregistrer}>
+          Ajouter le produit
+        </button>
+        <button type="button" className="btn btn-secondaire espacement-haut" onClick={() => { setOuvert(false); effacerErreur(); setConfirmation(null); }}>
+          Annuler
+        </button>
+      </div>
     </div>
   );
 }
@@ -397,13 +610,18 @@ function ChoixPhoto({ image, onChoisir }: { image: string; onChoisir: (src: stri
 
 export function ModifierProduitAdmin({
   magasin,
+  admin: adminProp,
   produit,
   onFini,
 }: {
   magasin: Magasin;
+  /** État admin partagé (voir AjoutProduitAdmin). */
+  admin?: Admin;
   produit: Produit;
   onFini: (message: string) => void;
 }) {
+  const adminLocal = useAdmin();
+  const admin = adminProp ?? adminLocal;
   const depart = ficheDe(produit);
   const categories = Array.from(new Set([...PRODUITS.map((p) => p.categorie), depart.categorie]));
   const formats = Array.from(new Set([...FORMATS, depart.formatLivraison]));
@@ -417,6 +635,12 @@ export function ModifierProduitAdmin({
   const [portee, setPortee] = useState<'toutes' | 'choix'>(depart.boutiques.length > 0 ? 'choix' : 'toutes');
   const [boutiques, setBoutiques] = useState<string[]>(depart.boutiques);
   const [erreur, setErreur] = useState('');
+  // v0.9.1 (D44) : remise de la fiche — pré-remplie avec la remise en
+  // vigueur (la plus grosse des actives), validée contre le prix publié
+  // (les prix se changent au-dessus, pas dans cette fiche).
+  const prixPublie = admin.etat.publie[produit.id]?.vente ?? produit.prixVente;
+  const remiseExistante = remiseEnVigueur(admin.etat.promotions, produit.id, prixPublie);
+  const [remise, setRemise] = useState<SaisieRemise>(() => saisieDepuisPromotion(remiseExistante));
 
   function enregistrer() {
     const fiche = {
@@ -437,19 +661,68 @@ export function ModifierProduitAdmin({
       setErreur('Cochez au moins une boutique, ou choisissez « Toutes les boutiques ».');
       return;
     }
+    // v0.9.1 (D44) : changement de remise — l'ancienne est désactivée,
+    // la nouvelle créée ; rien ne part si la saisie n'a pas changé.
+    let promotionAction: ActionPromotionFiche | undefined;
+    let messageRemise = '';
+    if (saisieRemiseModifiee(remise, remiseExistante)) {
+      if (remise.mode === 'aucune') {
+        if (remiseExistante) {
+          admin.mettreAJour({
+            promotions: admin.etat.promotions.map((p) =>
+              p.id === remiseExistante.id ? { ...p, actif: false } : p,
+            ),
+          });
+          promotionAction = { mode: 'desactiver', promotionId: remiseExistante.id };
+          messageRemise = ' Remise supprimée.';
+        }
+      } else {
+        const construit = promotionDepuisSaisie(remise, produit.id, prixPublie);
+        if ('erreur' in construit) {
+          setErreur(construit.erreur);
+          return;
+        }
+        const nouvelle = construit.promotion;
+        if (nouvelle) {
+          const maj = admin.etat.promotions.map((p) =>
+            remiseExistante && p.id === remiseExistante.id ? { ...p, actif: false } : p,
+          );
+          admin.mettreAJour({ promotions: [nouvelle, ...maj] });
+          promotionAction = {
+            mode: 'creer',
+            promotion: chargePromotion(nouvelle),
+            ...(remiseExistante ? { desactiverId: remiseExistante.id } : {}),
+          };
+          messageRemise = ` Remise ${libellePromotion(nouvelle)} appliquée.`;
+        }
+      }
+    }
     const maj = modifierProduit(produit.id, fiche);
     magasin.enregistrerAction(
       'produit_modif',
       `Fiche modifiée : ${fiche.nom.trim()} (${produit.id})`,
-      { produitId: produit.id, ...fiche, image: fiche.image || null },
+      {
+        produitId: produit.id,
+        ...fiche,
+        image: fiche.image || null,
+        ...(promotionAction ? { promotionAction } : {}),
+      },
     );
-    onFini(`Fiche de ${maj?.nom ?? produit.id} enregistrée — les boutiques la voient tout de suite.`);
+    onFini(`Fiche de ${maj?.nom ?? produit.id} enregistrée — les boutiques la voient tout de suite.${messageRemise}`);
   }
 
   return (
     <div className="formulaire-fiche">
       <h4 style={{ margin: '12px 0 4px' }}>Modifier la fiche</h4>
       <p className="etiquette" style={{ marginTop: 0 }}>Les prix se changent au-dessus (brouillon puis publication).</p>
+      <SectionRemiseProduit
+        prixVente={prixPublie}
+        produitId={produit.id}
+        saisie={remise}
+        onChange={setRemise}
+        remiseExistante={remiseExistante}
+        idPrefix={`modif-${produit.id}`}
+      />
       <label>
         Nom du produit
         <input type="text" value={nom} onChange={(e) => setNom(e.target.value)} />

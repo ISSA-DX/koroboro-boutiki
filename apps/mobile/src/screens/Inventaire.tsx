@@ -13,9 +13,10 @@
 // ---------------------------------------------------------------------------
 
 import { useMemo, useState } from 'react';
-import { REGLES, STATUTS_COMMANDE, jourISO, libellePaiement, normaliserRecherche, phraseConsommation } from '../data/seed';
+import { REGLES, STATUTS_COMMANDE, jourISO, libellePaiement, libellePromotion, normaliserRecherche, phraseConsommation, prixAvecPromotion, promotionApplicable } from '../data/seed';
 import type { Commande } from '../data/seed';
 import { estNouveauProduit, inventaireBoutique, pastilleStockBoutique, tendanceHebdo, ventes14jPour, ventesHebdoPour } from '../data/admin';
+import { prixPublie, useAdmin } from '../lib/adminStore';
 import { fcfa } from '../lib/format';
 import type { useMagasin } from '../lib/store';
 import { BandeauExemple, BarreSynchro, Compteur, JaugeStock } from '../components/ui';
@@ -529,6 +530,9 @@ export function DetailProduitInventaire({
   nav: NavigationBoutiquier;
 }) {
   const produit = magasin.produits.find((p) => p.id === produitId) ?? null;
+  // v0.9.1 (D44) : état admin pour le prix publié et les remises (appelé
+  // avant tout retour anticipé — règles des hooks).
+  const admin = useAdmin();
   const inventaire = useMemo(
     () => inventaireBoutique(magasin.etat.boutiqueId, magasin.etat.stocks, magasin.etat.ventesJour),
     [magasin.etat.boutiqueId, magasin.etat.stocks, magasin.etat.ventesJour],
@@ -581,6 +585,16 @@ export function DetailProduitInventaire({
   const plusForte = [...hebdo].reverse().find((s) => s.unites === maxHebdo) ?? hebdo[hebdo.length - 1];
   const derniere = hebdo[hebdo.length - 1];
   const statutLabel = (c: Commande) => STATUTS_COMMANDE.find((s) => s.id === c.statut)?.label ?? c.statut;
+  // v0.9.1 (D44) : prix et remise en vigueur sur la fiche produit — même
+  // règle que le catalogue boutiquier (serveur d'abord, sinon admin).
+  const promotionsDetail =
+    magasin.etat.donneesServeur?.promotions && magasin.etat.donneesServeur.promotions.length > 0
+      ? magasin.etat.donneesServeur.promotions
+      : admin.etat.promotions;
+  const prixBrutDetail =
+    magasin.etat.donneesServeur?.prix.find((x) => x.id === p.id)?.prixVente ?? prixPublie(p.id, admin.etat).vente;
+  const promoDetail = promotionApplicable(promotionsDetail, p.id, prixBrutDetail);
+  const prixFinalDetail = promoDetail ? prixAvecPromotion(prixBrutDetail, promoDetail).prixFinal : prixBrutDetail;
 
   return (
     <div className="page">
@@ -623,6 +637,31 @@ export function DetailProduitInventaire({
         <p className="etiquette">
           Péremption du lot : {p.peremption ?? 'pas de date saisie'} (EXEMPLE) · Seuil d’alerte : {REGLES.seuilAmbreJours} jours (ambre) / {REGLES.seuilRougeJours} jour (rouge).
         </p>
+      </div>
+
+      {/* --- Prix ---------------------------------------------------------------- */}
+      <h2>Prix</h2>
+      <div className="carte">
+        <div className="ligne">
+          <span>Prix de vente</span>
+          <strong>
+            {promoDetail ? (
+              <>
+                <s>{fcfa(prixBrutDetail)}</s> {fcfa(prixFinalDetail)}
+              </>
+            ) : (
+              fcfa(prixBrutDetail)
+            )}
+          </strong>
+        </div>
+        {promoDetail ? (
+          <p>
+            <span className="pastille pastille-ok">Promo {libellePromotion(promoDetail)}</span>{' '}
+            <span className="etiquette">du {promoDetail.debut} au {promoDetail.fin}</span>
+          </p>
+        ) : (
+          <p className="etiquette">Aucune remise sur ce produit pour le moment.</p>
+        )}
       </div>
 
       {/* --- Ventes ------------------------------------------------------------ */}

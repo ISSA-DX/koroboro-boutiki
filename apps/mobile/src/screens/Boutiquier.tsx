@@ -558,7 +558,9 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
       // v0.5.0 : envoyée, en attente que l'admin en prenne acte.
       statut: 'en_attente',
       grossiste: 'Grossiste Exemple',
-      livreur: 'Livreur Exemple',
+      // v0.9.1 (D42) : une commande qui vient d'être créée n'a pas encore
+      // de livreur — l'admin l'assignera. Jamais de nom fictif.
+      livreur: '',
       creeLe: new Date().toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
     };
     const idFinal = magasin.ajouterCommande(commande);
@@ -978,7 +980,7 @@ export function CommandesBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
             <span className="total">{fcfa(c.total)}</span>
           </div>
           <p className="etiquette">
-            Paiement : {libellePaiement(c.paiement)} · Livreur : {c.livreur}
+            Paiement : {libellePaiement(c.paiement)} · Livreur : {c.livreur || 'Non assigné'}
           </p>
           <div style={{ marginTop: 6, marginBottom: 8 }}>
             <PastillePaiement paiement={c.paiement} />
@@ -1083,6 +1085,14 @@ export function MaBoutique({ magasin, nav, onRevoirGuide }: { magasin: Magasin; 
         <div className="ligne"><span>RCCM / NINA</span><strong>{boutique.rccm}</strong></div>
         <div className="ligne"><span>Statut</span><strong>{boutique.statut === 'active' ? 'Active' : 'En attente'}</strong></div>
         <div className="ligne"><span>Capacité</span><strong>{boutique.capacite}</strong></div>
+        <div className="ligne">
+          <span>Moyen de paiement par défaut</span>
+          <strong>{boutique.moyenPaiementDefaut.labelMasque}</strong>
+        </div>
+        <p className="etiquette">
+          Choisi à la création de votre compte — c’est le moyen proposé en premier pour vos
+          règlements. Vous pouvez le changer dans « Mes moyens de paiement ».
+        </p>
       </div>
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Mes moyens de paiement</h3>
@@ -1098,7 +1108,11 @@ export function MaBoutique({ magasin, nav, onRevoirGuide }: { magasin: Magasin; 
               <li key={m.id}>
                 <div className="ligne">
                   <span>{m.labelMasque}{m.reseau ? ` · ${m.reseau}` : ''}</span>
-                  <span className="pastille pastille-ok">Actif</span>
+                  {boutique.moyenPaiementDefaut.moyenId === m.id ? (
+                    <span className="pastille pastille-ok">Par défaut</span>
+                  ) : (
+                    <span className="pastille pastille-ok">Actif</span>
+                  )}
                 </div>
               </li>
             ))}

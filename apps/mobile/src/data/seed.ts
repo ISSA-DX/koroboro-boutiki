@@ -50,6 +50,11 @@ export interface Boutique {
   rccm: string;
   statut: 'active' | 'en_attente';
   capacite: string;
+  /** Moyen de paiement par défaut du boutiquier (v0.9.1, D41) : choisi
+   *  à la création du compte, affiché sur les informations du
+   *  boutiquier, modifiable par lui ou par l'admin. Type + référence
+   *  masquée seulement — jamais de numéro complet. */
+  moyenPaiementDefaut: MoyenDefaut;
 }
 
 /** Statut d'une commande — modèle PARTAGÉ entre les trois rôles (v0.9.0,
@@ -264,6 +269,9 @@ export interface SignalementLivreur {
   motif: MotifSignalement;
   note: string;
   creeLe: string;
+  /** Livreur auteur du signalement (v0.9.1, D42) : un livreur ne voit
+   *  que SES signalements ; absent = visible par tous (anciennes données). */
+  livreur?: string;
 }
 
 /** Motifs d'écart entre le montant attendu et le montant réellement encaissé
@@ -280,6 +288,9 @@ export interface LivraisonConfirmee {
   id: string;
   commandeId: string;
   boutiqueNom: string;
+  /** Livreur qui a effectué la livraison (v0.9.1, D42) : la caisse et
+   *  l'historique sont filtrés par livreur connecté. */
+  livreur?: string;
   /** Montant qui aurait dû être encaissé pour ce qui a été livré
    *  (total de la commande si livraison complète, valeur des lignes
    *  livrées si livraison partielle). */
@@ -346,6 +357,9 @@ export interface TourneePassee {
   id: string;
   jour: string;
   quartier: string;
+  /** Livreur de la tournée (v0.9.1, D42) : l'historique est filtré par
+   *  livreur connecté ; absent = visible par tous (anciennes données). */
+  livreur?: string;
   arretsLivres: number;
   arretsTotal: number;
   especesEncaissees: number;
@@ -362,6 +376,8 @@ export interface RemiseCaisse {
   id: string;
   montant: number;
   creeLe: string;
+  /** Livreur auteur de la remise (v0.9.1, D42). */
+  livreur?: string;
 }
 
 /** État d'une ligne de commande vérifiée par le livreur à l'arrêt
@@ -505,17 +521,26 @@ export const PLAFOND_CREDIT_FCFA = 350000;
 /** Seuil du signal de réachat du pilote à J+90 (EXEMPLE — prototype corrigé). */
 export const SEUIL_REACHAT_J90 = 3;
 
-/** Code personnel de démonstration (dev seulement) : 1234 pour tous les comptes de test. */
+/** Code personnel de démonstration (dev seulement) : 1234 pour les comptes
+ *  de test sans code personnel. Les livreurs ont chacun leur propre code
+ *  personnel (v0.9.1, D42) : un livreur n'ouvre que SON compte, jamais
+ *  celui d'un collègue — le code d'un autre livreur est refusé. */
 export const CODE_DEV = '1234';
 
 /** Comptes de test (développement seulement) — téléphone local (8 chiffres, Mali). */
 /** Un compte boutiquier est rattaché à UNE boutique (`boutiqueId`) : il
- *  n'ouvre jamais que celle-ci (v0.5.0, cloisonnement par boutique). */
-export const COMPTES_TEST: { telephoneLocal: string; role: Role; label: string; email?: string; boutiqueId?: string }[] = [
-  { telephoneLocal: '00000001', role: 'boutiquier', label: 'Boutiquier — Boutique Exemple #104 (Kalaban Coura)', email: 'boutiquier@koroboro.example', boutiqueId: 'B104' },
-  { telephoneLocal: '00000002', role: 'admin', label: 'Admin central — tout le réseau du pilote', email: 'admin@koroboro.example' },
-  { telephoneLocal: '00000003', role: 'livreur', label: 'Livreur — tournée Kalaban Coura' },
-  { telephoneLocal: '00000004', role: 'animateur', label: 'Animateur — quartier Kalaban Coura' },
+ *  n'ouvre jamais que celle-ci (v0.5.0, cloisonnement par boutique).
+ *  Un compte livreur est rattaché à UN livreur (`nom`) : il n'ouvre que
+ *  SA tournée, SES commandes, SES encaissements et SES messages (v0.9.1,
+ *  D42) — chaque livreur a son propre code personnel (`codePersonnel`),
+ *  jamais partagé. */
+export const COMPTES_TEST: { telephoneLocal: string; role: Role; label: string; email?: string; boutiqueId?: string; nom?: string; codePersonnel?: string }[] = [
+  { telephoneLocal: '00000001', role: 'boutiquier', label: 'Boutiquier — Boutique Exemple #104 (Kalaban Coura)', email: 'boutiquier@koroboro.example', boutiqueId: 'B104', nom: 'Boutiquier Exemple' },
+  { telephoneLocal: '00000002', role: 'admin', label: 'Admin central — tout le réseau du pilote', email: 'admin@koroboro.example', nom: 'Admin Exemple' },
+  { telephoneLocal: '00000003', role: 'livreur', label: 'Moussa Traoré — tournée Kalaban Coura', nom: 'Moussa Traoré', codePersonnel: '1234' },
+  { telephoneLocal: '00000005', role: 'livreur', label: 'Ibrahim Diallo — tournée Sébénikoro', nom: 'Ibrahim Diallo', codePersonnel: '5678' },
+  { telephoneLocal: '00000006', role: 'livreur', label: 'Seydou Keïta — tournée Badalabougou', nom: 'Seydou Keïta', codePersonnel: '9012' },
+  { telephoneLocal: '00000004', role: 'animateur', label: 'Animateur — quartier Kalaban Coura', nom: 'Animateur Exemple' },
 ];
 
 /** Normalise un e-mail saisi : espaces retirés, minuscules. */
@@ -550,11 +575,11 @@ export const PRODUITS: Produit[] = [
 
 // --- Boutiques affiliées (EXEMPLE) -------------------------------------------
 export const BOUTIQUES: Boutique[] = [
-  { id: 'B104', nom: 'Boutique Exemple #104', gerant: 'Gérant Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Kalaban Coura', adresse: 'Près du marché de Kalaban Coura', rccm: 'RCCM-EXEMPLE-104', statut: 'active', capacite: '18 m² · Stock sec' },
-  { id: 'B105', nom: 'Boutique Exemple #105', gerant: 'Gérante Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Kalaban Coura', adresse: 'Rue principale, face à la mosquée de Kalaban Coura', rccm: 'RCCM-EXEMPLE-105', statut: 'active', capacite: '15 m² · Stock sec' },
-  { id: 'B106', nom: 'Boutique Exemple #106', gerant: 'Gérant Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Kalaban Coura', adresse: 'À côté de la station de Kalaban Coura', rccm: 'RCCM-EXEMPLE-106', statut: 'active', capacite: '20 m² · Stock sec' },
-  { id: 'B109', nom: 'Boutique Exemple #109', gerant: 'Gérante Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Sébénikoro', adresse: 'Près du grand marché de Sébénikoro', rccm: 'RCCM-EXEMPLE-109', statut: 'active', capacite: '14 m² · Stock sec' },
-  { id: 'B112', nom: 'Boutique Exemple #112', gerant: 'Gérant Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Badalabougou', adresse: 'Rue du fleuve, Badalabougou', rccm: 'RCCM-EXEMPLE-112', statut: 'en_attente', capacite: '22 m² · Zone Sud' },
+  { id: 'B104', nom: 'Boutique Exemple #104', gerant: 'Gérant Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Kalaban Coura', adresse: 'Près du marché de Kalaban Coura', rccm: 'RCCM-EXEMPLE-104', statut: 'active', capacite: '18 m² · Stock sec', moyenPaiementDefaut: { type: 'orange_money', labelMasque: 'Orange Money ••• •• 01', derniersChiffres: '01', moyenId: 'ME-01' } },
+  { id: 'B105', nom: 'Boutique Exemple #105', gerant: 'Gérante Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Kalaban Coura', adresse: 'Rue principale, face à la mosquée de Kalaban Coura', rccm: 'RCCM-EXEMPLE-105', statut: 'active', capacite: '15 m² · Stock sec', moyenPaiementDefaut: { type: 'especes', labelMasque: 'Espèces', derniersChiffres: '' } },
+  { id: 'B106', nom: 'Boutique Exemple #106', gerant: 'Gérant Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Kalaban Coura', adresse: 'À côté de la station de Kalaban Coura', rccm: 'RCCM-EXEMPLE-106', statut: 'active', capacite: '20 m² · Stock sec', moyenPaiementDefaut: { type: 'especes', labelMasque: 'Espèces', derniersChiffres: '' } },
+  { id: 'B109', nom: 'Boutique Exemple #109', gerant: 'Gérante Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Sébénikoro', adresse: 'Près du grand marché de Sébénikoro', rccm: 'RCCM-EXEMPLE-109', statut: 'active', capacite: '14 m² · Stock sec', moyenPaiementDefaut: { type: 'especes', labelMasque: 'Espèces', derniersChiffres: '' } },
+  { id: 'B112', nom: 'Boutique Exemple #112', gerant: 'Gérant Exemple', telephone: '00 00 00 00 (exemple)', quartier: 'Badalabougou', adresse: 'Rue du fleuve, Badalabougou', rccm: 'RCCM-EXEMPLE-112', statut: 'en_attente', capacite: '22 m² · Zone Sud', moyenPaiementDefaut: { type: 'especes', labelMasque: 'Espèces', derniersChiffres: '' } },
 ];
 
 // --- Commande graine (EXEMPLE) ------------------------------------------------
@@ -569,7 +594,7 @@ export const COMMANDES_GRAINE: Commande[] = [
     paiement: 'especes',
     statut: 'en_route',
     grossiste: 'Grossiste Exemple',
-    livreur: 'Livreur Exemple',
+    livreur: 'Moussa Traoré',
     creeLe: '05 déc. 2026, 09:15',
   },
   {
@@ -586,7 +611,7 @@ export const COMMANDES_GRAINE: Commande[] = [
     paiement: 'orange_money',
     statut: 'livree',
     grossiste: 'Grossiste Exemple',
-    livreur: 'Livreur Exemple',
+    livreur: 'Moussa Traoré',
     creeLe: '28 nov. 2026, 10:40',
   },
   {
@@ -602,7 +627,7 @@ export const COMMANDES_GRAINE: Commande[] = [
     paiement: 'orange_money',
     statut: 'en_route',
     grossiste: 'Grossiste Exemple',
-    livreur: 'Livreur Exemple',
+    livreur: 'Moussa Traoré',
     creeLe: '05 déc. 2026, 09:40',
   },
   {
@@ -619,8 +644,85 @@ export const COMMANDES_GRAINE: Commande[] = [
     paiement: 'wave',
     statut: 'en_route',
     grossiste: 'Grossiste Exemple',
-    livreur: 'Livreur Exemple',
+    livreur: 'Moussa Traoré',
     creeLe: '05 déc. 2026, 10:05',
+  },
+  {
+    // v0.9.1 (D42) : commande assignée à Ibrahim Diallo (Sébénikoro) —
+    // elle apparaît dans SES « Commandes reçues », jamais chez Moussa
+    // ou Seydou. Numéro 0142 (< 150, sous le compteur des nouvelles
+    // commandes) : il ne collisionne pas avec la séquence.
+    id: 'KB-2026-0142',
+    boutiqueId: 'B109',
+    boutiqueNom: 'Boutique Exemple #109',
+    quartier: 'Sébénikoro',
+    lignes: [
+      { produitId: 'P01', nom: 'Riz Gambiaka 50 kg', quantite: 1, prix: 22500 },
+      { produitId: 'P06', nom: 'Thé Achoura (carton 20)', quantite: 1, prix: 4800 },
+    ],
+    total: 27300,
+    paiement: 'orange_money',
+    statut: 'assignee',
+    grossiste: 'Grossiste Exemple',
+    livreur: 'Ibrahim Diallo',
+    creeLe: '05 déc. 2026, 11:10',
+  },
+  {
+    // v0.9.1 (D42) : commande assignée à Seydou Keïta (Badalabougou).
+    id: 'KB-2026-0143',
+    boutiqueId: 'B112',
+    boutiqueNom: 'Boutique Exemple #112',
+    quartier: 'Badalabougou',
+    lignes: [
+      { produitId: 'P02', nom: 'Huile Dinor 20 L', quantite: 1, prix: 18500 },
+      { produitId: 'P14', nom: 'Savon de ménage (carton 48)', quantite: 1, prix: 5800 },
+    ],
+    total: 24300,
+    paiement: 'especes',
+    statut: 'assignee',
+    grossiste: 'Grossiste Exemple',
+    livreur: 'Seydou Keïta',
+    creeLe: '05 déc. 2026, 11:25',
+  },
+  {
+    // v0.9.1 (visibilité livreur, D40) : commandes ASSIGNÉES au livreur —
+    // sans elles, la file « Commandes reçues » était vide et la section
+    // restait invisible à l'ouverture. Numéros 0144/0145 inférieurs au
+    // compteur (150), donc aucun conflit avec la séquence des nouvelles
+    // commandes (voir le garde-fou nextOrderSeq, store.ts).
+    // Fusion 0.9.1 (cohérence D40+D42) : assignées à Moussa Traoré
+    // (livreur D42) au lieu de « Livreur Exemple », pour qu'elles
+    // apparaissent dans SA file « Commandes reçues ».
+    id: 'KB-2026-0144',
+    boutiqueId: 'B106',
+    boutiqueNom: 'Boutique Exemple #106',
+    quartier: 'Kalaban Coura',
+    lignes: [
+      { produitId: 'P01', nom: 'Riz Gambiaka 50 kg', quantite: 1, prix: 22500 },
+      { produitId: 'P02', nom: 'Huile Dinor 20 L', quantite: 1, prix: 18500 },
+    ],
+    total: 41000,
+    paiement: 'especes',
+    statut: 'assignee',
+    grossiste: 'Grossiste Exemple',
+    livreur: 'Moussa Traoré',
+    creeLe: '05 déc. 2026, 11:30',
+  },
+  {
+    id: 'KB-2026-0145',
+    boutiqueId: 'B109',
+    boutiqueNom: 'Boutique Exemple #109',
+    quartier: 'Sébénikoro',
+    lignes: [
+      { produitId: 'P03', nom: 'Sucre Sukala 50 kg', quantite: 1, prix: 26000 },
+      { produitId: 'P06', nom: 'Thé Achoura (carton 20)', quantite: 1, prix: 4800 },
+    ],
+    total: 30800,
+    paiement: 'orange_money',
+    statut: 'assignee',
+    grossiste: 'Grossiste Exemple',
+    livreur: 'Moussa Traoré',
+    creeLe: '05 déc. 2026, 11:45',
   },
 ];
 
@@ -629,7 +731,7 @@ export const TOURNEE: Tournee = {
   id: 'T-2026-12-12',
   jour: 'Samedi 12 déc. 2026',
   quartier: 'Kalaban Coura',
-  livreur: 'Livreur Exemple',
+  livreur: 'Moussa Traoré',
   grossiste: 'Grossiste Exemple',
   arrets: [
     { commandeId: 'KB-2026-0147', boutiqueNom: 'Boutique Exemple #104', quartier: 'Kalaban Coura', montant: 52000 },
@@ -638,12 +740,46 @@ export const TOURNEE: Tournee = {
   ],
 };
 
+/** Tournées du jour, une par livreur (v0.9.1, D42) : chaque livreur ne
+ *  voit que LA SIENNE. `TOURNEE` reste celle de Moussa Traoré (repli
+ *  historique et écrans sans session). */
+export const TOURNEES: Tournee[] = [
+  TOURNEE,
+  {
+    id: 'T-2026-12-12-SB',
+    jour: 'Samedi 12 déc. 2026',
+    quartier: 'Sébénikoro',
+    livreur: 'Ibrahim Diallo',
+    grossiste: 'Grossiste Exemple',
+    arrets: [
+      { commandeId: 'KB-2026-0142', boutiqueNom: 'Boutique Exemple #109', quartier: 'Sébénikoro', montant: 27300 },
+    ],
+  },
+  {
+    id: 'T-2026-12-12-BD',
+    jour: 'Samedi 12 déc. 2026',
+    quartier: 'Badalabougou',
+    livreur: 'Seydou Keïta',
+    grossiste: 'Grossiste Exemple',
+    arrets: [
+      { commandeId: 'KB-2026-0143', boutiqueNom: 'Boutique Exemple #112', quartier: 'Badalabougou', montant: 24300 },
+    ],
+  },
+];
+
+/** Tournée du livreur connecté ; repli sur celle de Moussa Traoré quand
+ *  le nom est inconnu (anciennes sessions, écrans sans session). */
+export function tourneePour(nomLivreur: string): Tournee {
+  return TOURNEES.find((t) => t.livreur === nomLivreur) ?? TOURNEE;
+}
+
 // --- Tournées passées (EXEMPLE — L04) ------------------------------------------
 export const TOURNEES_PASSEES: TourneePassee[] = [
   {
     id: 'T-2026-12-05',
     jour: 'Samedi 05 déc. 2026',
     quartier: 'Kalaban Coura',
+    livreur: 'Moussa Traoré',
     arretsLivres: 2,
     arretsTotal: 2,
     especesEncaissees: 48500,
@@ -658,6 +794,7 @@ export const TOURNEES_PASSEES: TourneePassee[] = [
     id: 'T-2026-11-28',
     jour: 'Samedi 28 nov. 2026',
     quartier: 'Sébénikoro',
+    livreur: 'Ibrahim Diallo',
     arretsLivres: 1,
     arretsTotal: 2,
     especesEncaissees: 31000,
@@ -700,7 +837,7 @@ export const NOTIFICATIONS_GRAINE: NotificationBoutiquier[] = [
 // --- Messages des fils de livraison (EXEMPLE, v0.9.0 — D39) -------------------
 export const MESSAGES_GRAINE: MessageLivraison[] = [
   { id: 'MSG1', commandeId: 'KB-2026-0147', auteurRole: 'admin', auteurNom: 'Admin Exemple', texte: 'Commande assignée au livreur pour samedi. Merci de préparer les colis.', creeLe: '05 déc., 09:25', envoye: true },
-  { id: 'MSG2', commandeId: 'KB-2026-0147', auteurRole: 'livreur', auteurNom: 'Livreur Exemple', texte: 'Bien reçu, je passe au stock central avant 10h.', creeLe: '05 déc., 09:30', envoye: true },
+  { id: 'MSG2', commandeId: 'KB-2026-0147', auteurRole: 'livreur', auteurNom: 'Moussa Traoré', texte: 'Bien reçu, je passe au stock central avant 10h.', creeLe: '05 déc., 09:30', envoye: true },
 ];
 
 // --- Visites de l'animateur (EXEMPLE) ------------------------------------------
@@ -802,10 +939,13 @@ export function normaliserTelephone(saisi: string): string {
 }
 
 // --- Promotions (v0.9.0) -------------------------------------------------------
-// L'admin crée une promotion : un produit, une remise en % (1–90 %) ou en
+// L'admin crée une promotion : un produit, une remise en % (1–99 %) ou en
 // montant fixe, une période de validité. Le serveur recalcule la remise à
 // la création de la commande (source de vérité) ; le mobile n'affiche
 // qu'un aperçu. Données EXEMPLE ci-dessous.
+// v0.9.1 (D44) : la remise se définit aussi directement sur la fiche
+// produit (création et édition) — même modèle, mêmes règles, la promotion
+// apparaît dans la section « Promotions » de l'admin et inversement.
 
 export type TypePromotion = 'pourcentage' | 'montant_fixe';
 
@@ -813,7 +953,7 @@ export interface Promotion {
   id: string;
   produitId: string;
   type: TypePromotion;
-  /** % (1–90) ou montant fixe en FCFA. */
+  /** % (1–99) ou montant fixe en FCFA. */
   valeur: number;
   /** Période de validité, « YYYY-MM-DD ». */
   debut: string;
@@ -881,12 +1021,12 @@ export function validerPromotion(
 ): string | undefined {
   if (!saisie.produitId) return 'Choisissez un produit.';
   if (saisie.type === 'pourcentage') {
-    if (!Number.isInteger(saisie.valeur) || saisie.valeur < 1 || saisie.valeur > 90) {
-      return 'La remise en % doit être un nombre entier entre 1 et 90.';
+    if (!Number.isInteger(saisie.valeur) || saisie.valeur < 1 || saisie.valeur > 99) {
+      return 'La remise en % doit être un nombre entier entre 1 et 99.';
     }
   } else {
-    if (!Number.isInteger(saisie.valeur) || saisie.valeur < 100 || saisie.valeur >= prixVente) {
-      return `La remise fixe doit être d'au moins 100 FCFA et inférieure au prix (${prixVente} FCFA).`;
+    if (!Number.isInteger(saisie.valeur) || saisie.valeur < 1 || saisie.valeur >= prixVente) {
+      return `La remise fixe doit être d'au moins 1 FCFA et inférieure au prix (${prixVente} FCFA).`;
     }
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(saisie.debut) || !/^\d{4}-\d{2}-\d{2}$/.test(saisie.fin)) {
@@ -984,6 +1124,172 @@ export function libelleTypeMoyenEnregistre(type: TypeMoyenEnregistre): string {
     case 'carte_bancaire':
       return 'Carte bancaire';
   }
+}
+
+// --- Moyen de paiement par défaut du boutiquier (v0.9.1, D41) ---------------
+// Choisi à la création du compte boutiquier (par l'admin), affiché sur les
+// informations du boutiquier (sa fiche et « Ma boutique »), modifiable par
+// le boutiquier lui-même (« Mes moyens de paiement ») ou sur sa demande à
+// l'admin. RÈGLE ABSOLUE (comme en v0.9.0) : type + référence MASQUÉE
+// seulement — aucun numéro complet, aucun PIN, aucun CVV n'est jamais
+// stocké, ni ici, ni sur le serveur, ni dans la file de synchro.
+
+/** Type de moyen par défaut : les 4 moyens enregistrables + les espèces. */
+export type TypeMoyenDefaut = TypeMoyenEnregistre | 'especes';
+
+/** Moyen de paiement par défaut d'une boutique : type + affichage masqué.
+ *  `moyenId` relie le défaut à un moyen enregistré (absent pour « Espèces »). */
+export interface MoyenDefaut {
+  type: TypeMoyenDefaut;
+  /** Libellé masqué affiché partout : « Orange Money ••• •• 01 »,
+   *  « Carte •••• 1234 » ou « Espèces ». */
+  labelMasque: string;
+  /** 2 derniers chiffres (téléphone), 4 (carte) ou '' (espèces). */
+  derniersChiffres: string;
+  /** Id du moyen enregistré correspondant (s'il y en a un). */
+  moyenId?: string;
+  /** Réseau détecté pour une carte (Visa / Mastercard / Autre carte). */
+  reseau?: string;
+  titulaire?: string;
+}
+
+/** Défaut « Espèces » : la valeur proposée par défaut à la création d'un
+ *  compte (D41) — aucun compte à saisir, le boutiquier pourra changer. */
+export const MOYEN_DEFAUT_ESPECES: MoyenDefaut = { type: 'especes', labelMasque: 'Espèces', derniersChiffres: '' };
+
+/** Libellé du type de moyen par défaut (espèces incluses). */
+export function libelleTypeMoyenDefaut(type: TypeMoyenDefaut): string {
+  return type === 'especes' ? 'Espèces' : libelleTypeMoyenEnregistre(type);
+}
+
+/** Valide un moyen par défaut (masqué uniquement) : renvoie un message
+ *  d'erreur, ou undefined si le défaut est valable. */
+export function validerMoyenDefaut(defaut: MoyenDefaut | null | undefined): string | undefined {
+  if (!defaut) return 'Choisissez un moyen de paiement par défaut.';
+  if (defaut.type === 'especes') {
+    if (defaut.labelMasque !== 'Espèces' || defaut.derniersChiffres !== '') {
+      return 'Le moyen « Espèces » ne porte ni numéro ni référence.';
+    }
+    return undefined;
+  }
+  if (!['orange_money', 'moov_money', 'wave', 'carte_bancaire'].includes(defaut.type)) {
+    return 'Choisissez un moyen de paiement (Orange Money, Moov Money, Wave, carte bancaire ou espèces).';
+  }
+  if (!defaut.labelMasque || !defaut.labelMasque.includes('•')) {
+    return 'Le moyen de paiement doit être enregistré sous forme masquée uniquement.';
+  }
+  const attendus = defaut.type === 'carte_bancaire' ? 4 : 2;
+  if (!new RegExp(`^\\d{${attendus}}$`).test(defaut.derniersChiffres)) {
+    return 'Les derniers chiffres du moyen de paiement sont invalides.';
+  }
+  return undefined;
+}
+
+/**
+ * Construit un moyen par défaut depuis une saisie d'écran, sans jamais
+ * conserver la saisie brute : pour un compte mobile money, `reference`
+ * est le numéro à 8 chiffres (seuls les 2 derniers sont gardés) ; pour
+ * une carte, ce sont les 4 derniers chiffres (+ réseau choisi à l'écran,
+ * jamais deviné). Renvoie le défaut masqué ou un message d'erreur.
+ */
+export function moyenDefautDepuisSaisie(
+  type: TypeMoyenDefaut,
+  reference: string,
+  reseau?: string,
+  titulaire?: string,
+): { defaut?: MoyenDefaut; erreur?: string } {
+  if (type === 'especes') return { defaut: { ...MOYEN_DEFAUT_ESPECES } };
+  if (type === 'carte_bancaire') {
+    const chiffres = (reference || '').replace(/\D/g, '');
+    if (!/^\d{4}$/.test(chiffres)) {
+      return { erreur: 'Écrivez les 4 derniers chiffres de la carte.' };
+    }
+    const defaut: MoyenDefaut = {
+      type,
+      labelMasque: `Carte ${masquerCarte(chiffres)}`,
+      derniersChiffres: chiffres,
+    };
+    if (reseau && reseau.trim() !== '') defaut.reseau = reseau.trim();
+    if (titulaire && titulaire.trim() !== '') defaut.titulaire = titulaire.trim();
+    return { defaut };
+  }
+  const local = normaliserTelephone(reference);
+  if (!/^\d{8}$/.test(local)) {
+    return { erreur: 'Écrivez un numéro malien à 8 chiffres (ex. 70 00 00 01).' };
+  }
+  // Le numéro complet sert uniquement à construire le libellé masqué,
+  // puis il est jeté : seuls les 2 derniers chiffres sont conservés.
+  return {
+    defaut: {
+      type,
+      labelMasque: `${libelleTypeMoyenEnregistre(type)} ${masquerTelephone(local)}`,
+      derniersChiffres: local.slice(-2),
+    },
+  };
+}
+
+/** Statut d'une demande de changement de moyen par défaut. */
+export type StatutDemandeChangementMoyen = 'en_attente' | 'appliquee' | 'refusee';
+
+/** Demande du boutiquier à l'admin : changer son moyen de paiement par
+ *  défaut (v0.9.1, D41). Le nouveau moyen est décrit sous forme masquée
+ *  uniquement — jamais de numéro complet. */
+export interface DemandeChangementMoyen {
+  id: string;
+  boutiqueId: string;
+  /** Nouveau moyen demandé (masqué). */
+  type: TypeMoyenDefaut;
+  labelMasque: string;
+  derniersChiffres: string;
+  /** Id du moyen enregistré correspondant (s'il y en a un). */
+  moyenId?: string;
+  reseau?: string;
+  titulaire?: string;
+  statut: StatutDemandeChangementMoyen;
+  creeLe: string;
+  /** Date de traitement par l'admin (appliquée ou refusée). */
+  traiteLe?: string;
+  /** Motif du refus (obligatoire quand la demande est refusée). */
+  motifRefus?: string;
+}
+
+/** Libellé du statut d'une demande de changement de moyen de paiement. */
+export function libelleStatutDemande(statut: StatutDemandeChangementMoyen): string {
+  switch (statut) {
+    case 'en_attente':
+      return 'En attente de l’admin';
+    case 'appliquee':
+      return 'Appliquée par l’admin';
+    case 'refusee':
+      return 'Refusée par l’admin';
+  }
+}
+
+/** Compte boutiquier créé par l'admin en démonstration (v0.9.1, D41) :
+ *  il peut se connecter avec ce numéro de téléphone et le code 1234,
+ *  une fois sa boutique approuvée par l'admin. */
+export interface CompteAjoute {
+  telephoneLocal: string;
+  boutiqueId: string;
+  label: string;
+}
+
+/** Saisie du formulaire de création d'un compte boutiquier (admin). */
+export interface SaisieBoutiquier {
+  nom: string;
+  gerant: string;
+  telephone: string;
+  quartier: string;
+  adresse: string;
+  rccm?: string;
+  capacite?: string;
+  moyenDefaut: MoyenDefaut;
+}
+
+/** Remplit le moyen par défaut manquant d'une boutique persistée par une
+ *  ancienne version (migration douce : « Espèces » par défaut). */
+export function normaliserBoutique(b: Boutique): Boutique {
+  return b.moyenPaiementDefaut ? b : { ...b, moyenPaiementDefaut: { type: 'especes', labelMasque: 'Espèces', derniersChiffres: '' } };
 }
 
 // --- Registre des transactions (v0.9.0) ---------------------------------------

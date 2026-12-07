@@ -50,6 +50,9 @@ async function verifierCodePartage(opts: {
   methode: 'telephone' | 'email';
   identifiant: string;
   code: string;
+  /** Code attendu en repli démo : le code personnel du compte quand il
+   *  en a un (livreurs, v0.9.1, D42), sinon le code de démonstration. */
+  codeAttendu?: string;
   /** Peut renvoyer un message d'erreur (ex. compte sans boutique). */
   onServeur: (session: SessionMobile, role: Role) => string | null | void;
   onDemo: () => string | null | void;
@@ -82,8 +85,12 @@ async function verifierCodePartage(opts: {
   if (!demoAutorisee()) {
     return 'Serveur injoignable — vérifiez votre connexion internet, puis réessayez.';
   }
-  if (opts.code.trim() !== CODE_DEV) {
-    return `Code incorrect. En démonstration, le code personnel est ${CODE_DEV} (EXEMPLE).`;
+  if (opts.code.trim() !== (opts.codeAttendu ?? CODE_DEV)) {
+    // Un code personnel n'est jamais révélé dans le message d'erreur :
+    // on dit seulement qu'il est incorrect.
+    return opts.codeAttendu
+      ? 'Code incorrect. Vérifiez votre code personnel.'
+      : `Code incorrect. En démonstration, le code personnel est ${CODE_DEV} (EXEMPLE).`;
   }
   return opts.onDemo() ?? null;
 }
@@ -220,7 +227,11 @@ function CarteComptesTest({
   return (
     <div className="carte espacement-haut">
       <h3 style={{ marginTop: 0 }}>Comptes de test (démonstration)</h3>
-      {demoAutorisee() && <p className="etiquette">Code personnel pour tous les comptes : {CODE_DEV} (EXEMPLE).</p>}
+      {/* Les comptes sans code personnel partagent le code de démonstration ;
+          les livreurs ont chacun le leur (v0.9.1, D42), affiché sous leur nom. */}
+      {demoAutorisee() && comptes.some((c) => !c.codePersonnel) && (
+        <p className="etiquette">Code personnel pour ces comptes : {CODE_DEV} (EXEMPLE).</p>
+      )}
       <ul className="liste-simple">
         {comptes.map((c) => (
           <li key={c.telephoneLocal}>
@@ -237,6 +248,7 @@ function CarteComptesTest({
               </button>
             </div>
             <div className="etiquette">{c.label}</div>
+            {c.codePersonnel && <div className="etiquette">Code personnel : {c.codePersonnel} (EXEMPLE).</div>}
           </li>
         ))}
       </ul>
@@ -250,11 +262,15 @@ function EtapeCode({
   onVerifier,
   onRetour,
   libelleRetour,
+  /** Texte affiché après « En ligne, le code est vérifié par le serveur ; »
+   *  quand le code de démonstration n'est pas unique (livreurs, v0.9.1, D42). */
+  indiceCode,
 }: {
   description: string;
   onVerifier: (code: string) => Promise<string | null>;
   onRetour: () => void;
   libelleRetour: string;
+  indiceCode?: string;
 }) {
   const [code, setCode] = useState('');
   const [erreur, setErreur] = useState('');
@@ -272,7 +288,7 @@ function EtapeCode({
       <h1>Votre code personnel</h1>
       <p className="etiquette">
         {description} · Code à 4 chiffres. En ligne, le code est vérifié par le
-        serveur{demoAutorisee() ? ` ; hors ligne, le code de démonstration est ${CODE_DEV}` : ''}.
+        serveur{demoAutorisee() ? ` ; ${indiceCode ?? `hors ligne, le code de démonstration est ${CODE_DEV}`}` : ''}.
       </p>
       <ChampSaisie
         id="code"
@@ -588,6 +604,23 @@ export function EcranConnexionBoutique({
   const [identifiant, setIdentifiant] = useState('');
   const [methode, setMethode] = useState<'telephone' | 'email'>('telephone');
   const [erreur, setErreur] = useState('');
+  /** Comptes boutiquiers de démonstration : graine + comptes créés par
+   *  l'admin (v0.9.1, D41) — téléphone + code 1234, une fois la boutique
+   *  approuvée. */
+  const comptesBoutiquier = [
+    ...COMPTES_TEST.filter((c) => c.role === 'boutiquier'),
+    ...magasin.etat.comptesAjoutes.map((c) => ({
+      telephoneLocal: c.telephoneLocal,
+      role: 'boutiquier' as const,
+      label: c.label,
+      email: undefined as string | undefined,
+      boutiqueId: c.boutiqueId,
+      // Fusion 0.9.1 (D41+D42) : le compte créé ne porte pas de nom personnel
+      // (CompteAjoute n'a que telephoneLocal/boutiqueId/label) — `nom` doit
+      // exister sur les deux branches de l'union pour `compte?.nom` (D42).
+      nom: undefined as string | undefined,
+    })),
+  ];
 
   function verifierIdentifiant() {
     const saisie = identifiant.trim();
@@ -597,7 +630,7 @@ export function EcranConnexionBoutique({
         return;
       }
       const local = normaliserTelephone(saisie);
-      const compte = COMPTES_TEST.find((c) => c.telephoneLocal === local);
+      const compte = comptesBoutiquier.find((c) => c.telephoneLocal === local);
       if (!compte || compte.role !== 'boutiquier') {
         setErreur('Numéro inconnu en démonstration, ou ce compte n’est pas un compte boutique. Utilisez un compte de test ci-dessous (données EXEMPLE).');
         return;
@@ -649,6 +682,7 @@ export function EcranConnexionBoutique({
           role: 'boutiquier',
           telephone: methode === 'telephone' ? normaliserTelephone(identifiant) : '',
           boutiqueId,
+          nomConnecte: compte?.nom ?? null,
         });
         return null;
       },
@@ -659,8 +693,8 @@ export function EcranConnexionBoutique({
   function compteDemo() {
     const saisie = identifiant.trim();
     return estEmail(saisie)
-      ? COMPTES_TEST.find((c) => c.email && normaliserEmail(c.email) === normaliserEmail(saisie))
-      : COMPTES_TEST.find((c) => c.telephoneLocal === normaliserTelephone(saisie));
+      ? comptesBoutiquier.find((c) => c.email && normaliserEmail(c.email) === normaliserEmail(saisie))
+      : comptesBoutiquier.find((c) => c.telephoneLocal === normaliserTelephone(saisie));
   }
 
   return (
@@ -784,6 +818,25 @@ export function EcranConnexionBoutique({
             </div>
             <div className="etiquette">Boutiquier — par e-mail personnel (EXEMPLE)</div>
           </li>
+          {magasin.etat.comptesAjoutes.map((c) => (
+            <li key={c.telephoneLocal}>
+              <div className="ligne">
+                <span>+223 {c.telephoneLocal.replace(/(\d{2})(?=\d)/g, '$1 ')}</span>
+                <button
+                  type="button"
+                  className="btn btn-secondaire btn-petit"
+                  onClick={() => {
+                    setMethode('telephone');
+                    setIdentifiant(c.telephoneLocal);
+                    setErreur('');
+                  }}
+                >
+                  Utiliser
+                </button>
+              </div>
+              <div className="etiquette">{c.label} — compte créé par l’admin (EXEMPLE)</div>
+            </li>
+          ))}
         </ul>
       </div>
       <PiedConnexion magasin={magasin} />
@@ -823,16 +876,20 @@ export function EcranConnexionTerrain({
   }
 
   async function verifierCode(code: string): Promise<string | null> {
+    // v0.9.1 (D42) : chaque livreur a SON code personnel — le code d'un
+    // autre livreur (y compris le 1234 de Moussa) est refusé ici.
+    const compte = COMPTES_TEST.find((c) => c.telephoneLocal === normaliserTelephone(telephone));
     return verifierCodePartage({
       magasin,
       methode: 'telephone',
       identifiant: '+223' + normaliserTelephone(telephone),
       code,
+      codeAttendu: compte?.codePersonnel,
       onServeur: (session, roleServeur) => {
         magasin.definirSession(session, roleServeur);
       },
       onDemo: () => {
-        magasin.mettreAJour({ role, telephone: normaliserTelephone(telephone) });
+        magasin.mettreAJour({ role, telephone: normaliserTelephone(telephone), nomConnecte: compte?.nom ?? null });
       },
     });
   }
@@ -882,6 +939,7 @@ export function EcranConnexionTerrain({
           onVerifier={verifierCode}
           onRetour={() => setEtape('telephone')}
           libelleRetour="Changer de numéro"
+          indiceCode="hors ligne, utilisez votre code personnel (EXEMPLE — voir les comptes de test ci-dessous)"
         />
       )}
       <CarteComptesTest

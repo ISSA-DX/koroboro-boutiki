@@ -16,8 +16,11 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type {
+  Boutique,
   Commande,
+  CompteAjoute,
   CreditClient,
+  DemandeChangementMoyen,
   DiagnosticAnimateur,
   EcartReception,
   JournalCredit,
@@ -25,10 +28,12 @@ import type {
   MessageLivraison,
   MotifMouvement,
   MouvementStock,
+  MoyenDefaut,
   MoyenEnregistre,
   NotificationBoutiquier,
   RemiseCaisse,
   Role,
+  SaisieBoutiquier,
   SignalementLivreur,
   TourneePassee,
   TransactionRegistre,
@@ -39,9 +44,11 @@ import type {
 import {
   BOUTIQUES,
   COMMANDES_GRAINE,
+  COMPTES_TEST,
   CREDITS_GRAINE,
   JOURNAL_CREDIT_GRAINE,
   MESSAGES_GRAINE,
+  MOYEN_DEFAUT_ESPECES,
   MOUVEMENTS_GRAINE,
   MOYENS_ENREGISTRES_EXEMPLE,
   NOTIFICATIONS_GRAINE,
@@ -50,7 +57,10 @@ import {
   TOURNEES_PASSEES,
   VISITES_GRAINE,
   jourISO,
+  normaliserBoutique,
+  normaliserTelephone,
   resteARemettre,
+  validerMoyenDefaut,
 } from '../data/seed';
 import { libelleStatut } from './circuit';
 import { fcfa, formaterDate } from './format';
@@ -147,6 +157,17 @@ export interface EtatLocal {
   /** v0.9.0 (circuit livreur, D39) : fils de discussion des livraisons
    *  (livreur ↔ admin ↔ boutiquier de la commande). */
   messagesLivraison: MessageLivraison[];
+  /** Boutiques du réseau (v0.9.1, D41) : graine EXEMPLE + comptes
+   *  boutiquiers créés par l'admin (statut « en_attente » jusqu'à
+   *  approbation). Le moyen de paiement par défaut vit sur la boutique. */
+  boutiques: Boutique[];
+  /** Demandes de changement de moyen de paiement par défaut (v0.9.1,
+   *  D41) : le boutiquier demande, l'admin applique ou refuse. */
+  demandesChangementMoyen: DemandeChangementMoyen[];
+  /** Comptes boutiquiers créés par l'admin en démonstration (v0.9.1,
+   *  D41) : connexion par téléphone + code 1234, une fois la boutique
+   *  approuvée (voir screens/Connexion.tsx). */
+  comptesAjoutes: CompteAjoute[];
   /** Date/heure de la dernière synchronisation (affichée sur chaque écran). */
   derniereSynchro: string | null;
   file: ActionFile[];
@@ -154,6 +175,11 @@ export interface EtatLocal {
   horsLigneForce: boolean;
   /** Session téléphone + code (null en mode démo). */
   session: SessionMobile | null;
+  /** Nom de la personne connectée (v0.9.1, D42) : vient de la session
+   *  serveur (`session.nom`) ou du compte de démonstration ; c'est lui
+   *  qui cloisonne les données du livreur (tournée, commandes, caisse,
+   *  historique). Null quand aucun nom n'est connu (anciennes sessions). */
+  nomConnecte: string | null;
   /** Vrai quand l'écran de choix libre du rôle (mode démo) est affiché. */
   modeDemo: boolean;
   /** Dernières données tirées du serveur (prix, commandes, tournées). */
@@ -163,6 +189,14 @@ export interface EtatLocal {
 }
 
 const CLE = 'koroboro-boutiki-v1';
+
+/** Nom de la personne connectée (v0.9.1, D42) : `nomConnecte` (session
+ *  serveur ou compte démo) sinon `session.nom`. Null quand aucun nom
+ *  n'est connu — l'écran livreur replie alors sur la tournée de Moussa
+ *  Traoré (données historiques). */
+export function nomUtilisateurConnecte(e: Pick<EtatLocal, 'nomConnecte' | 'session'>): string | null {
+  return e.nomConnecte ?? e.session?.nom ?? null;
+}
 
 function etatInitial(): EtatLocal {
   const stocks: Record<string, number> = {};
@@ -195,10 +229,14 @@ function etatInitial(): EtatLocal {
     moyensEnregistres: MOYENS_ENREGISTRES_EXEMPLE,
     registreTransactions: REGISTRE_TRANSACTIONS_EXEMPLE,
     messagesLivraison: MESSAGES_GRAINE,
+    boutiques: BOUTIQUES.map(normaliserBoutique),
+    demandesChangementMoyen: [],
+    comptesAjoutes: [],
     derniereSynchro: null,
     file: [],
     horsLigneForce: false,
     session: null,
+    nomConnecte: null,
     modeDemo: false,
     donneesServeur: null,
     derniereErreurSynchro: null,
@@ -236,6 +274,9 @@ function charger(): EtatLocal {
       moyensEnregistres: lu.moyensEnregistres ?? MOYENS_ENREGISTRES_EXEMPLE,
       registreTransactions: lu.registreTransactions ?? REGISTRE_TRANSACTIONS_EXEMPLE,
       messagesLivraison: lu.messagesLivraison ?? MESSAGES_GRAINE,
+      boutiques: (lu.boutiques ?? BOUTIQUES).map(normaliserBoutique),
+      demandesChangementMoyen: lu.demandesChangementMoyen ?? [],
+      comptesAjoutes: lu.comptesAjoutes ?? [],
     };
   } catch {
     return etatInitial();
@@ -480,6 +521,7 @@ export function useMagasin() {
       const maj: EtatLocal = {
         ...e,
         session,
+        nomConnecte: session.nom,
         role,
         boutiqueId: session.boutiqueId ?? e.boutiqueId,
         telephone: (session.telephone ?? '').replace(/^\+223/, ''),
@@ -493,7 +535,7 @@ export function useMagasin() {
   /** Déconnexion : session et rôle effacés, retour à l'écran de connexion. */
   function deconnecter() {
     setEtat((e) => {
-      const maj: EtatLocal = { ...e, session: null, role: null, modeDemo: false };
+      const maj: EtatLocal = { ...e, session: null, nomConnecte: null, role: null, modeDemo: false };
       sauver(maj);
       return maj;
     });
@@ -977,10 +1019,19 @@ export function useMagasin() {
     return undefined;
   }
 
+  /** Vrai si la commande est assignée à un autre livreur que celui
+   *  connecté (v0.9.1, D42) — l'action est alors refusée. Sans nom
+   *  connecté (anciennes sessions, tests), le garde-fou est inactif. */
+  function assigneeAUnAutre(commande: Commande): boolean {
+    const nom = nomUtilisateurConnecte(etatRef.current);
+    return Boolean(nom && commande.livreur && commande.livreur !== nom);
+  }
+
   /** Acceptation par le livreur (assignee → acceptee). */
   function accepterCommande(commandeId: string): string | undefined {
     const commande = commandeParId(commandeId);
     if (!commande) return 'Commande introuvable.';
+    if (assigneeAUnAutre(commande)) return `Cette commande est assignée à ${commande.livreur}.`;
     if (commande.statut !== 'assignee') {
       return `Commande ${commandeId} : acceptation impossible (${libelleStatut(commande.statut)}).`;
     }
@@ -998,6 +1049,7 @@ export function useMagasin() {
   function refuserCommandeLivreur(commandeId: string, motif: string): string | undefined {
     const commande = commandeParId(commandeId);
     if (!commande) return 'Commande introuvable.';
+    if (assigneeAUnAutre(commande)) return `Cette commande est assignée à ${commande.livreur}.`;
     if (commande.statut !== 'assignee') {
       return `Commande ${commandeId} : refus impossible (${libelleStatut(commande.statut)}).`;
     }
@@ -1010,6 +1062,7 @@ export function useMagasin() {
       motif: 'Refus partiel',
       note: `Refus de prise en charge — ${motif.trim()}`,
       creeLe: formaterDate(new Date()),
+      livreur: nomUtilisateurConnecte(etatRef.current) ?? undefined,
     };
     setEtat((e) => {
       const maj: EtatLocal = { ...e, signalements: [signalement, ...e.signalements] };
@@ -1029,6 +1082,7 @@ export function useMagasin() {
   function retirerCommande(commandeId: string): string | undefined {
     const commande = commandeParId(commandeId);
     if (!commande) return 'Commande introuvable.';
+    if (assigneeAUnAutre(commande)) return `Cette commande est assignée à ${commande.livreur}.`;
     if (commande.statut !== 'acceptee') {
       return `Commande ${commandeId} : retrait impossible (${libelleStatut(commande.statut)}).`;
     }
@@ -1046,6 +1100,7 @@ export function useMagasin() {
   function signalerEchecLivraison(commandeId: string, motif: string, note: string): string | undefined {
     const commande = commandeParId(commandeId);
     if (!commande) return 'Commande introuvable.';
+    if (assigneeAUnAutre(commande)) return `Cette commande est assignée à ${commande.livreur}.`;
     if (commande.statut !== 'assignee' && commande.statut !== 'acceptee' && commande.statut !== 'en_route') {
       return `Commande ${commandeId} : échec impossible (${libelleStatut(commande.statut)}).`;
     }
@@ -1058,6 +1113,7 @@ export function useMagasin() {
       motif: motif.trim() === 'Boutique fermée' ? 'Boutique fermée' : 'Autre',
       note: note.trim() ? `${motif.trim()} — ${note.trim()}` : motif.trim(),
       creeLe: formaterDate(new Date()),
+      livreur: nomUtilisateurConnecte(etatRef.current) ?? undefined,
     };
     setEtat((e) => {
       const maj: EtatLocal = { ...e, signalements: [signalement, ...e.signalements] };
@@ -1159,6 +1215,7 @@ export function useMagasin() {
       id: 'RC' + Date.now().toString(36),
       montant,
       creeLe: formaterDate(new Date()),
+      livreur: nomUtilisateurConnecte(etatRef.current) ?? undefined,
     };
     setEtat((e) => {
       const maj: EtatLocal = { ...e, remisesCaisse: [remise, ...e.remisesCaisse] };
@@ -1243,9 +1300,14 @@ export function useMagasin() {
   }
 
   /** Retire un moyen de paiement enregistré (v0.9.0) : il devient
-   *  inactif, jamais effacé de l'historique des transactions passées. */
+   *  inactif, jamais effacé de l'historique des transactions passées.
+   *  v0.9.1 (D41) : si c'était le moyen par défaut de la boutique, le
+   *  défaut retombe sur « Espèces » (jamais de défaut pointant vers un
+   *  moyen retiré). */
   function supprimerMoyen(id: string): void {
     const boutiqueId = etatRef.current.boutiqueId;
+    const etaitDefaut =
+      etatRef.current.boutiques.find((b) => b.id === boutiqueId)?.moyenPaiementDefaut.moyenId === id;
     setEtat((e) => {
       const maj: EtatLocal = {
         ...e,
@@ -1255,11 +1317,339 @@ export function useMagasin() {
             m.id === id ? { ...m, actif: false } : m,
           ),
         },
+        boutiques: etaitDefaut
+          ? e.boutiques.map((b) =>
+              b.id === boutiqueId ? { ...b, moyenPaiementDefaut: { ...MOYEN_DEFAUT_ESPECES } } : b,
+            )
+          : e.boutiques,
       };
       sauver(maj);
       return maj;
     });
     enregistrerAction('moyen_paiement_retrait', `Moyen de paiement retiré (${id})`, { moyenId: id, boutiqueId });
+    if (etaitDefaut) {
+      enregistrerAction(
+        'moyen_defaut',
+        `Moyen par défaut de ${boutiqueId} revenu à « Espèces » (moyen retiré)`,
+        { boutiqueId, type: 'especes', labelMasque: 'Espèces', derniersChiffres: '' },
+      );
+    }
+  }
+
+  /**
+   * Définit le moyen de paiement par défaut d'une boutique (v0.9.1, D41).
+   * Appelé par le boutiquier lui-même (« Mes moyens de paiement ») ou
+   * par l'admin (fiche boutique, « Paiements & registre »). La charge de
+   * synchro ne porte que le masqué. Renvoie un message d'erreur, ou
+   * undefined si tout va bien.
+   */
+  function definirMoyenDefaut(
+    boutiqueId: string,
+    defaut: MoyenDefaut,
+    parAdmin = false,
+  ): string | undefined {
+    const erreurDefaut = validerMoyenDefaut(defaut);
+    if (erreurDefaut) return erreurDefaut;
+    const boutique = etatRef.current.boutiques.find((b) => b.id === boutiqueId);
+    if (!boutique) return 'Boutique introuvable.';
+    if (defaut.moyenId) {
+      const moyen = (etatRef.current.moyensEnregistres[boutiqueId] ?? []).find((m) => m.id === defaut.moyenId);
+      if (!moyen || !moyen.actif) return 'Ce moyen de paiement n’existe plus pour cette boutique.';
+      if (moyen.labelMasque !== defaut.labelMasque) return 'Le moyen par défaut ne correspond pas à un moyen enregistré.';
+    }
+    setEtat((e) => {
+      const maj: EtatLocal = {
+        ...e,
+        boutiques: e.boutiques.map((b) =>
+          b.id === boutiqueId ? { ...b, moyenPaiementDefaut: { ...defaut } } : b,
+        ),
+      };
+      sauver(maj);
+      return maj;
+    });
+    enregistrerAction(
+      'moyen_defaut',
+      `Moyen par défaut de ${boutique.nom} : ${defaut.labelMasque}${parAdmin ? ' (défini par l’admin)' : ''}`,
+      {
+        boutiqueId,
+        type: defaut.type,
+        labelMasque: defaut.labelMasque,
+        derniersChiffres: defaut.derniersChiffres,
+        ...(defaut.moyenId ? { moyenId: defaut.moyenId } : {}),
+        ...(defaut.reseau ? { reseau: defaut.reseau } : {}),
+        ...(defaut.titulaire ? { titulaire: defaut.titulaire } : {}),
+      },
+    );
+    return undefined;
+  }
+
+  /**
+   * Crée un compte boutiquier (v0.9.1, D41) : l'admin saisit la boutique
+   * et choisit le moyen de paiement par défaut (obligatoire — « Espèces »
+   * est proposé par défaut). La boutique naît « en_attente » : l'admin
+   * l'approuve ensuite (BoutiquesAdmin), et le boutiquier se connecte
+   * alors avec son numéro de téléphone et le code 1234 (démo).
+   * Le numéro de téléphone du compte sert de connexion : il doit être
+   * malien (8 chiffres) et libre. La charge de synchro ne porte que le
+   * masqué. Renvoie la boutique créée, ou un message d'erreur.
+   */
+  function creerBoutiquier(
+    saisie: SaisieBoutiquier,
+  ): { boutique?: Boutique; erreur?: string } {
+    const nom = (saisie.nom || '').trim();
+    const gerant = (saisie.gerant || '').trim();
+    const local = normaliserTelephone(saisie.telephone);
+    const quartier = (saisie.quartier || '').trim();
+    const adresse = (saisie.adresse || '').trim();
+    if (nom.length < 2) return { erreur: 'Écrivez le nom de la boutique (2 caractères au moins).' };
+    if (gerant.length < 2) return { erreur: 'Écrivez le nom du gérant ou de la gérante (2 caractères au moins).' };
+    if (!/^\d{8}$/.test(local)) {
+      return { erreur: 'Écrivez un numéro malien à 8 chiffres pour le compte (ex. 70 00 00 01).' };
+    }
+    if (quartier.length < 2) return { erreur: 'Écrivez le quartier de la boutique.' };
+    if (adresse.length < 2) return { erreur: 'Écrivez un repère pour trouver la boutique (ex. près du marché).' };
+    const erreurDefaut = validerMoyenDefaut(saisie.moyenDefaut);
+    if (erreurDefaut) return { erreur: erreurDefaut };
+    const telephonePris =
+      COMPTES_TEST.some((c) => c.role === 'boutiquier' && c.telephoneLocal === local) ||
+      etatRef.current.comptesAjoutes.some((c) => c.telephoneLocal === local);
+    if (telephonePris) {
+      return { erreur: 'Ce numéro est déjà utilisé par un autre compte boutiquier.' };
+    }
+    const numeros = etatRef.current.boutiques
+      .map((b) => /^B(\d+)$/.exec(b.id)?.[1])
+      .filter((n): n is string => n !== undefined)
+      .map(Number);
+    const id = `B${(numeros.length > 0 ? Math.max(...numeros) : 112) + 1}`;
+    // Le défaut électronique est aussi enregistré comme moyen de la
+    // boutique (masqué uniquement) pour que le boutiquier le retrouve
+    // dans « Mes moyens de paiement ».
+    let moyenId: string | undefined;
+    let moyensAjoutes: MoyenEnregistre[] = [];
+    if (saisie.moyenDefaut.type !== 'especes') {
+      moyenId = 'ME-' + Date.now().toString(36).toUpperCase();
+      moyensAjoutes = [
+        {
+          id: moyenId,
+          boutiqueId: id,
+          type: saisie.moyenDefaut.type,
+          labelMasque: saisie.moyenDefaut.labelMasque,
+          derniersChiffres: saisie.moyenDefaut.derniersChiffres,
+          ...(saisie.moyenDefaut.reseau ? { reseau: saisie.moyenDefaut.reseau } : {}),
+          ...(saisie.moyenDefaut.titulaire ? { titulaire: saisie.moyenDefaut.titulaire } : {}),
+          actif: true,
+          creeLe: formaterDate(new Date()),
+        },
+      ];
+    }
+    const defaut: MoyenDefaut = { ...saisie.moyenDefaut, ...(moyenId ? { moyenId } : {}) };
+    const boutique: Boutique = {
+      id,
+      nom,
+      gerant,
+      telephone: `+223 ${local.replace(/(\d{2})(?=\d)/g, '$1 ')}`,
+      quartier,
+      adresse,
+      rccm: (saisie.rccm || '').trim(),
+      statut: 'en_attente',
+      capacite: (saisie.capacite || '').trim(),
+      moyenPaiementDefaut: defaut,
+    };
+    const compte: CompteAjoute = { telephoneLocal: local, boutiqueId: id, label: `${nom} — ${gerant} (${quartier})` };
+    setEtat((e) => {
+      const maj: EtatLocal = {
+        ...e,
+        boutiques: [...e.boutiques, boutique],
+        comptesAjoutes: [...e.comptesAjoutes, compte],
+        moyensEnregistres:
+          moyensAjoutes.length > 0
+            ? { ...e.moyensEnregistres, [id]: moyensAjoutes }
+            : e.moyensEnregistres,
+      };
+      sauver(maj);
+      return maj;
+    });
+    enregistrerAction(
+      'boutiquier_cree',
+      `Compte boutiquier créé : ${nom} (${quartier}) — moyen par défaut ${defaut.labelMasque}`,
+      {
+        boutique: {
+          id,
+          nom,
+          gerant,
+          telephone: boutique.telephone,
+          quartier,
+          adresse,
+          rccm: boutique.rccm,
+          capacite: boutique.capacite,
+        },
+        moyenDefaut: {
+          type: defaut.type,
+          labelMasque: defaut.labelMasque,
+          derniersChiffres: defaut.derniersChiffres,
+          ...(defaut.moyenId ? { moyenId: defaut.moyenId } : {}),
+          ...(defaut.reseau ? { reseau: defaut.reseau } : {}),
+          ...(defaut.titulaire ? { titulaire: defaut.titulaire } : {}),
+        },
+      },
+    );
+    return { boutique };
+  }
+
+  /**
+   * Le boutiquier demande à l'admin de changer son moyen de paiement par
+   * défaut (v0.9.1, D41). Une seule demande en attente par boutique à la
+   * fois. La charge de synchro ne porte que le masqué.
+   */
+  function demanderChangementMoyen(
+    boutiqueId: string,
+    defaut: MoyenDefaut,
+  ): string | undefined {
+    const erreurDefaut = validerMoyenDefaut(defaut);
+    if (erreurDefaut) return erreurDefaut;
+    const boutique = etatRef.current.boutiques.find((b) => b.id === boutiqueId);
+    if (!boutique) return 'Boutique introuvable.';
+    if (boutique.moyenPaiementDefaut.labelMasque === defaut.labelMasque) {
+      return 'Ce moyen est déjà votre moyen de paiement par défaut.';
+    }
+    if (etatRef.current.demandesChangementMoyen.some((d) => d.boutiqueId === boutiqueId && d.statut === 'en_attente')) {
+      return 'Une demande est déjà en attente chez l’admin — attendez sa réponse avant d’en envoyer une autre.';
+    }
+    const demande: DemandeChangementMoyen = {
+      id: 'DCM-' + Date.now().toString(36).toUpperCase(),
+      boutiqueId,
+      type: defaut.type,
+      labelMasque: defaut.labelMasque,
+      derniersChiffres: defaut.derniersChiffres,
+      ...(defaut.moyenId ? { moyenId: defaut.moyenId } : {}),
+      ...(defaut.reseau ? { reseau: defaut.reseau } : {}),
+      ...(defaut.titulaire ? { titulaire: defaut.titulaire } : {}),
+      statut: 'en_attente',
+      creeLe: formaterDate(new Date()),
+    };
+    setEtat((e) => {
+      const maj: EtatLocal = { ...e, demandesChangementMoyen: [demande, ...e.demandesChangementMoyen] };
+      sauver(maj);
+      return maj;
+    });
+    enregistrerAction(
+      'demande_changement_moyen',
+      `Demande de changement de moyen par défaut (${boutique.nom}) : ${defaut.labelMasque}`,
+      {
+        boutiqueId,
+        type: defaut.type,
+        labelMasque: defaut.labelMasque,
+        derniersChiffres: defaut.derniersChiffres,
+        ...(defaut.moyenId ? { moyenId: defaut.moyenId } : {}),
+        ...(defaut.reseau ? { reseau: defaut.reseau } : {}),
+        ...(defaut.titulaire ? { titulaire: defaut.titulaire } : {}),
+      },
+    );
+    return undefined;
+  }
+
+  /**
+   * L'admin traite une demande de changement de moyen par défaut (v0.9.1,
+   * D41) : « appliquer » change le défaut de la boutique (le moyen est
+   * enregistré s'il ne l'était pas encore), « refuser » exige un motif.
+   */
+  function traiterDemandeChangementMoyen(
+    demandeId: string,
+    decision: 'appliquer' | 'refuser',
+    motifRefus?: string,
+  ): string | undefined {
+    const demande = etatRef.current.demandesChangementMoyen.find((d) => d.id === demandeId);
+    if (!demande) return 'Demande introuvable.';
+    if (demande.statut !== 'en_attente') return 'Cette demande a déjà été traitée par l’admin.';
+    if (decision === 'refuser' && !(motifRefus || '').trim()) {
+      return 'Écrivez le motif du refus (le boutiquier le verra).';
+    }
+    const boutique = etatRef.current.boutiques.find((b) => b.id === demande.boutiqueId);
+    if (!boutique) return 'Boutique introuvable.';
+    if (decision === 'appliquer') {
+      const defaut: MoyenDefaut = {
+        type: demande.type,
+        labelMasque: demande.labelMasque,
+        derniersChiffres: demande.derniersChiffres,
+        ...(demande.moyenId ? { moyenId: demande.moyenId } : {}),
+        ...(demande.reseau ? { reseau: demande.reseau } : {}),
+        ...(demande.titulaire ? { titulaire: demande.titulaire } : {}),
+      };
+      const erreurDefaut = validerMoyenDefaut(defaut);
+      if (erreurDefaut) return erreurDefaut;
+      // Le moyen demandé est enregistré pour la boutique s'il ne l'était
+      // pas encore (masqué uniquement) — sauf « Espèces ».
+      let moyenId = defaut.moyenId;
+      let moyensAjoutes: MoyenEnregistre[] = [];
+      if (defaut.type !== 'especes' && !moyenId) {
+        const existant = (etatRef.current.moyensEnregistres[demande.boutiqueId] ?? []).find(
+          (m) => m.actif && m.labelMasque === defaut.labelMasque,
+        );
+        if (existant) {
+          moyenId = existant.id;
+        } else {
+          moyenId = 'ME-' + Date.now().toString(36).toUpperCase();
+          moyensAjoutes = [
+            {
+              id: moyenId,
+              boutiqueId: demande.boutiqueId,
+              type: defaut.type,
+              labelMasque: defaut.labelMasque,
+              derniersChiffres: defaut.derniersChiffres,
+              ...(defaut.reseau ? { reseau: defaut.reseau } : {}),
+              ...(defaut.titulaire ? { titulaire: defaut.titulaire } : {}),
+              actif: true,
+              creeLe: formaterDate(new Date()),
+            },
+          ];
+        }
+      }
+      const defautFinal: MoyenDefaut = { ...defaut, ...(moyenId ? { moyenId } : {}) };
+      setEtat((e) => {
+        const maj: EtatLocal = {
+          ...e,
+          boutiques: e.boutiques.map((b) =>
+            b.id === demande.boutiqueId ? { ...b, moyenPaiementDefaut: defautFinal } : b,
+          ),
+          moyensEnregistres:
+            moyensAjoutes.length > 0
+              ? {
+                  ...e.moyensEnregistres,
+                  [demande.boutiqueId]: [...(e.moyensEnregistres[demande.boutiqueId] ?? []), ...moyensAjoutes],
+                }
+              : e.moyensEnregistres,
+          demandesChangementMoyen: e.demandesChangementMoyen.map((d) =>
+            d.id === demandeId ? { ...d, statut: 'appliquee', traiteLe: formaterDate(new Date()) } : d,
+          ),
+        };
+        sauver(maj);
+        return maj;
+      });
+      enregistrerAction(
+        'demande_changement_moyen_traitee',
+        `Demande appliquée (${boutique.nom}) : moyen par défaut → ${defautFinal.labelMasque}`,
+        { demandeId, boutiqueId: demande.boutiqueId, decision: 'appliquer' },
+      );
+      return undefined;
+    }
+    setEtat((e) => {
+      const maj: EtatLocal = {
+        ...e,
+        demandesChangementMoyen: e.demandesChangementMoyen.map((d) =>
+          d.id === demandeId
+            ? { ...d, statut: 'refusee', traiteLe: formaterDate(new Date()), motifRefus: (motifRefus || '').trim() }
+            : d,
+        ),
+      };
+      sauver(maj);
+      return maj;
+    });
+    enregistrerAction(
+      'demande_changement_moyen_traitee',
+      `Demande refusée (${boutique.nom}) : ${demande.labelMasque} — ${(motifRefus || '').trim()}`,
+      { demandeId, boutiqueId: demande.boutiqueId, decision: 'refuser', motifRefus: (motifRefus || '').trim() },
+    );
+    return undefined;
   }
 
   /** Ajoute une ligne au registre des transactions (v0.9.0) : la plus
@@ -1296,6 +1686,7 @@ export function useMagasin() {
     const frais = etatInitial();
     frais.role = etat.role;
     frais.session = etat.session;
+    frais.nomConnecte = etat.nomConnecte;
     frais.modeDemo = etat.modeDemo;
     setEtat(frais);
     sauver(frais);
@@ -1334,6 +1725,10 @@ export function useMagasin() {
     enregistrerRemiseCaisse,
     enregistrerMoyen,
     supprimerMoyen,
+    definirMoyenDefaut,
+    creerBoutiquier,
+    demanderChangementMoyen,
+    traiterDemandeChangementMoyen,
     ajouterTransaction,
     fusionnerTransactionsServeur,
     reinitialiserDonneesExemple,
@@ -1341,7 +1736,7 @@ export function useMagasin() {
     // v0.5.0 : catalogue vivant (produits ajoutés par l'admin) ; le boutiquier
     // ne voit que les produits ouverts à SA boutique.
     produits: etat.role === 'boutiquier' ? produitsDeLaBoutique(etat.boutiqueId) : [...PRODUITS],
-    boutiques: BOUTIQUES,
+    boutiques: etat.boutiques,
     // Visites graine + visites planifiées par l'animateur (N02).
     visites: [...VISITES_GRAINE, ...etat.visitesAjoutees],
   };

@@ -41,15 +41,18 @@ import {
   POSITION_LIVREUR_EXEMPLE,
   POSITIONS_BOUTIQUES_EXEMPLE,
   TOURNEE,
+  tourneePour,
   especesEncaisseesTotal,
   lignesNonLivrees,
   montantLivre,
   resteARemettre,
 } from '../data/seed';
-import type { EtatLigneLivraison, MotifEcart, MotifEchecLivraison, MotifSignalement, MoyenPaiement, TourneePassee } from '../data/seed';
+import type { EtatLigneLivraison,
+  Tournee, MotifEcart, MotifEchecLivraison, MotifSignalement, MoyenPaiement, TourneePassee } from '../data/seed';
 import { MOYENS_PAIEMENT } from '../data/seed';
 import { fcfa } from '../lib/format';
 import type { useMagasin } from '../lib/store';
+import { nomUtilisateurConnecte } from '../lib/store';
 import { formaterDate, moyenVersServeur } from '../lib/store';
 import { useAdmin } from '../lib/adminStore';
 import { ALLOCATION_STATUT_LABEL } from '../data/admin';
@@ -94,9 +97,18 @@ function boutiquePour(commandeId: string, magasin: Magasin) {
 
 type ArretTournee = (typeof TOURNEE.arrets)[number];
 
+
+/** Tournée du livreur connecté (v0.9.1, D42) : chaque livreur ne voit
+ *  que SA tournée. Repli sur celle de Moussa Traoré quand aucun nom
+ *  n'est connu (anciennes sessions, écrans sans session). */
+function tourneeConnectee(magasin: Magasin): Tournee {
+  return tourneePour(nomUtilisateurConnecte(magasin.etat) ?? TOURNEE.livreur);
+}
+
 /* --- Tournée du jour (L01 + L06 — quantités à livrer) ----------------------- */
 export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
   const admin = useAdmin();
+  const tournee = tourneeConnectee(magasin);
   // Allocations prévues par l'admin (v0.3.0) : allocations locales + celles
   // tirées du serveur, fusionnées par id — le serveur gagne en cas de
   // conflit sur le statut. « J'ai pris en charge » est local uniquement
@@ -139,7 +151,7 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
   // v0.6.0 : le livreur ne voit que SES allocations, pour la tournée du
   // jour — pas celles des autres livreurs ni des autres jours.
   const allocationsDuJour = allocations.filter(
-    (a) => a.livreur === TOURNEE.livreur && a.jour === TOURNEE.jour,
+    (a) => a.livreur === tournee.livreur && a.jour === tournee.jour,
   );
   const [telechargee, setTelechargee] = useState(false);
   // v0.6.0 : un arrêt à la fois — la liste est compacte, le détail
@@ -159,7 +171,7 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
   const [message, setMessage] = useState('');
   // v0.9.0 (circuit livreur, D39) : file de réception des commandes
   // assignées, échec de livraison structuré, itinéraire dans l'app.
-  const commandesRecues = commandesRecuesLivreur(magasin.etat.commandes, TOURNEE.livreur);
+  const commandesRecues = commandesRecuesLivreur(magasin.etat.commandes, tournee.livreur);
   const [motifRefus, setMotifRefus] = useState('Tournée déjà pleine');
   const [echecOuvert, setEchecOuvert] = useState<string | null>(null);
   const [motifEchec, setMotifEchec] = useState<MotifEchecLivraison>('Client absent');
@@ -168,19 +180,21 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
 
   // v0.9.0 : la tournée = les arrêts graine + les commandes acceptées ou en
   // route assignées au livreur et absentes de la tournée graine.
-  const arretsTournee: ArretTournee[] = [...TOURNEE.arrets];
+  const arretsTournee: ArretTournee[] = [...tournee.arrets];
   for (const c of magasin.etat.commandes) {
     if (
       (c.statut === 'acceptee' || c.statut === 'en_route') &&
-      c.livreur === TOURNEE.livreur &&
+      c.livreur === tournee.livreur &&
       !arretsTournee.some((a) => a.commandeId === c.id)
     ) {
       arretsTournee.push({ commandeId: c.id, boutiqueNom: c.boutiqueNom, quartier: c.quartier, montant: c.total });
     }
   }
 
-  const livraisons = magasin.etat.livraisons;
-  const signalements = magasin.etat.signalements;
+  // v0.9.1 (D42) : sur un téléphone partagé, un livreur ne voit que SES
+  // livraisons et signalements — les anciennes entrées sans livreur restent visibles.
+  const livraisons = magasin.etat.livraisons.filter((l) => !l.livreur || l.livreur === tournee.livreur);
+  const signalements = magasin.etat.signalements.filter((s) => !s.livreur || s.livreur === tournee.livreur);
 
   const livraisonPour = (commandeId: string) => livraisons.find((l) => l.commandeId === commandeId);
   const signalementPour = (commandeId: string) => signalements.find((s) => s.commandeId === commandeId);
@@ -293,6 +307,7 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
             motif: motifAuto,
             note: messageAuto,
             creeLe: formaterDate(new Date()),
+            livreur: tournee.livreur,
           },
           ...magasin.etat.signalements,
         ],
@@ -320,6 +335,7 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
           creeLe: formaterDate(new Date()),
           partielle,
           lignesNonLivrees: nonLivrees,
+          livreur: tournee.livreur,
         },
         ...magasin.etat.livraisons,
       ],
@@ -415,6 +431,7 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
           motif: motifSignalement,
           note,
           creeLe: formaterDate(new Date()),
+          livreur: tournee.livreur,
         },
         ...magasin.etat.signalements,
       ],
@@ -439,14 +456,15 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
     // v0.6.0 : la tournée terminée est archivée — elle apparaît dans
     // l'historique (L04) au lieu de disparaître.
     const archive: TourneePassee = {
-      id: TOURNEE.id,
-      jour: TOURNEE.jour,
-      quartier: TOURNEE.quartier,
+      id: tournee.id,
+      jour: tournee.jour,
+      quartier: tournee.quartier,
+      livreur: tournee.livreur,
       arretsLivres: nbLivres,
       arretsTotal: arretsTournee.length,
       especesEncaissees: totalEspecesEncaissees,
       mobileMoney: totalMobileMoney,
-      problemes: magasin.etat.signalements.map((s) => `${s.motif} — ${s.commandeId}`),
+      problemes: signalements.map((s) => `${s.motif} — ${s.commandeId}`),
       arrets: arretsTournee.map((arret) => {
         const livraison = livraisonPour(arret.commandeId);
         return {
@@ -462,7 +480,7 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
     });
     magasin.enregistrerAction(
       'tournee',
-      `Tournée ${TOURNEE.id} terminée — ${nbLivres} arrêt(s) livré(s), ${nbProblemes} problème(s), ${fcfa(totalEspecesEncaissees)} en espèces`,
+      `Tournée ${tournee.id} terminée — ${nbLivres} arrêt(s) livré(s), ${nbProblemes} problème(s), ${fcfa(totalEspecesEncaissees)} en espèces`,
     );
     setMessage('Tournée terminée. Les confirmations et encaissements se synchronisent au retour du réseau.');
   }
@@ -834,8 +852,8 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
           messages={messagesPourCommande(magasin.etat.messagesLivraison, a.commandeId)}
           commandeId={a.commandeId}
           auteurRole="livreur"
-          auteurNom={TOURNEE.livreur}
-          onEnvoyer={(texte) => magasin.envoyerMessageLivraison(a.commandeId, 'livreur', TOURNEE.livreur, texte)}
+          auteurNom={tournee.livreur}
+          onEnvoyer={(texte) => magasin.envoyerMessageLivraison(a.commandeId, 'livreur', tournee.livreur, texte)}
           enLigne={magasin.enLigne}
         />
         {message && <div className="bandeau-info">{message}</div>}
@@ -848,7 +866,8 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
     <div className="page">
       <Synchro magasin={magasin} />
       <h1>Ma tournée du jour</h1>
-      <p className="etiquette">{TOURNEE.jour} · {TOURNEE.quartier} · Données EXEMPLE.</p>
+      <p className="etiquette">Connecté : {tournee.livreur}</p>
+      <p className="etiquette">{tournee.jour} · {tournee.quartier} · Données EXEMPLE.</p>
       <p className="etiquette">
         Tournée téléchargée au départ — elle reste visible hors ligne. Vous ne
         voyez ni les prix d’achat, ni les marges, ni les cahiers de crédit.
@@ -888,14 +907,28 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
           que l'admin vient d'assigner au livreur. Une seule action
           principale à la fois : accepter (la commande rejoint la tournée)
           ou refuser avec un motif (retour à l'admin). */}
-      {commandesRecues.length > 0 && (
-        <div className="carte carte-verte">
-          <h2 style={{ marginTop: 0 }}>Commandes reçues ({commandesRecues.length})</h2>
+      {/* v0.9.1 (visibilité, D40) : la section est TOUJOURS visible, même
+          vide — en 0.9.0 elle n'apparaissait que si une commande était
+          assignée, donc l'écran semblait inchangé à l'ouverture. */}
+      <div className="carte carte-verte">
+        <div className="ligne">
+          <h2 style={{ marginTop: 0 }}>
+            Commandes reçues{commandesRecues.length > 0 ? ` (${commandesRecues.length})` : ''}
+          </h2>
+          <span className="pastille pastille-nouveau">Nouveau</span>
+        </div>
+        {commandesRecues.length === 0 ? (
           <p className="etiquette">
-            L’admin vous a assigné ces commandes — acceptez pour les ajouter à votre tournée, ou refusez
-            avec un motif.
+            Aucune commande reçue pour le moment — l’admin vous assignera des commandes ici ;
+            acceptez pour les ajouter à votre tournée, ou refusez avec un motif.
           </p>
-          {commandesRecues.map((c) => {
+        ) : (
+          <>
+            <p className="etiquette">
+              L’admin vous a assigné ces commandes — acceptez pour les ajouter à votre tournée, ou refusez
+              avec un motif.
+            </p>
+            {commandesRecues.map((c) => {
             const boutique = BOUTIQUES.find((b) => b.id === c.boutiqueId);
             return (
               <div className="carte" key={c.id}>
@@ -948,14 +981,40 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
                 </button>
               </div>
             );
-          })}
+            })}
+          </>
+        )}
+      </div>
+
+      {/* v0.9.1 (visibilité, D40) : aperçu de la carte dès l'ouverture — en
+          0.9.0 la carte n'apparaissait qu'après le démarrage de la tournée
+          (et dans le détail d'un arrêt), donc l'écran d'accueil semblait
+          inchangé. L'aperçu est compact : la carte + le prochain arrêt, sans
+          la liste des arrêts (les arrêts sont listés comme cartes juste
+          en dessous). La carte complète reste dans le détail d'un arrêt. */}
+      <div className="carte">
+        <div className="ligne">
+          <h2 style={{ marginTop: 0 }}>Carte de ma tournée</h2>
+          <span className="pastille pastille-nouveau">Nouveau</span>
         </div>
-      )}
+        <p className="etiquette">
+          {arretsTournee.length} arrêt(s) · Bamako (EXEMPLE) — touchez un arrêt ci-dessous pour ouvrir
+          son détail et son itinéraire.
+        </p>
+        <CarteLivraison
+          key={arretsCarte.map((a) => `${a.commandeId}:${a.livre ? '1' : '0'}`).join('|')}
+          arrets={arretsCarte}
+          positionLivreur={POSITION_LIVREUR_EXEMPLE}
+          prochainCommandeId={prochainArret?.commandeId ?? null}
+          enLigne={magasin.enLigne}
+          compact
+        />
+      </div>
 
       {!magasin.etat.tourneeDemarree ? (
         <div className="carte">
           <p>
-            <strong>{arretsTournee.length} arrêts</strong> · {TOURNEE.grossiste} · Livreur : {TOURNEE.livreur}
+            <strong>{arretsTournee.length} arrêts</strong> · {tournee.grossiste} · Livreur : {tournee.livreur}
           </p>
           {!telechargee ? (
             <button type="button" className="btn btn-primaire" onClick={() => setTelechargee(true)}>
@@ -969,7 +1028,7 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
                 className="btn btn-primaire"
                 onClick={() => {
                   magasin.mettreAJour({ tourneeDemarree: true });
-                  magasin.enregistrerAction('tournee', `Tournée ${TOURNEE.id} démarrée — ${TOURNEE.arrets.length} arrêts (${TOURNEE.quartier})`);
+                  magasin.enregistrerAction('tournee', `Tournée ${tournee.id} démarrée — ${tournee.arrets.length} arrêts (${tournee.quartier})`);
                 }}
               >
                 Démarrer la tournée
@@ -991,16 +1050,11 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
         </div>
       )}
 
-      {/* v0.9.0 : carte GPS de la tournée (Bamako, EXEMPLE) avec itinéraire
-          et heure estimée ; hors ligne, la liste des arrêts suffit. */}
-      {magasin.etat.tourneeDemarree && (
-        <CarteLivraison
-          arrets={arretsCarte}
-          positionLivreur={POSITION_LIVREUR_EXEMPLE}
-          prochainCommandeId={prochainArret?.commandeId ?? null}
-          enLigne={magasin.enLigne}
-        />
-      )}
+      {/* v0.9.1 (visibilité, D40) : la carte complète de la tournée est
+          désormais l'aperçu en haut de l'écran (toujours visible) ; l'ancien
+          bloc conditionné au démarrage est supprimé pour ne pas afficher
+          deux fois la même carte. La carte détaillée reste dans le détail
+          d'un arrêt. */}
 
       {magasin.etat.tourneeDemarree &&
         arretsTournee.map((a, i) => {
@@ -1076,18 +1130,19 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
    v0.6.0 : remise de caisse — le livreur remet les espèces à l'admin en
    fin de journée (enregistrée localement, tracée dans la file). */
 export function CaisseLivreur({ magasin }: { magasin: Magasin }) {
-  const livraisons = magasin.etat.livraisons;
+  const tournee = tourneeConnectee(magasin);
+  const livraisons = magasin.etat.livraisons.filter((l) => !l.livreur || l.livreur === tournee.livreur);
   const especes = livraisons.filter((l) => l.moyen === 'especes');
   const mobileMoney = livraisons.filter((l) => l.moyen !== 'especes');
   const totalEspeces = especesEncaisseesTotal(livraisons);
   const totalEcarts = especes.reduce((s, l) => s + l.ecart, 0);
-  const remises = magasin.etat.remisesCaisse;
+  const remises = magasin.etat.remisesCaisse.filter((r) => !r.livreur || r.livreur === tournee.livreur);
   const totalRemis = remises.reduce((s, r) => s + r.montant, 0);
   const reste = resteARemettre(livraisons, remises);
   const [montantRemise, setMontantRemise] = useState('');
   const [messageRemise, setMessageRemise] = useState('');
 
-  const resteAEncaisser = TOURNEE.arrets
+  const resteAEncaisser = tournee.arrets
     .filter((a) => {
       const c = magasin.etat.commandes.find((x) => x.id === a.commandeId);
       return (
@@ -1113,7 +1168,8 @@ export function CaisseLivreur({ magasin }: { magasin: Magasin }) {
     <div className="page">
       <Synchro magasin={magasin} />
       <h1>Ma caisse du jour</h1>
-      <p className="etiquette">{TOURNEE.jour} · Données EXEMPLE.</p>
+      <p className="etiquette">Connecté : {tournee.livreur}</p>
+      <p className="etiquette">{tournee.jour} · Données EXEMPLE.</p>
       <div className="bandeau-exemple">
         Espèces uniquement. Une commande payée par Orange Money, Moov Money ou
         Wave ne figure jamais ici : elle est déjà payée, rien ne finit en
@@ -1207,12 +1263,14 @@ export function CaisseLivreur({ magasin }: { magasin: Magasin }) {
    v0.6.0 : historique réel (graine EXEMPLE + tournées terminées archivées),
    total du mois en haut, détail d'une tournée au tap. */
 export function HistoriqueLivreur({ magasin }: { magasin: Magasin }) {
-  const livraisons = magasin.etat.livraisons;
+  const tournee = tourneeConnectee(magasin);
+  const livraisons = magasin.etat.livraisons.filter((l) => !l.livreur || l.livreur === tournee.livreur);
   const especesJour = especesEncaisseesTotal(livraisons);
   const mobileJour = livraisons
     .filter((l) => l.moyen !== 'especes')
     .reduce((s, l) => s + l.montantAttendu, 0);
-  const tournees = magasin.etat.tourneesPassees;
+  // v0.9.1 (D42) : un livreur ne voit que SES tournées passées.
+  const tournees = magasin.etat.tourneesPassees.filter((t) => !t.livreur || t.livreur === tournee.livreur);
   const totalMoisEspeces = tournees.reduce((s, t) => s + t.especesEncaissees, 0);
   const totalMoisMobile = tournees.reduce((s, t) => s + t.mobileMoney, 0);
   const [tourneeOuverte, setTourneeOuverte] = useState<string | null>(null);
@@ -1221,7 +1279,7 @@ export function HistoriqueLivreur({ magasin }: { magasin: Magasin }) {
     <div className="page">
       <Synchro magasin={magasin} />
       <h1>Mes tournées passées</h1>
-      <p className="etiquette">Données EXEMPLE.</p>
+      <p className="etiquette">Connecté : {tournee.livreur} · Données EXEMPLE.</p>
 
       <h2>Total du mois</h2>
       <div className="carte carte-verte">
@@ -1232,11 +1290,11 @@ export function HistoriqueLivreur({ magasin }: { magasin: Magasin }) {
 
       <h2>Tournée du jour</h2>
       <div className="carte">
-        <div className="ligne"><span>{TOURNEE.jour}</span><strong>{livraisons.length} arrêt(s) livré(s) sur {TOURNEE.arrets.length}</strong></div>
-        <p className="etiquette">Quartier : {TOURNEE.quartier} · Grossiste : {TOURNEE.grossiste}</p>
+        <div className="ligne"><span>{tournee.jour}</span><strong>{livraisons.length} arrêt(s) livré(s) sur {tournee.arrets.length}</strong></div>
+        <p className="etiquette">Quartier : {tournee.quartier} · Grossiste : {tournee.grossiste}</p>
         <div className="ligne"><span>Espèces encaissées</span><strong>{fcfa(especesJour)}</strong></div>
         <div className="ligne"><span>Payé par mobile money (rien encaissé)</span><strong>{fcfa(mobileJour)}</strong></div>
-        <div className="ligne"><span>Problèmes signalés</span><strong>{magasin.etat.signalements.length}</strong></div>
+        <div className="ligne"><span>Problèmes signalés</span><strong>{magasin.etat.signalements.filter((s) => !s.livreur || s.livreur === tournee.livreur).length}</strong></div>
         {magasin.etat.tourneeTermineeLe && <p className="etiquette">Terminée le {magasin.etat.tourneeTermineeLe}</p>}
       </div>
 

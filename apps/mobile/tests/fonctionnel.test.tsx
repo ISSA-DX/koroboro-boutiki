@@ -20,7 +20,9 @@ import { renderHook } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import {
   COMMANDES_GRAINE,
+  COMPTES_TEST,
   LISTE_PRIX,
+  MOYEN_DEFAUT_ESPECES,
   PLAFOND_CREDIT_FCFA,
   PRODUITS,
   PROMOTIONS_EXEMPLE,
@@ -37,16 +39,18 @@ import {
   masquerCarte,
   masquerTelephone,
   montantLivre,
+  moyenDefautDepuisSaisie,
   pastilleStock,
   prixAvecPromotion,
   promotionApplicable,
   quantiteSuggeree,
   resteARemettre,
+  validerMoyenDefaut,
   validerPromotion,
 } from '../src/data/seed';
 import type { Promotion } from '../src/data/seed';
 import { prixPublie, useAdmin } from '../src/lib/adminStore';
-import { moyenVersServeur, useMagasin } from '../src/lib/store';
+import { moyenVersServeur, nomUtilisateurConnecte, useMagasin } from '../src/lib/store';
 import { commandeServeurVersMobile } from '../src/lib/sync';
 import { CatalogueBoutiquier, AccueilBoutiquier, MaBoutique } from '../src/screens/Boutiquier';
 import type { NavigationBoutiquier } from '../src/screens/Boutiquier';
@@ -55,7 +59,17 @@ import { VisitesAnimateur } from '../src/screens/Animateur';
 import { GuideRole } from '../src/screens/Guide';
 import { ChoixPaiement } from '../src/screens/Paiement';
 import { MoyensPaiementBoutiquier, expirationValide } from '../src/screens/BoutiquierPaiements';
-import { PrixAdmin, AccueilAdmin, PromotionsAdmin, PaiementsAdmin, FinancesAdmin } from '../src/screens/Admin';
+import { PrixAdmin, AccueilAdmin, PromotionsAdmin, PaiementsAdmin, FinancesAdmin, CreationBoutiquierAdmin, MoyenDefautFicheAdmin } from '../src/screens/Admin';
+import { ModifierProduitAdmin } from '../src/screens/AdminCatalogue';
+import {
+  apercuRemise,
+  chargePromotion,
+  datesRemiseParDefaut,
+  promotionDepuisSaisie,
+  saisieDepuisPromotion,
+  saisieRemiseModifiee,
+  saisieRemiseVide,
+} from '../src/lib/promotions';
 import { CommandesAdmin } from '../src/screens/Admin';
 import { CommandesBoutiquier } from '../src/screens/Boutiquier';
 import { CarteLivraison } from '../src/components/CarteLivraison';
@@ -83,7 +97,7 @@ import {
   transitionValide,
 } from '../src/lib/circuit';
 import { fusionnerMessages } from '../src/lib/store';
-import { PRODUITS_RETIRES, ajouterProduit, chargerCatalogue, estVisible, produitsDeLaBoutique, verifierNouveauProduit } from '../src/lib/catalogue';
+import { PRODUITS_RETIRES, ajouterProduit, champRefusNouveauProduit, chargerCatalogue, estVisible, produitsDeLaBoutique, verifierNouveauProduit } from '../src/lib/catalogue';
 import {
   classementBoutiques,
   commandesParStatut,
@@ -91,7 +105,7 @@ import {
   resumeTournee,
   ventesParCategorie,
 } from '../src/lib/tableau-bord-admin';
-import { BOUTIQUES, TOURNEE } from '../src/data/seed';
+import { BOUTIQUES, TOURNEE, TOURNEES, tourneePour } from '../src/data/seed';
 import { VENTES_BOUTIQUE_14J } from '../src/data/admin';
 import App from '../src/App';
 
@@ -609,9 +623,9 @@ describe('v0.6.0 : tournée — liste compacte, Appeler, allocations du jour', (
       'koroboro-boutiki-admin-v1',
       JSON.stringify({
         allocations: [
-          { id: 'AL-OK', boutiqueId: 'B104', boutiqueNom: 'Boutique Exemple #104', quartier: 'Kalaban Coura', lignes: [{ produitId: 'P02', nom: 'Huile Dinor 20 L', quantite: 2 }], jour: 'Samedi 12 déc. 2026', livreur: 'Livreur Exemple', grossiste: 'Grossiste Exemple', statut: 'prevue', creeLe: '05 déc. 2026', creePar: 'Admin Exemple' },
+          { id: 'AL-OK', boutiqueId: 'B104', boutiqueNom: 'Boutique Exemple #104', quartier: 'Kalaban Coura', lignes: [{ produitId: 'P02', nom: 'Huile Dinor 20 L', quantite: 2 }], jour: 'Samedi 12 déc. 2026', livreur: 'Moussa Traoré', grossiste: 'Grossiste Exemple', statut: 'prevue', creeLe: '05 déc. 2026', creePar: 'Admin Exemple' },
           { id: 'AL-AUTRE-LIVREUR', boutiqueId: 'B105', boutiqueNom: 'Boutique Exemple #105', quartier: 'Kalaban Coura', lignes: [{ produitId: 'P01', nom: 'Riz Gambiaka 50 kg', quantite: 1 }], jour: 'Samedi 12 déc. 2026', livreur: 'Autre Livreur', grossiste: 'Grossiste Exemple', statut: 'prevue', creeLe: '05 déc. 2026', creePar: 'Admin Exemple' },
-          { id: 'AL-AUTRE-JOUR', boutiqueId: 'B109', boutiqueNom: 'Boutique Exemple #109', quartier: 'Sébénikoro', lignes: [{ produitId: 'P01', nom: 'Riz Gambiaka 50 kg', quantite: 1 }], jour: 'Samedi 19 déc. 2026', livreur: 'Livreur Exemple', grossiste: 'Grossiste Exemple', statut: 'prevue', creeLe: '05 déc. 2026', creePar: 'Admin Exemple' },
+          { id: 'AL-AUTRE-JOUR', boutiqueId: 'B109', boutiqueNom: 'Boutique Exemple #109', quartier: 'Sébénikoro', lignes: [{ produitId: 'P01', nom: 'Riz Gambiaka 50 kg', quantite: 1 }], jour: 'Samedi 19 déc. 2026', livreur: 'Moussa Traoré', grossiste: 'Grossiste Exemple', statut: 'prevue', creeLe: '05 déc. 2026', creePar: 'Admin Exemple' },
         ],
       }),
     );
@@ -752,11 +766,21 @@ describe('v0.6.0 : guide du livreur et historique', () => {
   test('historique : total du mois et détail d’une tournée au tap', () => {
     rendreEcran((m) => <HistoriqueLivreur magasin={m} />);
     expect(screen.getByText('Total du mois')).toBeTruthy();
-    // Graine : 48 500 + 31 000 = 79 500 FCFA d'espèces.
-    expect(screen.getByText(/79\s?500/)).toBeTruthy();
+    // v0.9.1 (D42) : sans nom connecté, repli sur Moussa Traoré — 48 500 FCFA
+    // d'espèces (total du mois + détail de sa tournée). La tournée de
+    // Sébénikoro (31 000 FCFA) appartient à Ibrahim Diallo.
+    expect(screen.getAllByText(/48\s?500/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText(/79\s?500/)).toBeNull();
     fireEvent.click(screen.getAllByText('Voir le détail')[0]);
     expect(screen.getByText(/Livré — 48\s?500/)).toBeTruthy();
     expect(screen.getByText(/Livré — 22\s?500/)).toBeTruthy();
+    // Ibrahim ne voit que sa tournée de Sébénikoro.
+    cleanup();
+    localStorage.setItem(CLE_MAGASIN, JSON.stringify({ role: 'livreur', telephone: '00000005', nomConnecte: 'Ibrahim Diallo' }));
+    rendreEcran((m) => <HistoriqueLivreur magasin={m} />);
+    expect(screen.getByText(/Connecté : Ibrahim Diallo/)).toBeTruthy();
+    expect(screen.getAllByText(/31\s?000/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText(/48\s?500/)).toBeNull();
   });
 });
 
@@ -870,7 +894,7 @@ import { AccueilAdmin, BoutiquesAdmin } from '../src/screens/Admin';
 function ouvrirFiche(index = 0) {
   fireEvent.click(screen.getAllByText('Voir la fiche boutique')[index]);
 }
-import { EcranConnexionAdmin, EcranConnexionBoutique, EcranEntree } from '../src/screens/Connexion';
+import { EcranConnexionAdmin, EcranConnexionBoutique, EcranConnexionTerrain, EcranEntree } from '../src/screens/Connexion';
 import { alertesRuptureParQuartier, estNouveauProduit, inventaireBoutique, pastilleStockBoutique, performanceBoutique, quantiteRecommandee, tendanceHebdo, ventesHebdoPour } from '../src/data/admin';
 import { MonInventaire, DetailProduitInventaire } from '../src/screens/Inventaire';
 import { fusionnerAllocationsServeur } from '../src/lib/adminStore';
@@ -942,22 +966,22 @@ describe('v0.4.1 : commandes par boutique et un seul bouton de déconnexion admi
     const carte = screen.getByText('Commandes par boutique').closest('.carte')!;
     // Chaque boutique a sa propre ligne, avec ses propres chiffres
     // (graine fusionnée : B104 2 en cours / 1 livrée, B105 1 / 0,
-    // B106 0 / 0, B109 1 / 1, B112 1 / 0).
+    // B106 1 / 0, B109 3 / 1, B112 2 / 0 — v0.9.1 : 4 commandes assignées (0142 Ibrahim B109, 0143 Seydou B112, 0144 Moussa B106, 0145 Moussa B109)).
     const lignes = Array.from(carte.querySelectorAll('.ligne'));
     const ligneDe = (nom: string) => lignes.find((l) => l.textContent?.includes(nom));
     expect(ligneDe('Boutique Exemple #104')?.textContent).toContain('2 en cours');
     expect(ligneDe('Boutique Exemple #104')?.textContent).toContain('1 livrée(s)');
     expect(ligneDe('Boutique Exemple #105')?.textContent).toContain('1 en cours');
     expect(ligneDe('Boutique Exemple #105')?.textContent).toContain('0 livrée(s)');
-    expect(ligneDe('Boutique Exemple #106')?.textContent).toContain('0 en cours');
+    expect(ligneDe('Boutique Exemple #106')?.textContent).toContain('1 en cours');
     expect(ligneDe('Boutique Exemple #106')?.textContent).toContain('0 livrée(s)');
-    expect(ligneDe('Boutique Exemple #109')?.textContent).toContain('1 en cours');
+    expect(ligneDe('Boutique Exemple #109')?.textContent).toContain('3 en cours');
     expect(ligneDe('Boutique Exemple #109')?.textContent).toContain('1 livrée(s)');
-    expect(ligneDe('Boutique Exemple #112')?.textContent).toContain('1 en cours');
+    expect(ligneDe('Boutique Exemple #112')?.textContent).toContain('2 en cours');
     expect(ligneDe('Boutique Exemple #112')?.textContent).toContain('0 livrée(s)');
     // Le seul total qui reste est étiqueté explicitement comme total réseau.
     expect(carte.textContent).toContain('Total réseau (toutes boutiques)');
-    expect(carte.textContent).toContain('7 commande(s)');
+    expect(carte.textContent).toContain('11 commande(s)');
     expect(carte.textContent).toContain('2 en attente de validation');
     // Les chiffres viennent du même helper que les cartes boutiques :
     // B104 a les mêmes nombres ici et sur sa carte.
@@ -1001,22 +1025,22 @@ describe('v0.4.1 : commandes par boutique et un seul bouton de déconnexion admi
     const carte = screen.getByText('Commandes par boutique').closest('.carte')!;
     // Chaque boutique a sa propre ligne, avec ses propres chiffres
     // (graine fusionnée : B104 2 en cours / 1 livrée, B105 1 / 0,
-    // B106 0 / 0, B109 1 / 1, B112 1 / 0).
+    // B106 1 / 0, B109 3 / 1, B112 2 / 0 — v0.9.1 : 4 commandes assignées (0142 Ibrahim B109, 0143 Seydou B112, 0144 Moussa B106, 0145 Moussa B109)).
     const lignes = Array.from(carte.querySelectorAll('.ligne'));
     const ligneDe = (nom: string) => lignes.find((l) => l.textContent?.includes(nom));
     expect(ligneDe('Boutique Exemple #104')?.textContent).toContain('2 en cours');
     expect(ligneDe('Boutique Exemple #104')?.textContent).toContain('1 livrée(s)');
     expect(ligneDe('Boutique Exemple #105')?.textContent).toContain('1 en cours');
     expect(ligneDe('Boutique Exemple #105')?.textContent).toContain('0 livrée(s)');
-    expect(ligneDe('Boutique Exemple #106')?.textContent).toContain('0 en cours');
+    expect(ligneDe('Boutique Exemple #106')?.textContent).toContain('1 en cours');
     expect(ligneDe('Boutique Exemple #106')?.textContent).toContain('0 livrée(s)');
-    expect(ligneDe('Boutique Exemple #109')?.textContent).toContain('1 en cours');
+    expect(ligneDe('Boutique Exemple #109')?.textContent).toContain('3 en cours');
     expect(ligneDe('Boutique Exemple #109')?.textContent).toContain('1 livrée(s)');
-    expect(ligneDe('Boutique Exemple #112')?.textContent).toContain('1 en cours');
+    expect(ligneDe('Boutique Exemple #112')?.textContent).toContain('2 en cours');
     expect(ligneDe('Boutique Exemple #112')?.textContent).toContain('0 livrée(s)');
     // Le seul total qui reste est étiqueté explicitement comme total réseau.
     expect(carte.textContent).toContain('Total réseau (toutes boutiques)');
-    expect(carte.textContent).toContain('7 commande(s)');
+    expect(carte.textContent).toContain('11 commande(s)');
     expect(carte.textContent).toContain('2 en attente de validation');
     // Les chiffres viennent du même helper que les cartes boutiques :
     // B104 a les mêmes nombres ici et sur sa carte.
@@ -1059,22 +1083,22 @@ describe('v0.4.1 : commandes par boutique et un seul bouton de déconnexion admi
     const carte = screen.getByText('Commandes par boutique').closest('.carte')!;
     // Chaque boutique a sa propre ligne, avec ses propres chiffres
     // (graine fusionnée : B104 2 en cours / 1 livrée, B105 1 / 0,
-    // B106 0 / 0, B109 1 / 1, B112 1 / 0).
+    // B106 1 / 0, B109 3 / 1, B112 2 / 0 — v0.9.1 : 4 commandes assignées (0142 Ibrahim B109, 0143 Seydou B112, 0144 Moussa B106, 0145 Moussa B109)).
     const lignes = Array.from(carte.querySelectorAll('.ligne'));
     const ligneDe = (nom: string) => lignes.find((l) => l.textContent?.includes(nom));
     expect(ligneDe('Boutique Exemple #104')?.textContent).toContain('2 en cours');
     expect(ligneDe('Boutique Exemple #104')?.textContent).toContain('1 livrée(s)');
     expect(ligneDe('Boutique Exemple #105')?.textContent).toContain('1 en cours');
     expect(ligneDe('Boutique Exemple #105')?.textContent).toContain('0 livrée(s)');
-    expect(ligneDe('Boutique Exemple #106')?.textContent).toContain('0 en cours');
+    expect(ligneDe('Boutique Exemple #106')?.textContent).toContain('1 en cours');
     expect(ligneDe('Boutique Exemple #106')?.textContent).toContain('0 livrée(s)');
-    expect(ligneDe('Boutique Exemple #109')?.textContent).toContain('1 en cours');
+    expect(ligneDe('Boutique Exemple #109')?.textContent).toContain('3 en cours');
     expect(ligneDe('Boutique Exemple #109')?.textContent).toContain('1 livrée(s)');
-    expect(ligneDe('Boutique Exemple #112')?.textContent).toContain('1 en cours');
+    expect(ligneDe('Boutique Exemple #112')?.textContent).toContain('2 en cours');
     expect(ligneDe('Boutique Exemple #112')?.textContent).toContain('0 livrée(s)');
     // Le seul total qui reste est étiqueté explicitement comme total réseau.
     expect(carte.textContent).toContain('Total réseau (toutes boutiques)');
-    expect(carte.textContent).toContain('7 commande(s)');
+    expect(carte.textContent).toContain('11 commande(s)');
     expect(carte.textContent).toContain('2 en attente de validation');
     // Les chiffres viennent du même helper que les cartes boutiques :
     // B104 a les mêmes nombres ici et sur sa carte.
@@ -1804,7 +1828,7 @@ describe('v0.5.0 — catalogue admin : ajout de produit pour toutes ou certaines
     fireEvent.click(screen.getByLabelText('Seulement certaines boutiques'));
     fireEvent.click(screen.getByLabelText(/Boutique Exemple #105/));
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Ajouter au catalogue' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Ajouter le produit' }));
     });
     expect(screen.getByText(/ajouté au catalogue/)).toBeTruthy();
     expect(PRODUITS.length).toBe(avant + 1);
@@ -1838,9 +1862,99 @@ describe('v0.5.0 — catalogue admin : ajout de produit pour toutes ou certaines
     fireEvent.change(screen.getByLabelText(/Prix de vente \(FCFA/), { target: { value: '3000' } });
     fireEvent.change(screen.getByLabelText(/Prix d’achat \(admin seul\)/), { target: { value: '2000' } });
     fireEvent.click(screen.getByLabelText('Seulement certaines boutiques'));
-    fireEvent.click(screen.getByRole('button', { name: 'Ajouter au catalogue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ajouter le produit' }));
     expect(screen.getByRole('alert').textContent).toMatch(/Cochez au moins une boutique/);
     expect(PRODUITS.length).toBe(avant);
+  });
+});
+
+// --- v0.9.1 (D43) : le bouton « Ajouter le produit » était introuvable --------
+// Issa, capture du 2026-12-08 : le bouton s'appelait « Ajouter au catalogue »
+// et se trouvait tout en bas d'un long formulaire, sous les photos — il ne
+// l'a jamais vu. Désormais : libellé « Ajouter le produit », barre d'action
+// collante toujours visible, et validation qui dit précisément ce qui manque
+// en mettant le champ en évidence.
+
+describe('v0.9.1 (D43) — ajout de produit : bouton « Ajouter le produit » toujours visible', () => {
+  afterEach(() => {
+    localStorage.clear();
+    chargerCatalogue();
+  });
+
+  function ouvrirFormulaire(onAllouerStock?: (id: string) => void) {
+    rendreEcran((m) => <PrixAdmin magasin={m} onAllouerStock={onAllouerStock} />);
+    fireEvent.click(screen.getByRole('button', { name: /Ajouter un produit/ }));
+    return screen.getByRole('button', { name: 'Ajouter le produit' });
+  }
+
+  test('champRefusNouveauProduit désigne le champ en cause, dans le même ordre que le refus', () => {
+    const base = {
+      nom: 'Huile Exemple 5 L', categorie: 'Huiles', formatLivraison: 'Bidon', formatVente: '',
+      prixVente: 9000, prixAchat: 7500, ventesSemaine: 3, boutiques: [] as string[],
+    };
+    expect(champRefusNouveauProduit(base)).toBeNull();
+    expect(champRefusNouveauProduit({ ...base, nom: '' })).toBe('nom');
+    expect(champRefusNouveauProduit({ ...base, nom: 'Th' })).toBe('nom');
+    expect(champRefusNouveauProduit({ ...base, prixVente: 500 })).toBe('prixVente');
+    expect(champRefusNouveauProduit({ ...base, prixVente: 9000, prixAchat: 9500 })).toBe('prixAchat');
+    expect(champRefusNouveauProduit({ ...base, ventesSemaine: -1 })).toBe('ventesSemaine');
+  });
+
+  test('le bouton est dans la barre d’action collante — visible sans défiler ; l’ancien libellé a disparu', () => {
+    const bouton = ouvrirFormulaire();
+    expect(bouton.closest('.barre-action-ajout')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Ajouter au catalogue' })).toBeNull();
+  });
+
+  test('formulaire incomplet : message précis + champ en évidence, puis ajout complet', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ statut: 'ok', message: 'ok' }), { status: 200 })));
+    const avant = PRODUITS.length;
+    let alloue: string | null = null;
+    const bouton = ouvrirFormulaire((id) => { alloue = id; });
+
+    // Rien de rempli : le nom manque — message précis, champ entouré de rouge.
+    fireEvent.click(bouton);
+    expect(screen.getByRole('alert').textContent).toMatch(/Donnez un nom au produit/);
+    expect(screen.getByLabelText('Nom du produit').closest('label')!.classList.contains('champ-erreur')).toBe(true);
+    expect(screen.getByLabelText('Nom du produit').getAttribute('aria-invalid')).toBe('true');
+    expect(PRODUITS.length).toBe(avant);
+
+    // Nom rempli : c'est le prix de vente qui manque.
+    fireEvent.change(screen.getByLabelText('Nom du produit'), { target: { value: 'Thé Exemple' } });
+    fireEvent.click(bouton);
+    expect(screen.getByRole('alert').textContent).toMatch(/1 000 FCFA au moins/);
+    expect(screen.getByLabelText(/Prix de vente \(FCFA/).closest('label')!.classList.contains('champ-erreur')).toBe(true);
+    expect(PRODUITS.length).toBe(avant);
+
+    // Prix rempli : le prix d'achat manque.
+    fireEvent.change(screen.getByLabelText(/Prix de vente \(FCFA/), { target: { value: '3000' } });
+    fireEvent.click(bouton);
+    expect(screen.getByRole('alert').textContent).toMatch(/Prix d’achat invalide/);
+    expect(screen.getByLabelText(/Prix d’achat \(admin seul\)/).closest('label')!.classList.contains('champ-erreur')).toBe(true);
+    expect(PRODUITS.length).toBe(avant);
+
+    // Formulaire complet : l'ajout passe, carte récapitulative inchangée.
+    fireEvent.change(screen.getByLabelText(/Prix d’achat \(admin seul\)/), { target: { value: '2000' } });
+    await act(async () => {
+      fireEvent.click(bouton);
+    });
+    expect(screen.getByText(/Thé Exemple ajouté au catalogue/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Allouer le stock de départ' })).toBeTruthy();
+    expect(screen.getAllByText('Nouveau — pas encore en stock').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Allouer le stock de départ' }));
+    expect(alloue).toBeTruthy();
+    expect(PRODUITS.length).toBe(avant + 1);
+  });
+
+  test('« certaines boutiques » sans case cochée : le champ « Visible par » est mis en évidence', () => {
+    const bouton = ouvrirFormulaire();
+    fireEvent.change(screen.getByLabelText('Nom du produit'), { target: { value: 'Thé Exemple' } });
+    fireEvent.change(screen.getByLabelText(/Prix de vente \(FCFA/), { target: { value: '3000' } });
+    fireEvent.change(screen.getByLabelText(/Prix d’achat \(admin seul\)/), { target: { value: '2000' } });
+    fireEvent.click(screen.getByLabelText('Seulement certaines boutiques'));
+    fireEvent.click(bouton);
+    expect(screen.getByRole('alert').textContent).toMatch(/Cochez au moins une boutique/);
+    expect(document.querySelector('fieldset.portee.champ-erreur')).toBeTruthy();
   });
 });
 
@@ -2084,7 +2198,7 @@ describe('v0.5.0 : confirmation après ajout, raccourci et filtre « Voir comme 
     fireEvent.click(screen.getByLabelText('Seulement certaines boutiques'));
     fireEvent.click(screen.getByLabelText(/Boutique Exemple #105/));
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Ajouter au catalogue' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Ajouter le produit' }));
     });
   }
 
@@ -2423,11 +2537,13 @@ describe('v0.9.0 : promotions (moteur, catalogue, panier)', () => {
     expect(promotionApplicable([promoPct, plusGrosse], 'P01', 22500, '2027-06-15')?.id).toBe('T2');
   });
 
-  test('validerPromotion : % 1–90, fixe ≥ 100 et < prix, fin après début', () => {
+  test('validerPromotion : % 1–99, fixe ≥ 1 FCFA et < prix, fin après début', () => {
     const base = { produitId: 'P01', debut: '2026-01-01', fin: '2026-01-31' };
-    expect(validerPromotion({ ...base, type: 'pourcentage', valeur: 0 }, 22500)).toMatch(/1 et 90/);
-    expect(validerPromotion({ ...base, type: 'pourcentage', valeur: 95 }, 22500)).toMatch(/1 et 90/);
-    expect(validerPromotion({ ...base, type: 'montant_fixe', valeur: 50 }, 22500)).toMatch(/100 FCFA/);
+    expect(validerPromotion({ ...base, type: 'pourcentage', valeur: 0 }, 22500)).toMatch(/1 et 99/);
+    expect(validerPromotion({ ...base, type: 'pourcentage', valeur: 100 }, 22500)).toMatch(/1 et 99/);
+    expect(validerPromotion({ ...base, type: 'pourcentage', valeur: 99 }, 22500)).toBeUndefined();
+    expect(validerPromotion({ ...base, type: 'montant_fixe', valeur: 0 }, 22500)).toMatch(/1 FCFA/);
+    expect(validerPromotion({ ...base, type: 'montant_fixe', valeur: 1 }, 22500)).toBeUndefined();
     expect(validerPromotion({ ...base, type: 'montant_fixe', valeur: 22500 }, 22500)).toMatch(/inférieure au prix/);
     expect(validerPromotion({ produitId: 'P01', type: 'pourcentage', valeur: 10, debut: '2026-02-01', fin: '2026-01-31' }, 22500)).toMatch(/après la date de début/);
     expect(validerPromotion({ ...base, type: 'pourcentage', valeur: 10 }, 22500)).toBeUndefined();
@@ -2473,9 +2589,9 @@ describe('v0.9.0 : promotions (moteur, catalogue, panier)', () => {
 
   test('écran admin : création refusée si la remise est hors bornes', () => {
     rendreEcran((m) => <PromotionsAdmin magasin={m} />);
-    fireEvent.change(screen.getByLabelText(/Remise en %/), { target: { value: '95' } });
+    fireEvent.change(screen.getByLabelText(/Remise en %/), { target: { value: '100' } });
     fireEvent.click(screen.getByText('Créer la promotion'));
-    expect(screen.getByText(/1 et 90/)).toBeTruthy();
+    expect(screen.getByText(/1 et 99/)).toBeTruthy();
     expect(screen.queryByText(/Promotion créée/)).toBeNull();
   });
 
@@ -2493,6 +2609,174 @@ describe('v0.9.0 : promotions (moteur, catalogue, panier)', () => {
     expect(await screen.findByText(/Promotion créée/)).toBeTruthy();
     // 2 promotions graine + la nouvelle = 3.
     expect(screen.getByText(/Promotions \(3\)/)).toBeTruthy();
+  });
+});
+
+// --- v0.9.1 : remise sur la fiche produit (D44) --------------------------------
+
+describe('v0.9.1 : remise sur la fiche produit (D44)', () => {
+  const promoLarge: Promotion = {
+    id: 'PR-T-D44', produitId: 'P01', type: 'pourcentage', valeur: 10,
+    debut: '2026-01-01', fin: '2030-12-31', actif: true, creeLe: '', creePar: 'Admin',
+  };
+
+  function semerPromo(promo: Promotion) {
+    localStorage.setItem(CLE_ADMIN, JSON.stringify({ promotions: [promo] }));
+  }
+
+  function etatAdminPromotions(): Promotion[] {
+    return (JSON.parse(localStorage.getItem(CLE_ADMIN) ?? '{}') as { promotions?: Promotion[] }).promotions ?? [];
+  }
+
+  test('helpers : saisie → promotion, aperçu prix barré, détection de changement', () => {
+    expect(datesRemiseParDefaut().debut).toBe(jourISO());
+    expect(saisieRemiseVide().mode).toBe('aucune');
+    const construite = promotionDepuisSaisie(
+      { mode: 'pourcentage', valeur: '10', debut: '2026-01-01', fin: '2030-12-31' },
+      'P01',
+      22500,
+    );
+    expect('promotion' in construite && construite.promotion?.type).toBe('pourcentage');
+    expect(
+      promotionDepuisSaisie(
+        { mode: 'pourcentage', valeur: '100', debut: '2026-01-01', fin: '2030-12-31' },
+        'P01',
+        22500,
+      ),
+    ).toMatchObject({ erreur: expect.stringMatching(/1 et 99/) });
+    expect(
+      promotionDepuisSaisie(
+        { mode: 'montant_fixe', valeur: '0', debut: '2026-01-01', fin: '2030-12-31' },
+        'P01',
+        22500,
+      ),
+    ).toMatchObject({ erreur: expect.stringMatching(/1 FCFA/) });
+    expect(
+      apercuRemise({ mode: 'pourcentage', valeur: '10', debut: '2026-01-01', fin: '2030-12-31' }, 'P01', 22500),
+    ).toEqual({ prixFinal: 20250, remise: 2250, libelle: '−10 %' });
+    expect(apercuRemise({ mode: 'aucune', valeur: '', debut: '', fin: '' }, 'P01', 22500)).toBeNull();
+    expect(saisieDepuisPromotion(promoLarge)).toMatchObject({ mode: 'pourcentage', valeur: '10' });
+    expect(
+      saisieRemiseModifiee({ mode: 'pourcentage', valeur: '10', debut: '2026-01-01', fin: '2030-12-31' }, promoLarge),
+    ).toBe(false);
+    expect(
+      saisieRemiseModifiee({ mode: 'pourcentage', valeur: '20', debut: '2026-01-01', fin: '2030-12-31' }, promoLarge),
+    ).toBe(true);
+    expect(saisieRemiseModifiee({ mode: 'aucune', valeur: '', debut: '', fin: '' }, promoLarge)).toBe(true);
+    expect(saisieRemiseModifiee({ mode: 'aucune', valeur: '', debut: '', fin: '' }, null)).toBe(false);
+    expect(chargePromotion(promoLarge)).toEqual({
+      id: 'PR-T-D44', type: 'pourcentage', valeur: 10, debut: '2026-01-01', fin: '2030-12-31',
+    });
+  });
+
+  test('création : remise en % sur la fiche → produit créé, promotion listée, charge de synchro', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ statut: 'ok', message: 'ok' }), { status: 200 })));
+    const avant = PRODUITS.length;
+    rendreEcran((m) => <PrixAdmin magasin={m} />);
+    fireEvent.click(screen.getByRole('button', { name: /Ajouter un produit/ }));
+    fireEvent.change(screen.getByLabelText('Nom du produit'), { target: { value: 'Riz Remise Exemple' } });
+    fireEvent.change(screen.getByLabelText(/Prix de vente \(FCFA/), { target: { value: '22500' } });
+    fireEvent.change(screen.getByLabelText(/Prix d’achat \(admin seul\)/), { target: { value: '18000' } });
+    fireEvent.click(screen.getByLabelText('Remise en %'));
+    fireEvent.change(screen.getByLabelText(/Remise en % \(1–99\)/), { target: { value: '10' } });
+    // Aperçu : prix barré → prix remisé.
+    expect(screen.getAllByText(/20\s?250/).length).toBeGreaterThan(0);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Ajouter le produit' }));
+    });
+    expect(screen.getByText(/Remise −10 %/)).toBeTruthy();
+    expect(PRODUITS.length).toBe(avant + 1);
+    const cree = PRODUITS[PRODUITS.length - 1];
+    // La promotion est dans l'état admin (même liste que la section Promotions).
+    const promo = etatAdminPromotions().find((p) => p.produitId === cree.id);
+    expect(promo?.type).toBe('pourcentage');
+    expect(promo?.valeur).toBe(10);
+    expect(promo?.actif).toBe(true);
+    // La promotion voyage dans la même action de synchro que le produit.
+    const action = magasinCourant!.etat.file.find((a) => a.type === 'produit');
+    expect(action?.charge).toMatchObject({
+      produitId: cree.id,
+      promotion: { type: 'pourcentage', valeur: 10 },
+    });
+  });
+
+  test('création : remise invalide (% 100) → erreur claire, produit non créé', () => {
+    const avant = PRODUITS.length;
+    rendreEcran((m) => <PrixAdmin magasin={m} />);
+    fireEvent.click(screen.getByRole('button', { name: /Ajouter un produit/ }));
+    fireEvent.change(screen.getByLabelText('Nom du produit'), { target: { value: 'Produit Remise Invalide' } });
+    fireEvent.change(screen.getByLabelText(/Prix de vente \(FCFA/), { target: { value: '22500' } });
+    fireEvent.change(screen.getByLabelText(/Prix d’achat \(admin seul\)/), { target: { value: '18000' } });
+    fireEvent.click(screen.getByLabelText('Remise en %'));
+    fireEvent.change(screen.getByLabelText(/Remise en % \(1–99\)/), { target: { value: '100' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ajouter le produit' }));
+    expect(screen.getByText(/1 et 99/)).toBeTruthy();
+    expect(PRODUITS.length).toBe(avant);
+  });
+
+  test('édition : remise pré-remplie, remplacée par une fixe, ancienne désactivée', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ statut: 'ok', message: 'ok' }), { status: 200 })));
+    semerPromo(promoLarge);
+    const onFini = vi.fn();
+    const riz = PRODUITS.find((p) => p.id === 'P01')!;
+    rendreEcran((m) => <ModifierProduitAdmin magasin={m} produit={riz} onFini={onFini} />);
+    // Pré-remplissage : remise en % 10.
+    expect((screen.getByLabelText('Remise en %') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText(/Remise en % \(1–99\)/) as HTMLInputElement).value).toBe('10');
+    fireEvent.click(screen.getByLabelText('Montant fixe (FCFA)'));
+    fireEvent.change(screen.getByLabelText(/Remise fixe en FCFA/), { target: { value: '500' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Enregistrer la fiche' }));
+    });
+    expect(onFini).toHaveBeenCalledWith(expect.stringContaining('Remise −500 FCFA'));
+    const promos = etatAdminPromotions();
+    expect(promos.find((p) => p.id === 'PR-T-D44')?.actif).toBe(false);
+    const nouvelle = promos.find((p) => p.produitId === 'P01' && p.actif);
+    expect(nouvelle?.type).toBe('montant_fixe');
+    expect(nouvelle?.valeur).toBe(500);
+    const action = magasinCourant!.etat.file.find((a) => a.type === 'produit_modif');
+    expect(action?.charge).toMatchObject({
+      produitId: 'P01',
+      promotionAction: { mode: 'creer', desactiverId: 'PR-T-D44' },
+    });
+    expect(
+      (action?.charge as { promotionAction: { promotion: { valeur: number } } }).promotionAction.promotion.valeur,
+    ).toBe(500);
+  });
+
+  test('édition : « Sans remise » désactive la remise en vigueur', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ statut: 'ok', message: 'ok' }), { status: 200 })));
+    semerPromo(promoLarge);
+    const onFini = vi.fn();
+    const riz = PRODUITS.find((p) => p.id === 'P01')!;
+    rendreEcran((m) => <ModifierProduitAdmin magasin={m} produit={riz} onFini={onFini} />);
+    fireEvent.click(screen.getByLabelText('Sans remise'));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Enregistrer la fiche' }));
+    });
+    expect(onFini).toHaveBeenCalledWith(expect.stringContaining('Remise supprimée'));
+    expect(etatAdminPromotions().find((p) => p.id === 'PR-T-D44')?.actif).toBe(false);
+    const action = magasinCourant!.etat.file.find((a) => a.type === 'produit_modif');
+    expect(action?.charge).toMatchObject({
+      produitId: 'P01',
+      promotionAction: { mode: 'desactiver', promotionId: 'PR-T-D44' },
+    });
+  });
+
+  test('catalogue admin : la carte produit montre la pastille Promo et le prix barré', () => {
+    semerPromo(promoLarge);
+    rendreEcran((m) => <PrixAdmin magasin={m} />);
+    expect(screen.getAllByText(/Promo −10 %/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/20\s?250/).length).toBeGreaterThan(0);
+  });
+
+  test('fiche détail boutiquier : prix barré et pastille Promo quand une remise s’applique', () => {
+    semerPromo(promoLarge);
+    const nav = { aller: vi.fn(), allerOnglet: vi.fn() };
+    rendreEcran((m) => <DetailProduitInventaire magasin={m} produitId="P01" nav={nav} />);
+    expect(screen.getByRole('heading', { name: 'Prix' })).toBeTruthy();
+    expect(screen.getAllByText(/Promo −10 %/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/20\s?250/).length).toBeGreaterThan(0);
   });
 });
 
@@ -2579,7 +2863,8 @@ describe('v0.9.0 : moyens de paiement enregistrés (masquage, jamais de numéro 
   test('« Ma boutique » affiche les moyens enregistrés (masqués) et le bouton de gestion', () => {
     rendreEcran((m) => <MaBoutique magasin={m} nav={navFictive} />);
     expect(screen.getByText('Mes moyens de paiement')).toBeTruthy();
-    expect(screen.getByText(/Orange Money ••• •• 01/)).toBeTruthy();
+    // v0.9.1 : le moyen par défaut apparaît aussi dans la fiche (2 occurrences).
+    expect(screen.getAllByText(/Orange Money ••• •• 01/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Wave ••• •• 04/)).toBeTruthy();
     expect(screen.getByText('Gérer mes moyens de paiement')).toBeTruthy();
   });
@@ -2639,7 +2924,8 @@ describe('v0.9.0 : registre des transactions (traçabilité, journal d’audit)'
   test('écran admin : le registre affiche les transactions, les totaux et le journal', () => {
     rendreEcran((m) => <PaiementsAdmin magasin={m} />);
     expect(screen.getByText('Paiements & registre')).toBeTruthy();
-    expect(screen.getByText(/Orange Money ••• •• 01/)).toBeTruthy();
+    // v0.9.1 : le moyen par défaut apparaît aussi dans « Par défaut : … » (2 occurrences).
+    expect(screen.getAllByText(/Orange Money ••• •• 01/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Wave ••• •• 04/)).toBeTruthy();
     expect(screen.getByText('TRX-KB-2026-0146')).toBeTruthy();
     expect(screen.getByText('TRX-KB-2026-0147')).toBeTruthy();
@@ -2722,7 +3008,7 @@ describe('v0.9.0 : page détail produit boutiquier', () => {
     expect(screen.getAllByText(/Livrée/)).toHaveLength(2);
     expect(screen.getByText(/Orange Money/)).toBeTruthy();
     // Trace : le livreur et la réception du 29 nov.
-    expect(screen.getByText(/Livreur Exemple/)).toBeTruthy();
+    expect(screen.getByText(/Moussa Traoré/)).toBeTruthy();
     expect(screen.getByText(/29 nov\./)).toBeTruthy();
   });
 
@@ -2763,7 +3049,7 @@ function commandeCircuit(overrides: Partial<Commande> = {}): Commande {
     paiement: 'especes' as const,
     statut: 'en_attente' as const,
     grossiste: 'Grossiste Exemple',
-    livreur: 'Livreur Exemple',
+    livreur: 'Moussa Traoré',
     creeLe: '08 déc., 10:00',
     ...overrides,
   };
@@ -2910,16 +3196,16 @@ describe('v0.9.0 : circuit livreur — statuts partagés et transitions', () => 
 
   test('règles d’assignation : disponible, quartier, charge de la tournée', () => {
     const eligibles = livreursEligibles(LIVREURS_INFO, 'Kalaban Coura', {});
-    expect(eligibles.find((l) => l.nom === 'Livreur Exemple')?.eligible).toBe(true);
-    expect(eligibles.find((l) => l.nom === 'Livreur Exemple 2')?.eligible).toBe(true);
-    const troisieme = eligibles.find((l) => l.nom === 'Livreur Exemple 3')!;
+    expect(eligibles.find((l) => l.nom === 'Moussa Traoré')?.eligible).toBe(true);
+    expect(eligibles.find((l) => l.nom === 'Ibrahim Diallo')?.eligible).toBe(true);
+    const troisieme = eligibles.find((l) => l.nom === 'Seydou Keïta')!;
     expect(troisieme.eligible).toBe(false);
     expect(troisieme.raison).toMatch(/Indisponible/);
     // Tournée pleine : 8 arrêts déjà assignés au livreur 1.
-    const pleins = livreursEligibles(LIVREURS_INFO, 'Kalaban Coura', { 'Livreur Exemple': 8 });
-    expect(pleins.find((l) => l.nom === 'Livreur Exemple')?.eligible).toBe(false);
-    expect(pleins.find((l) => l.nom === 'Livreur Exemple')?.raison).toMatch(/Tournée pleine/);
-    expect(pleins.find((l) => l.nom === 'Livreur Exemple 2')?.eligible).toBe(true);
+    const pleins = livreursEligibles(LIVREURS_INFO, 'Kalaban Coura', { 'Moussa Traoré': 8 });
+    expect(pleins.find((l) => l.nom === 'Moussa Traoré')?.eligible).toBe(false);
+    expect(pleins.find((l) => l.nom === 'Moussa Traoré')?.raison).toMatch(/Tournée pleine/);
+    expect(pleins.find((l) => l.nom === 'Ibrahim Diallo')?.eligible).toBe(true);
     // Quartier hors zone pour les trois.
     const aucun = livreursEligibles(LIVREURS_INFO, 'Quartier Inconnu', {});
     expect(aucun.filter((l) => l.eligible)).toHaveLength(0);
@@ -2930,7 +3216,7 @@ describe('v0.9.0 : circuit livreur — statuts partagés et transitions', () => 
       commandeCircuit({ id: 'KB-2026-0152', statut: 'livree' }),
       commandeCircuit({ id: 'KB-2026-0153', statut: 'echec_livraison' }),
     ]);
-    expect(charge['Livreur Exemple']).toBe(2);
+    expect(charge['Moussa Traoré']).toBe(2);
   });
 
   test('file de réception : seules les commandes assignées au livreur', () => {
@@ -3150,7 +3436,7 @@ describe('v0.9.0 : écrans du circuit — admin et boutiquier', () => {
     fireEvent.click(within(carte as HTMLElement).getByText('Préparer la commande'));
     expect(within(carte as HTMLElement).getByText('En préparation')).toBeTruthy();
     expect(within(carte as HTMLElement).getByText('Assigner au livreur')).toBeTruthy();
-    expect(within(carte as HTMLElement).getByText(/Livreur Exemple — Tournée : 0\/8 arrêts/)).toBeTruthy();
+    expect(within(carte as HTMLElement).getByText(/Moussa Traoré — Tournée : 0\/8 arrêts/)).toBeTruthy();
     // Règle dure : pas de « Commandes du jour ».
     expect(screen.queryByText('Commandes du jour')).toBeNull();
   });
@@ -3247,15 +3533,392 @@ describe('v0.9.0 : flux livreur Uber Eats — accepter → itinéraire → récu
     expect(magasinCourant!.etat.livraisons[0].commandeId).toBe('KB-2026-0150');
   });
 
-  test('carte de la tournée affichée au livreur, avec les arrêts', () => {
+  test('carte de la tournée visible dès l’ouverture (0.9.1), avec les arrêts', () => {
     rendreEcran((m) => <TourneeLivreur magasin={m} />);
-    act(() => {
-      magasinCourant!.mettreAJour({ tourneeDemarree: true });
-    });
-    expect(screen.getByText('Carte de la tournée — Bamako')).toBeTruthy();
-    expect(screen.getByText(/Arrêts de la tournée/)).toBeTruthy();
+    // v0.9.1 (visibilité, D40) : la carte est visible dès l'ouverture —
+    // plus besoin de démarrer la tournée. L'aperçu est compact (pas de
+    // liste des arrêts dans la carte : les arrêts sont listés en cartes).
+    expect(screen.getByText('Carte de ma tournée')).toBeTruthy();
+    expect(screen.getByRole('application', { name: /Carte de la tournée à Bamako/ })).toBeTruthy();
     // « Prochain arrêt » apparaît dans la carte (bandeau) et sur l'arrêt
     // concerné de la liste — au moins une occurrence.
     expect(screen.getAllByText(/Prochain arrêt/).length).toBeGreaterThanOrEqual(1);
+    act(() => {
+      magasinCourant!.mettreAJour({ tourneeDemarree: true });
+    });
+    expect(screen.getByText('Arrêt 1 — Boutique Exemple #104')).toBeTruthy();
+  });
+});
+
+describe('v0.9.1 : visibilité livreur — Commandes reçues et carte dès l’ouverture (D40)', () => {
+  test('file de réception visible dès l’ouverture : 2 commandes assignées dans la graine', () => {
+    rendreEcran((m) => <TourneeLivreur magasin={m} />);
+    expect(screen.getByText('Commandes reçues (2)')).toBeTruthy();
+    expect(screen.getByText('Boutique Exemple #106')).toBeTruthy();
+    expect(screen.getByText('Boutique Exemple #109')).toBeTruthy();
+    // Repères « Nouveau » sur Commandes reçues et sur la carte.
+    expect(screen.getAllByText('Nouveau')).toHaveLength(2);
+  });
+
+  test('accepter une commande de la graine la retire de la file', () => {
+    rendreEcran((m) => <TourneeLivreur magasin={m} />);
+    const boutons = screen.getAllByText('Accepter la livraison');
+    expect(boutons).toHaveLength(2);
+    fireEvent.click(boutons[0]);
+    expect(screen.getByText('Commandes reçues (1)')).toBeTruthy();
+    expect(screen.getByText(/acceptée/)).toBeTruthy();
+  });
+
+  test('file vide : la section reste visible avec un état vide clair', () => {
+    rendreEcran((m) => <TourneeLivreur magasin={m} />);
+    act(() => {
+      magasinCourant!.mettreAJour({ commandes: [] });
+    });
+    expect(screen.getByText('Commandes reçues')).toBeTruthy();
+    expect(screen.getByText(/Aucune commande reçue pour le moment/)).toBeTruthy();
+    expect(screen.queryByText(/Commandes reçues \(/)).toBeNull();
+  });
+
+  test('carte visible dès l’ouverture, sans démarrer la tournée', () => {
+    rendreEcran((m) => <TourneeLivreur magasin={m} />);
+    expect(screen.getByText('Carte de ma tournée')).toBeTruthy();
+    expect(screen.getByRole('application', { name: /Carte de la tournée à Bamako/ })).toBeTruthy();
+  });
+});
+
+// --- v0.9.1 : moyen de paiement par défaut du boutiquier (D41) ----------------
+// Choisi à la création du compte, affiché sur les informations du
+// boutiquier, modifiable par lui-même ou par l'admin (directement ou sur
+// sa demande). Masqué uniquement — jamais de numéro complet, ni PIN, ni CVV.
+
+describe('v0.9.1 : moyen de paiement par défaut du boutiquier (D41)', () => {
+  test('validerMoyenDefaut : espèces et moyens masqués valables, brut refusé', () => {
+    expect(validerMoyenDefaut({ ...MOYEN_DEFAUT_ESPECES })).toBeUndefined();
+    expect(validerMoyenDefaut({ type: 'orange_money', labelMasque: 'Orange Money ••• •• 01', derniersChiffres: '01' })).toBeUndefined();
+    expect(validerMoyenDefaut({ type: 'carte_bancaire', labelMasque: 'Carte •••• 4242', derniersChiffres: '4242' })).toBeUndefined();
+    expect(validerMoyenDefaut({ type: 'orange_money', labelMasque: 'Orange Money 70000001', derniersChiffres: '01' })).toMatch(/masquée/);
+    expect(validerMoyenDefaut({ type: 'orange_money', labelMasque: 'Orange Money ••• •• 01', derniersChiffres: '001' })).toMatch(/derniers chiffres/);
+    expect(validerMoyenDefaut({ type: 'especes', labelMasque: 'Espèces', derniersChiffres: '01' })).toMatch(/Espèces/);
+    expect(validerMoyenDefaut(null)).toMatch(/Choisissez/);
+  });
+
+  test('moyenDefautDepuisSaisie : la saisie brute sert au masque puis est jetée', () => {
+    const { defaut } = moyenDefautDepuisSaisie('orange_money', '70000013');
+    expect(defaut?.labelMasque).toBe('Orange Money +223 ••• •• 13');
+    expect(defaut?.derniersChiffres).toBe('13');
+    const carte = moyenDefautDepuisSaisie('carte_bancaire', '4242', 'Visa');
+    expect(carte.defaut?.labelMasque).toBe('Carte •••• 4242');
+    expect(carte.defaut?.reseau).toBe('Visa');
+    expect(moyenDefautDepuisSaisie('especes', '').defaut).toEqual(MOYEN_DEFAUT_ESPECES);
+    expect(moyenDefautDepuisSaisie('wave', '123').erreur).toMatch(/8 chiffres/);
+    expect(moyenDefautDepuisSaisie('carte_bancaire', '42').erreur).toMatch(/4 derniers chiffres/);
+  });
+
+  test('graine : B104 a pour défaut Orange Money ME-01, les autres « Espèces »', () => {
+    const b104 = BOUTIQUES.find((b) => b.id === 'B104')!;
+    expect(b104.moyenPaiementDefaut.labelMasque).toBe('Orange Money ••• •• 01');
+    expect(b104.moyenPaiementDefaut.moyenId).toBe('ME-01');
+    expect(BOUTIQUES.find((b) => b.id === 'B105')!.moyenPaiementDefaut).toEqual(MOYEN_DEFAUT_ESPECES);
+  });
+
+  test('« Ma boutique » affiche le moyen par défaut et la pastille « Par défaut »', () => {
+    rendreEcran((m) => <MaBoutique magasin={m} nav={navFictive} />);
+    expect(screen.getByText('Moyen de paiement par défaut')).toBeTruthy();
+    // Le défaut apparaît dans la fiche et dans la liste des moyens.
+    expect(screen.getAllByText('Orange Money ••• •• 01').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('Par défaut').length).toBeGreaterThanOrEqual(1);
+  });
+
+  test('definirMoyenDefaut : le boutiquier passe à Wave, la file ne porte que le masqué', () => {
+    rendreEcran((m) => <MoyensPaiementBoutiquier magasin={m} nav={navFictive} />);
+    act(() => {
+      magasinCourant!.mettreAJour({ role: 'boutiquier', boutiqueId: 'B104' });
+    });
+    let erreur: string | undefined;
+    act(() => {
+      erreur = magasinCourant!.definirMoyenDefaut('B104', {
+        type: 'wave', labelMasque: 'Wave ••• •• 04', derniersChiffres: '04', moyenId: 'ME-02',
+      });
+    });
+    expect(erreur).toBeUndefined();
+    expect(magasinCourant!.boutiques.find((b) => b.id === 'B104')!.moyenPaiementDefaut.labelMasque).toBe('Wave ••• •• 04');
+    const action = magasinCourant!.etat.file.find((a) => a.type === 'moyen_defaut');
+    expect(action).toBeTruthy();
+    expect(JSON.stringify(action!.charge)).toContain('••• •• 04');
+    expect(JSON.stringify(action!.charge)).not.toContain('70000004');
+    // Moyen inconnu ou d'une autre boutique : refusé.
+    let erreurInconnu: string | undefined;
+    act(() => {
+      erreurInconnu = magasinCourant!.definirMoyenDefaut('B104', { type: 'wave', labelMasque: 'Wave ••• •• 99', derniersChiffres: '99', moyenId: 'ME-99' });
+    });
+    expect(erreurInconnu).toMatch(/n’existe plus/);
+  });
+
+  test('« Mes moyens de paiement » : bouton « Définir par défaut » sur Wave', () => {
+    rendreEcran((m) => <MoyensPaiementBoutiquier magasin={m} nav={navFictive} />);
+    act(() => {
+      magasinCourant!.mettreAJour({ role: 'boutiquier', boutiqueId: 'B104' });
+    });
+    expect(screen.getAllByText('Par défaut')).toHaveLength(1);
+    fireEvent.click(screen.getAllByText('Définir par défaut')[0]);
+    expect(screen.getByText(/Moyen de paiement par défaut : Wave ••• •• 04/)).toBeTruthy();
+    expect(magasinCourant!.boutiques.find((b) => b.id === 'B104')!.moyenPaiementDefaut.moyenId).toBe('ME-02');
+  });
+
+  test('demande à l’admin : une seule en attente, application puis refus avec motif', () => {
+    rendreEcran((m) => <MoyensPaiementBoutiquier magasin={m} nav={navFictive} />);
+    act(() => {
+      magasinCourant!.mettreAJour({ role: 'boutiquier', boutiqueId: 'B104' });
+    });
+    // Demande : passer à Wave.
+    let erreur: string | undefined;
+    act(() => {
+      erreur = magasinCourant!.demanderChangementMoyen('B104', {
+        type: 'wave', labelMasque: 'Wave ••• •• 04', derniersChiffres: '04', moyenId: 'ME-02',
+      });
+    });
+    expect(erreur).toBeUndefined();
+    expect(magasinCourant!.etat.demandesChangementMoyen).toHaveLength(1);
+    expect(magasinCourant!.etat.demandesChangementMoyen[0].statut).toBe('en_attente');
+    // Une deuxième demande tant que la première attend : refusée.
+    let erreurDeuxieme: string | undefined;
+    act(() => {
+      erreurDeuxieme = magasinCourant!.demanderChangementMoyen('B104', { ...MOYEN_DEFAUT_ESPECES });
+    });
+    expect(erreurDeuxieme).toMatch(/déjà en attente/);
+    // L'admin applique : le défaut change, la demande est appliquée.
+    let erreurTraitement: string | undefined;
+    act(() => {
+      erreurTraitement = magasinCourant!.traiterDemandeChangementMoyen(
+        magasinCourant!.etat.demandesChangementMoyen[0].id, 'appliquer',
+      );
+    });
+    expect(erreurTraitement).toBeUndefined();
+    expect(magasinCourant!.boutiques.find((b) => b.id === 'B104')!.moyenPaiementDefaut.labelMasque).toBe('Wave ••• •• 04');
+    expect(magasinCourant!.etat.demandesChangementMoyen[0].statut).toBe('appliquee');
+    // Nouvelle demande (Espèces), refusée sans motif puis avec motif.
+    act(() => {
+      magasinCourant!.demanderChangementMoyen('B104', { ...MOYEN_DEFAUT_ESPECES });
+    });
+    const id2 = magasinCourant!.etat.demandesChangementMoyen[0].id;
+    let erreurRefus: string | undefined;
+    act(() => {
+      erreurRefus = magasinCourant!.traiterDemandeChangementMoyen(id2, 'refuser');
+    });
+    expect(erreurRefus).toMatch(/motif du refus/);
+    let erreurRefusMotif: string | undefined;
+    act(() => {
+      erreurRefusMotif = magasinCourant!.traiterDemandeChangementMoyen(id2, 'refuser', 'Compte non vérifié — envoyez un justificatif');
+    });
+    expect(erreurRefusMotif).toBeUndefined();
+    expect(magasinCourant!.etat.demandesChangementMoyen[0].statut).toBe('refusee');
+    expect(magasinCourant!.etat.demandesChangementMoyen[0].motifRefus).toMatch(/Compte non vérifié/);
+    // Le défaut n'a pas bougé après le refus.
+    expect(magasinCourant!.boutiques.find((b) => b.id === 'B104')!.moyenPaiementDefaut.labelMasque).toBe('Wave ••• •• 04');
+  });
+
+  test('« Paiements & registre » : badge « Par défaut » et demandes à traiter', () => {
+    rendreEcran((m) => <PaiementsAdmin magasin={m} />);
+    expect(screen.getByText(/Par défaut : Orange Money ••• •• 01/)).toBeTruthy();
+    expect(screen.getByText(/Demandes de changement de moyen de paiement \(0 en attente\)/)).toBeTruthy();
+    act(() => {
+      magasinCourant!.demanderChangementMoyen('B104', {
+        type: 'wave', labelMasque: 'Wave ••• •• 04', derniersChiffres: '04', moyenId: 'ME-02',
+      });
+    });
+    expect(magasinCourant!.etat.demandesChangementMoyen).toHaveLength(1);
+    cleanup();
+    rendreEcran((m) => <PaiementsAdmin magasin={m} />);
+    expect(screen.getByText(/Demandes de changement de moyen de paiement \(1 en attente\)/)).toBeTruthy();
+    expect(screen.getAllByText(/Wave ••• •• 04/).length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(screen.getByText('Appliquer'));
+    expect(screen.getByText(/Demande appliquée/)).toBeTruthy();
+    expect(magasinCourant!.boutiques.find((b) => b.id === 'B104')!.moyenPaiementDefaut.labelMasque).toBe('Wave ••• •• 04');
+  });
+
+  test('création d’un compte boutiquier : défaut Orange Money masqué, compte de connexion créé', () => {
+    rendreEcran((m) => <CreationBoutiquierAdmin magasin={m} />);
+    fireEvent.change(screen.getByLabelText(/Nom de la boutique/), { target: { value: 'Boutique Exemple #113' } });
+    fireEvent.change(screen.getByLabelText(/Gérant\(e\)/), { target: { value: 'Awa Traoré' } });
+    fireEvent.change(screen.getByLabelText(/Téléphone du compte/), { target: { value: '70000013' } });
+    fireEvent.change(screen.getByLabelText(/Quartier/), { target: { value: 'Kalaban Coura' } });
+    fireEvent.change(screen.getByLabelText(/Repère pour trouver la boutique/), { target: { value: 'Près du marché' } });
+    fireEvent.click(screen.getByText('Orange Money'));
+    fireEvent.change(screen.getByLabelText(/Numéro Orange Money/), { target: { value: '70000013' } });
+    fireEvent.click(screen.getByText('Créer le compte boutiquier'));
+    expect(screen.getByText(/Compte créé : Boutique Exemple #113 \(B113\)/)).toBeTruthy();
+    expect(screen.getByText(/moyen de paiement par défaut « Orange Money \+223 ••• •• 13 »/)).toBeTruthy();
+    const creee = magasinCourant!.boutiques.find((b) => b.id === 'B113')!;
+    expect(creee.statut).toBe('en_attente');
+    expect(creee.moyenPaiementDefaut.labelMasque).toBe('Orange Money +223 ••• •• 13');
+    expect(magasinCourant!.etat.moyensEnregistres.B113).toHaveLength(1);
+    expect(magasinCourant!.etat.comptesAjoutes).toHaveLength(1);
+    expect(magasinCourant!.etat.comptesAjoutes[0].telephoneLocal).toBe('70000013');
+    // Le numéro de paiement complet n'est stocké nulle part : le moyen
+    // enregistré ne porte que le masqué (le téléphone du compte, lui,
+    // est l'identifiant de connexion — comme `EtatLocal.telephone` déjà
+    // persisté à la connexion — et il est affiché avec des espaces).
+    const persistant = localStorage.getItem(CLE_MAGASIN) ?? '';
+    expect(persistant).toContain('••• •• 13');
+    const moyenCree = magasinCourant!.etat.moyensEnregistres.B113[0];
+    expect(moyenCree.labelMasque).toBe('Orange Money +223 ••• •• 13');
+    expect(moyenCree.derniersChiffres).toBe('13');
+    expect(JSON.stringify(moyenCree)).not.toContain('70000013');
+    const action = magasinCourant!.etat.file.find((a) => a.type === 'boutiquier_cree');
+    expect(action).toBeTruthy();
+    expect(JSON.stringify((action!.charge as { moyenDefaut: unknown }).moyenDefaut)).not.toContain('70000013');
+  });
+
+  test('création avec défaut « Espèces » : aucun moyen enregistré, défaut Espèces', () => {
+    rendreEcran((m) => <CreationBoutiquierAdmin magasin={m} />);
+    fireEvent.change(screen.getByLabelText(/Nom de la boutique/), { target: { value: 'Boutique Exemple #113' } });
+    fireEvent.change(screen.getByLabelText(/Gérant\(e\)/), { target: { value: 'Awa Traoré' } });
+    fireEvent.change(screen.getByLabelText(/Téléphone du compte/), { target: { value: '70000013' } });
+    fireEvent.change(screen.getByLabelText(/Quartier/), { target: { value: 'Sébénikoro' } });
+    fireEvent.change(screen.getByLabelText(/Repère pour trouver la boutique/), { target: { value: 'Près du marché' } });
+    fireEvent.click(screen.getByText('Créer le compte boutiquier'));
+    expect(screen.getByText(/Compte créé : Boutique Exemple #113 \(B113\)/)).toBeTruthy();
+    const creee = magasinCourant!.boutiques.find((b) => b.id === 'B113')!;
+    expect(creee.moyenPaiementDefaut).toEqual(MOYEN_DEFAUT_ESPECES);
+    expect(magasinCourant!.etat.moyensEnregistres.B113 ?? []).toHaveLength(0);
+  });
+
+  test('création refusée : numéro déjà utilisé ou invalide, rien n’est créé', () => {
+    rendreEcran((m) => <CreationBoutiquierAdmin magasin={m} />);
+    fireEvent.change(screen.getByLabelText(/Nom de la boutique/), { target: { value: 'Boutique Exemple #113' } });
+    fireEvent.change(screen.getByLabelText(/Gérant\(e\)/), { target: { value: 'Awa Traoré' } });
+    fireEvent.change(screen.getByLabelText(/Téléphone du compte/), { target: { value: '00000001' } });
+    fireEvent.change(screen.getByLabelText(/Quartier/), { target: { value: 'Kalaban Coura' } });
+    fireEvent.change(screen.getByLabelText(/Repère pour trouver la boutique/), { target: { value: 'Près du marché' } });
+    fireEvent.click(screen.getByText('Créer le compte boutiquier'));
+    expect(screen.getByText(/déjà utilisé/)).toBeTruthy();
+    expect(magasinCourant!.boutiques.find((b) => b.id === 'B113')).toBeUndefined();
+    fireEvent.change(screen.getByLabelText(/Téléphone du compte/), { target: { value: '123' } });
+    fireEvent.click(screen.getByText('Créer le compte boutiquier'));
+    expect(screen.getByText(/Écrivez un numéro malien à 8 chiffres pour le compte/)).toBeTruthy();
+    expect(magasinCourant!.boutiques.find((b) => b.id === 'B113')).toBeUndefined();
+  });
+
+  test('retirer le moyen par défaut : le défaut retombe sur « Espèces »', () => {
+    rendreEcran((m) => <MoyensPaiementBoutiquier magasin={m} nav={navFictive} />);
+    act(() => {
+      magasinCourant!.mettreAJour({ role: 'boutiquier', boutiqueId: 'B104' });
+    });
+    expect(magasinCourant!.boutiques.find((b) => b.id === 'B104')!.moyenPaiementDefaut.moyenId).toBe('ME-01');
+    act(() => {
+      magasinCourant!.supprimerMoyen('ME-01');
+    });
+    expect(magasinCourant!.boutiques.find((b) => b.id === 'B104')!.moyenPaiementDefaut).toEqual(MOYEN_DEFAUT_ESPECES);
+  });
+
+  test('fiche boutique : l’admin change directement le moyen par défaut', () => {
+    rendreEcran((m) => <MoyenDefautFicheAdmin magasin={m} boutique={m.boutiques.find((b) => b.id === 'B104')!} />);
+    expect(screen.getByText('Moyen de paiement par défaut')).toBeTruthy();
+    // Le défaut apparaît dans la ligne « Moyen actuel » et dans les chips.
+    expect(screen.getAllByText('Orange Money ••• •• 01').length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(screen.getByText('Wave ••• •• 04'));
+    expect(screen.getByText(/Moyen de paiement par défaut de Boutique Exemple #104 : Wave ••• •• 04/)).toBeTruthy();
+    expect(magasinCourant!.boutiques.find((b) => b.id === 'B104')!.moyenPaiementDefaut.labelMasque).toBe('Wave ••• •• 04');
+  });
+
+  test('demande via l’écran : envoi puis statut « en attente » affiché', () => {
+    rendreEcran((m) => <MoyensPaiementBoutiquier magasin={m} nav={navFictive} />);
+    act(() => {
+      magasinCourant!.mettreAJour({ role: 'boutiquier', boutiqueId: 'B104' });
+    });
+    fireEvent.change(screen.getByLabelText(/Nouveau moyen par défaut souhaité/), { target: { value: 'ME-02' } });
+    fireEvent.click(screen.getByText('Envoyer la demande à l’admin'));
+    expect(screen.getByText(/Demande envoyée à l’admin : passer au moyen par défaut « Wave ••• •• 04 »/)).toBeTruthy();
+    expect(magasinCourant!.etat.demandesChangementMoyen[0].statut).toBe('en_attente');
+  });
+});
+
+describe('v0.9.1 : comptes livreurs isolés (D42)', () => {
+  test('3 comptes livreurs distincts, codes personnels distincts', () => {
+    const livreurs = COMPTES_TEST.filter((c) => c.role === 'livreur');
+    expect(livreurs).toHaveLength(3);
+    expect(livreurs.map((c) => c.telephoneLocal)).toEqual(['00000003', '00000005', '00000006']);
+    expect(livreurs.map((c) => c.nom)).toEqual(['Moussa Traoré', 'Ibrahim Diallo', 'Seydou Keïta']);
+    expect(new Set(livreurs.map((c) => c.codePersonnel)).size).toBe(3);
+    // Le compte historique garde son code (logins de test inchangés).
+    expect(livreurs.find((c) => c.telephoneLocal === '00000003')?.codePersonnel).toBe('1234');
+  });
+
+  test('tourneePour : chacun sa tournée, repli sur celle de Moussa', () => {
+    expect(TOURNEES).toHaveLength(3);
+    expect(tourneePour('Moussa Traoré').id).toBe('T-2026-12-12');
+    expect(tourneePour('Moussa Traoré').arrets).toHaveLength(3);
+    expect(tourneePour('Ibrahim Diallo').id).toBe('T-2026-12-12-SB');
+    expect(tourneePour('Ibrahim Diallo').arrets).toHaveLength(1);
+    expect(tourneePour('Ibrahim Diallo').arrets[0].commandeId).toBe('KB-2026-0142');
+    expect(tourneePour('Seydou Keïta').id).toBe('T-2026-12-12-BD');
+    expect(tourneePour('Seydou Keïta').arrets[0].commandeId).toBe('KB-2026-0143');
+    expect(tourneePour('Inconnu').id).toBe('T-2026-12-12');
+  });
+
+  test('commandesRecuesLivreur : chacun ne reçoit que les siennes', () => {
+    expect(commandesRecuesLivreur(COMMANDES_GRAINE, 'Ibrahim Diallo').map((c) => c.id)).toEqual(['KB-2026-0142']);
+    expect(commandesRecuesLivreur(COMMANDES_GRAINE, 'Seydou Keïta').map((c) => c.id)).toEqual(['KB-2026-0143']);
+    // Fusion 0.9.1 (D40+D42) : 0144/0145 assignées à Moussa Traoré.
+    expect(commandesRecuesLivreur(COMMANDES_GRAINE, 'Moussa Traoré').map((c) => c.id)).toEqual(['KB-2026-0144', 'KB-2026-0145']);
+  });
+
+  test('écran livreur : Ibrahim ne voit que sa tournée (nom affiché, pas les arrêts de Moussa)', () => {
+    localStorage.setItem(CLE_MAGASIN, JSON.stringify({ role: 'livreur', telephone: '00000005', nomConnecte: 'Ibrahim Diallo' }));
+    rendreEcran((m) => <TourneeLivreur magasin={m} />);
+    expect(screen.getByText('Connecté : Ibrahim Diallo')).toBeTruthy();
+    fireEvent.click(screen.getByText('Télécharger la tournée'));
+    fireEvent.click(screen.getByText('Démarrer la tournée'));
+    expect(screen.getByText('Arrêt 1 — Boutique Exemple #109')).toBeTruthy();
+    expect(screen.queryByText(/Boutique Exemple #104/)).toBeNull();
+    expect(screen.queryByText(/Boutique Exemple #105/)).toBeNull();
+  });
+
+  test('écran livreur : Seydou voit sa tournée et sa caisse, pas celles des autres', () => {
+    localStorage.setItem(CLE_MAGASIN, JSON.stringify({ role: 'livreur', telephone: '00000006', nomConnecte: 'Seydou Keïta' }));
+    rendreEcran((m) => <TourneeLivreur magasin={m} />);
+    expect(screen.getByText('Connecté : Seydou Keïta')).toBeTruthy();
+    fireEvent.click(screen.getByText('Télécharger la tournée'));
+    fireEvent.click(screen.getByText('Démarrer la tournée'));
+    expect(screen.getByText('Arrêt 1 — Boutique Exemple #112')).toBeTruthy();
+    cleanup();
+    rendreEcran((m) => <CaisseLivreur magasin={m} />);
+    expect(screen.getByText('Connecté : Seydou Keïta')).toBeTruthy();
+  });
+
+  test('connexion livreur : le code d’un autre livreur est refusé, le sien ouvre SON compte', async () => {
+    rendreEcran((m) => <EcranConnexionTerrain magasin={m} role="livreur" onRetour={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(/Numéro de téléphone/), { target: { value: '00000005' } });
+    fireEvent.click(screen.getByText('Continuer'));
+    expect(screen.getByLabelText(/Code à 4 chiffres/)).toBeTruthy();
+    // Code de Moussa (1234) sur le compte d'Ibrahim : refusé.
+    fireEvent.change(screen.getByLabelText(/Code à 4 chiffres/), { target: { value: '1234' } });
+    fireEvent.click(screen.getByText('Se connecter'));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/Code incorrect/));
+    expect(magasinCourant!.etat.role).toBeNull();
+    // Son propre code (5678) : connecté, avec SON nom.
+    fireEvent.change(screen.getByLabelText(/Code à 4 chiffres/), { target: { value: '5678' } });
+    fireEvent.click(screen.getByText('Se connecter'));
+    await waitFor(() => expect(magasinCourant!.etat.role).toBe('livreur'));
+    expect(magasinCourant!.etat.nomConnecte).toBe('Ibrahim Diallo');
+    expect(nomUtilisateurConnecte(magasinCourant!.etat)).toBe('Ibrahim Diallo');
+  });
+
+  test('magasin : accepter la commande d’un autre livreur est refusé localement', () => {
+    const { result } = renderHook(() => useMagasin());
+    act(() => {
+      result.current.mettreAJour({ nomConnecte: 'Ibrahim Diallo', role: 'livreur', telephone: '00000005' });
+    });
+    let erreur = '';
+    act(() => {
+      erreur = result.current.accepterCommande('KB-2026-0143') ?? '';
+    });
+    expect(erreur).toMatch(/assignée à Seydou Keïta/);
+    expect(result.current.etat.commandes.find((c) => c.id === 'KB-2026-0143')?.statut).toBe('assignee');
+    act(() => {
+      erreur = result.current.accepterCommande('KB-2026-0142') ?? '';
+    });
+    expect(erreur).toBe('');
+    expect(result.current.etat.commandes.find((c) => c.id === 'KB-2026-0142')?.statut).toBe('acceptee');
   });
 });

@@ -26,7 +26,19 @@ import {
 } from './commandes.js';
 import { calculerStock, calculerStocks, jourCourant } from './stock.js';
 import { creerProduit, modifierProduit, retirerProduit } from './catalogue.js';
+import {
+  creerPromotionServeur,
+  desactiverPromotionServeur,
+  prixVentePublieServeur,
+  type TypePromotionServeur,
+} from './promotions.js';
 import { validerChargeMoyen } from './moyens.js';
+import {
+  creerBoutiqueAvecDefaut,
+  creerDemandeChangement,
+  definirMoyenDefautBoutique,
+  traiterDemandeChangement,
+} from './moyen-defaut.js';
 import { enregistrerTransaction } from './transactions.js';
 import { CREDIT_MAX_FCFA, MONTANT_MAX_FCFA, QUANTITE_MAX, TEXTE_COURT_MAX, TEXTE_LONG_MAX } from './securite.js';
 
@@ -49,6 +61,13 @@ export type TypeActionSync =
   | 'produit_retrait'
   | 'moyen_paiement'
   | 'moyen_paiement_retrait'
+  /// v0.9.1 (D41) : moyen de paiement par défaut du boutiquier —
+  /// création de compte, définition du défaut, demande à l'admin et
+  /// traitement de la demande.
+  | 'boutiquier_cree'
+  | 'moyen_defaut'
+  | 'demande_changement_moyen'
+  | 'demande_changement_moyen_traitee'
   /// v0.9.0 (circuit livreur, D39) : transitions du circuit commande →
   /// livraison et fil de discussion des livraisons.
   | 'commande_validee'
@@ -180,6 +199,98 @@ function validerJour(jour: unknown): string {
   return j;
 }
 
+// --- Remise sur la fiche produit (v0.9.1, D44) --------------------------------
+// La remise voyage dans la charge des actions 'produit' / 'produit_modif' :
+// elle est créée avec le produit (ou avec sa modification), dans la même
+// action — pas de course entre la création du produit et celle de la
+// promotion, et ça fonctionne hors ligne. Un refus de la promotion ne
+// fait jamais échouer l'action : il est renvoyé en note.
+
+/** Remise jointe à une charge 'produit' : type, valeur, période (+ id
+ *  mobile repris tel quel pour l'idempotence). */
+function chargePromotionValide(v: unknown): v is {
+  id?: unknown;
+  type: unknown;
+  valeur: unknown;
+  debut: unknown;
+  fin: unknown;
+} {
+  return (
+    typeof v === 'object' &&
+    v !== null &&
+    'type' in v &&
+    'valeur' in v &&
+    'debut' in v &&
+    'fin' in v
+  );
+}
+
+/** Crée la promotion d'un produit qui vient d'être créé (charge
+ *  'produit') — le prix de vente est celui de la charge, déjà publié
+ *  dans la liste par creerProduit. Renvoie une note en cas de refus. */
+async function appliquerPromotionCreation(
+  prisma: PrismaClient,
+  produitId: string,
+  prixVente: number,
+  charge: unknown,
+  creePar?: string,
+): Promise<string | undefined> {
+  if (!chargePromotionValide(charge)) return undefined;
+  const resultat = await creerPromotionServeur(
+    prisma,
+    {
+      id: typeof charge.id === 'string' ? charge.id : undefined,
+      produitId,
+      type: charge.type as TypePromotionServeur,
+      valeur: Number(charge.valeur),
+      debut: String(charge.debut),
+      fin: String(charge.fin),
+      creePar,
+    },
+    prixVente,
+  );
+  if ('erreur' in resultat) return `Produit créé, mais la promotion a été refusée : ${resultat.erreur}`;
+  return undefined;
+}
+
+/** Applique le changement de remise d'une charge 'produit_modif' :
+ *  { mode: 'creer', promotion, desactiverId? } ou { mode: 'desactiver',
+ *  promotionId }. Renvoie une note en cas de refus. */
+async function appliquerPromotionModification(
+  prisma: PrismaClient,
+  produitId: string,
+  action: unknown,
+  creePar?: string,
+): Promise<string | undefined> {
+  if (typeof action !== 'object' || action === null) return undefined;
+  const a = action as Record<string, unknown>;
+  if (a.mode === 'desactiver' && typeof a.promotionId === 'string') {
+    await desactiverPromotionServeur(prisma, a.promotionId, produitId);
+    return undefined;
+  }
+  if (a.mode === 'creer' && chargePromotionValide(a.promotion)) {
+    if (typeof a.desactiverId === 'string') {
+      await desactiverPromotionServeur(prisma, a.desactiverId, produitId);
+    }
+    const prixVente = await prixVentePublieServeur(prisma, produitId);
+    const resultat = await creerPromotionServeur(
+      prisma,
+      {
+        id: typeof a.promotion.id === 'string' ? (a.promotion.id as string) : undefined,
+        produitId,
+        type: a.promotion.type as TypePromotionServeur,
+        valeur: Number(a.promotion.valeur),
+        debut: String(a.promotion.debut),
+        fin: String(a.promotion.fin),
+        creePar,
+      },
+      prixVente,
+    );
+    if ('erreur' in resultat) return `Fiche modifiée, mais la promotion a été refusée : ${resultat.erreur}`;
+  }
+  return undefined;
+}
+
 async function executer(
   prisma: PrismaClient,
   action: ActionSyncRecue,
@@ -299,6 +410,94 @@ async function executer(
       }
       await prisma.moyenEnregistre.update({ where: { id: moyenId }, data: { actif: false } });
       return { statut: 'ok', message: `Moyen de paiement retiré (${existant.labelMasque}).`, donnees: { moyenId } };
+    }
+
+    case 'boutiquier_cree': {
+      // Création d'un compte boutiquier par l'admin (v0.9.1, D41) :
+      // boutique + moyen par défaut (masqué uniquement) + compte de
+      // connexion. L'id local du mobile (B113…) est repris tel quel —
+      // la clé d'idempotence évite les doublons en cas de renvoi.
+      if (ctx.role !== 'ADMIN') throw erreurMetier(403, 'Seul l’admin peut créer un compte boutiquier.');
+      const boutiqueCharge = (p.boutique ?? {}) as Record<string, unknown>;
+      const moyenDefaut = (p.moyenDefaut ?? {}) as Record<string, unknown>;
+      const id = typeof boutiqueCharge.id === 'string' && boutiqueCharge.id.trim() !== '' ? boutiqueCharge.id.trim() : undefined;
+      if (id) {
+        const deja = await prisma.boutique.findUnique({ where: { id } });
+        if (deja) {
+          return {
+            statut: 'ok',
+            dejaExistante: true,
+            message: `Compte boutiquier déjà créé : ${deja.nom} (${deja.id}).`,
+            donnees: { boutiqueId: deja.id },
+          };
+        }
+      }
+      const cree = await creerBoutiqueAvecDefaut(prisma, {
+        id,
+        nom: String(boutiqueCharge.nom ?? ''),
+        gerant: String(boutiqueCharge.gerant ?? ''),
+        telephone: String(boutiqueCharge.telephone ?? ''),
+        quartier: String(boutiqueCharge.quartier ?? ''),
+        adresse: String(boutiqueCharge.adresse ?? ''),
+        rccm: typeof boutiqueCharge.rccm === 'string' ? boutiqueCharge.rccm : undefined,
+        capacite: typeof boutiqueCharge.capacite === 'string' ? boutiqueCharge.capacite : undefined,
+        moyenDefaut,
+      });
+      return {
+        statut: 'ok',
+        message: `Compte boutiquier créé : ${String(boutiqueCharge.nom ?? '')} (${cree.boutiqueId}).`,
+        donnees: { boutiqueId: cree.boutiqueId },
+      };
+    }
+
+    case 'moyen_defaut': {
+      // Définition du moyen par défaut (v0.9.1, D41) : le boutiquier
+      // sur sa boutique, l'admin sur n'importe laquelle. Charge masquée
+      // uniquement — une donnée brute est refusée (422).
+      const boutiqueId = boutiqueCible(ctx, p.boutiqueId, ['BOUTIQUIER', 'ADMIN'], 'le moyen de paiement par défaut');
+      await definirMoyenDefautBoutique(prisma, boutiqueId, p as Record<string, unknown>);
+      return {
+        statut: 'ok',
+        message: `Moyen par défaut de ${boutiqueId} : ${String(p.labelMasque ?? '')}.`,
+        donnees: { boutiqueId },
+      };
+    }
+
+    case 'demande_changement_moyen': {
+      // Demande du boutiquier à l'admin (v0.9.1, D41) : nouveau moyen
+      // par défaut, masqué uniquement. Une seule demande en attente par
+      // boutique (409 sinon — le mobile ne renvoie pas de doublon).
+      const boutiqueId = boutiqueCible(ctx, p.boutiqueId, ['BOUTIQUIER'], 'une demande de changement de moyen');
+      const demande = await creerDemandeChangement(prisma, boutiqueId, p as Record<string, unknown>);
+      return {
+        statut: 'ok',
+        message: `Demande de changement de moyen envoyée : ${demande.labelMasque}.`,
+        donnees: { demandeId: demande.id, boutiqueId },
+      };
+    }
+
+    case 'demande_changement_moyen_traitee': {
+      // Traitement d'une demande par l'admin (v0.9.1, D41) : appliquer
+      // change le défaut de la boutique, refuser exige un motif.
+      if (ctx.role !== 'ADMIN') throw erreurMetier(403, 'Seul l’admin peut traiter une demande de changement de moyen.');
+      const demandeId = typeof p.demandeId === 'string' ? p.demandeId : '';
+      if (!demandeId) throw erreurMetier(400, 'Demande requise.');
+      const decision = String(p.decision ?? '').toLowerCase() === 'refuser' ? 'REFUSER' : 'APPLIQUER';
+      const traitee = await traiterDemandeChangement(
+        prisma,
+        demandeId,
+        decision,
+        typeof p.motifRefus === 'string' ? p.motifRefus : undefined,
+        ctx.nom ?? undefined,
+      );
+      return {
+        statut: 'ok',
+        message:
+          decision === 'APPLIQUER'
+            ? `Demande appliquée : moyen par défaut → ${traitee.labelMasque}.`
+            : `Demande refusée : ${traitee.labelMasque}.`,
+        donnees: { demandeId: traitee.id, boutiqueId: traitee.boutiqueId },
+      };
     }
 
     case 'stock': {
@@ -431,6 +630,10 @@ async function executer(
         include: { livraison: true, paiementDetail: true },
       });
       if (!commande) throw erreurMetier(404, 'Commande introuvable.');
+      // v0.9.1 (D42) : un livreur ne confirme que SES livraisons.
+      if (ctx.role === 'LIVREUR' && commande.livreur && commande.livreur !== ctx.nom) {
+        throw erreurMetier(403, `Cette commande est assignée à ${commande.livreur}.`);
+      }
       if (commande.statut === 'LIVREE' || commande.statut === 'LIVREE_PARTIELLE') {
         return { statut: 'ok', dejaExistante: true, message: `Livraison ${commande.id} déjà confirmée.`, donnees: { commandeId: commande.id } };
       }
@@ -585,10 +788,19 @@ async function executer(
         throw erreurMetier(403, 'Seul l’admin peut ajouter un produit au catalogue.');
       }
       const { produit, dejaExistant } = await creerProduit(prisma, p);
+      // v0.9.1 (D44) : remise définie sur la fiche produit — créée avec
+      // le produit, dans la même action.
+      const notePromotion = await appliquerPromotionCreation(
+        prisma,
+        produit.id,
+        Number(p.prixVente),
+        p.promotion,
+        ctx.nom,
+      );
       return {
         statut: 'ok',
         dejaExistante: dejaExistant || undefined,
-        message: `Produit ${produit.id} (${produit.nom}) ${dejaExistant ? 'déjà au catalogue' : 'ajouté au catalogue'}.`,
+        message: `Produit ${produit.id} (${produit.nom}) ${dejaExistant ? 'déjà au catalogue' : 'ajouté au catalogue'}.${notePromotion ? ` ${notePromotion}` : ''}`,
         donnees: { produitId: produit.id },
       };
     }
@@ -597,9 +809,20 @@ async function executer(
       // Phase 2 : l'admin modifie toute la fiche (hors prix, publiés à part).
       validerCharge(p, ['produitId']);
       if (ctx.role !== 'ADMIN') throw erreurMetier(403, 'Seul l’admin peut modifier un produit.');
-      const { produitId, ...champs } = p;
+      const { produitId, promotionAction: _promotionAction, ...champs } = p;
       const produit = await modifierProduit(prisma, String(produitId), champs);
-      return { statut: 'ok', message: `Fiche ${produit.id} (${produit.nom}) modifiée.`, donnees: { produitId: produit.id } };
+      // v0.9.1 (D44) : changement de remise défini sur la fiche produit.
+      const notePromotion = await appliquerPromotionModification(
+        prisma,
+        produit.id,
+        p.promotionAction,
+        ctx.nom,
+      );
+      return {
+        statut: 'ok',
+        message: `Fiche ${produit.id} (${produit.nom}) modifiée.${notePromotion ? ` ${notePromotion}` : ''}`,
+        donnees: { produitId: produit.id },
+      };
     }
 
     case 'produit_retrait': {
@@ -909,6 +1132,10 @@ async function executer(
       if (!commande) throw erreurMetier(404, 'Commande introuvable.');
       if (ctx.role === 'BOUTIQUIER' && ctx.boutiqueId !== commande.boutiqueId) {
         throw erreurMetier(403, 'Ce fil appartient à une autre boutique.');
+      }
+      // v0.9.1 (D42) : un livreur n'écrit que dans les fils de SES commandes.
+      if (ctx.role === 'LIVREUR' && commande.livreur !== ctx.nom) {
+        throw erreurMetier(403, 'Ce fil appartient à un autre livreur.');
       }
       const { message, dejaExistant } = await creerMessageLivraison(prisma, {
         commandeId: String(p.commandeId),

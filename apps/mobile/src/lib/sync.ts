@@ -221,7 +221,7 @@ export function commandeServeurVersMobile(c: CommandeServeur): Commande {
     paiement: moyenServeurVersMobile(c.paiement),
     statut: statutServeurVersMobile(c.statut),
     grossiste: c.grossiste ?? 'Grossiste Exemple',
-    livreur: c.livreur ?? 'Livreur Exemple',
+    livreur: c.livreur ?? '',
     creeLe: formaterDate(new Date(c.creeLe)),
     ...(c.montantEncaisse !== undefined && c.montantEncaisse !== null ? { montantEncaisse: c.montantEncaisse } : {}),
     ...(c.motifEcart ? { motifEcart: c.motifEcart } : {}),
