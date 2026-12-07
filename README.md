@@ -10,8 +10,14 @@ espèces ou en mobile money).
 Voir `DECISIONS.md` pour les décisions du projet (dont le contournement de la
 règle J+90 décidé par Issa le 2026-12-05, et D16 phase finale).
 
-Version : **0.9.1** (mobile `package.json`, `android/app/build.gradle`
-`versionName "0.9.1"`, `versionCode 13`, `applicationId com.koroboro.boutiki`).
+Version : **0.9.2** (mobile `package.json`, `android/app/build.gradle`
+`versionName "0.9.2"`, `versionCode 14`, `applicationId com.koroboro.boutiki`).
+
+## Nouveautés 0.9.2 (2026-12-08, D45 — carte produit refaite, demande d'Issa)
+
+- **Carte d'information du produit refaite, partout** (catalogue boutiquier, catalogue admin, aperçu d'ajout, fiche détail) : photo plus haute avec les badges posés dessus (« Promo −10 % », « ◆ Nouveau »), prix final puis prix barré sur une ligne, une seule mention « l'unité », statut avec point de couleur (vert / ambre / rouge), pastille « À commander : 3 » sur une ligne, cartes de hauteur égale avec le compteur épinglé en bas.
+- **Compteur + / − redessiné** : icônes SVG (trait net 2,5 px) centrées par flexbox — le − ne flotte plus, le + n'est plus petit ni décalé ; variante compacte en pilule sur la carte produit, compteur géant inchangé ailleurs.
+- **Tests** : mobile 219/219, serveur 95/95, build web 0 erreur. Détail : `VERIFICATION-092-CARTE-PRODUIT.md` et `DECISIONS.md` § D45.
 
 ## Nouveautés 0.9.1 (2026-12-08, cinq chantiers — retours de test d'Issa sur la 0.9.0)
 
