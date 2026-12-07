@@ -25,8 +25,10 @@ import type {
   MotifMouvement,
   MouvementStock,
   NotificationBoutiquier,
+  RemiseCaisse,
   Role,
   SignalementLivreur,
+  TourneePassee,
   TypeMouvement,
   VenteJourLocal,
   Visite,
@@ -39,8 +41,10 @@ import {
   MOUVEMENTS_GRAINE,
   NOTIFICATIONS_GRAINE,
   PRODUITS,
+  TOURNEES_PASSEES,
   VISITES_GRAINE,
   jourISO,
+  resteARemettre,
 } from '../data/seed';
 import { fcfa, formaterDate } from './format';
 import type { SessionMobile } from './api';
@@ -116,6 +120,12 @@ export interface EtatLocal {
   tourneeDemarree: boolean;
   /** Date/heure de fin de la tournée du jour (L01), null tant qu'elle court. */
   tourneeTermineeLe: string | null;
+  /** Tournées passées du livreur (L04, v0.6.0) : graine EXEMPLE + tournées
+   *  terminées archivées (la tournée du jour y entre quand elle est
+   *  terminée). */
+  tourneesPassees: TourneePassee[];
+  /** Remises d'espèces du livreur à l'admin (v0.6.0, caisse du jour). */
+  remisesCaisse: RemiseCaisse[];
   /** Date/heure de la dernière synchronisation (affichée sur chaque écran). */
   derniereSynchro: string | null;
   file: ActionFile[];
@@ -159,6 +169,8 @@ function etatInitial(): EtatLocal {
     signalements: [],
     tourneeDemarree: false,
     tourneeTermineeLe: null,
+    tourneesPassees: TOURNEES_PASSEES,
+    remisesCaisse: [],
     derniereSynchro: null,
     file: [],
     horsLigneForce: false,
@@ -195,6 +207,8 @@ function charger(): EtatLocal {
       signalements: lu.signalements ?? [],
       tourneeDemarree: lu.tourneeDemarree ?? false,
       tourneeTermineeLe: lu.tourneeTermineeLe ?? null,
+      tourneesPassees: lu.tourneesPassees ?? TOURNEES_PASSEES,
+      remisesCaisse: lu.remisesCaisse ?? [],
     };
   } catch {
     return etatInitial();
@@ -783,6 +797,38 @@ export function useMagasin() {
     return idFinal;
   }
 
+  /**
+   * Enregistre une remise d'espèces du livreur à l'admin (v0.6.0, caisse
+   * du jour) : le montant doit être entier, > 0 et ≤ aux espèces encaissées
+   * non encore remises. Tracée dans la file comme action locale (pas de
+   * charge serveur : aucun endpoint de remise côté serveur). Renvoie un
+   * message d'erreur, ou undefined si tout va bien.
+   */
+  function enregistrerRemiseCaisse(montant: number): string | undefined {
+    if (!Number.isInteger(montant) || montant <= 0) {
+      return 'Écrivez un montant entier supérieur à 0 FCFA.';
+    }
+    const reste = resteARemettre(etatRef.current.livraisons, etatRef.current.remisesCaisse);
+    if (montant > reste) {
+      return `Remise impossible : il ne reste que ${reste} FCFA à remettre.`;
+    }
+    const remise: RemiseCaisse = {
+      id: 'RC' + Date.now().toString(36),
+      montant,
+      creeLe: formaterDate(new Date()),
+    };
+    setEtat((e) => {
+      const maj: EtatLocal = { ...e, remisesCaisse: [remise, ...e.remisesCaisse] };
+      sauver(maj);
+      return maj;
+    });
+    enregistrerAction(
+      'remise_caisse',
+      `Remise de caisse : ${fcfa(montant)} remis à l'admin — reste à remettre ${fcfa(reste - montant)}`,
+    );
+    return undefined;
+  }
+
   /** Réinitialise les données EXEMPLE (la session et le rôle sont conservés). */
   function reinitialiserDonneesExemple() {
     const frais = etatInitial();
@@ -813,6 +859,7 @@ export function useMagasin() {
     enregistrerAjustementStock,
     appliquerReception,
     ajouterCommande,
+    enregistrerRemiseCaisse,
     reinitialiserDonneesExemple,
     // Données de référence (EXEMPLE) — lecture seule, partagées par les écrans.
     // v0.5.0 : catalogue vivant (produits ajoutés par l'admin) ; le boutiquier
