@@ -41,47 +41,143 @@ export function oublierGuideVu(role: Role): void {
 interface EtapeGuide {
   titre: string;
   texte: string;
-  icone: string;
+  icone: 'tableau' | 'stock' | 'fleche' | 'grille' | 'camion' | 'crayon' | 'coche' | 'alerte';
 }
 
-const ETAPES: Record<'admin' | 'boutiquier', EtapeGuide[]> = {
+/** Icônes SVG trait simple (DESIGN-SYSTEM §7) : pas d'emoji, pas de glyphe
+ *  texte — le rendu est identique sur Android et iOS. */
+function IconeGuide({ nom }: { nom: EtapeGuide['icone'] }) {
+  const commun = {
+    width: 72,
+    height: 72,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: '#14532d',
+    strokeWidth: 1.6,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true,
+  };
+  if (nom === 'tableau') {
+    return (
+      <svg {...commun}>
+        <rect x="3" y="3" width="18" height="18" rx="3" />
+        <path d="M3 9h18M9 9v12" />
+      </svg>
+    );
+  }
+  if (nom === 'stock') {
+    return (
+      <svg {...commun}>
+        <path d="M4 20V10M10 20V4M16 20v-8M22 20H2" />
+      </svg>
+    );
+  }
+  if (nom === 'fleche') {
+    return (
+      <svg {...commun}>
+        <path d="M4 12h16M13 5l7 7-7 7" />
+      </svg>
+    );
+  }
+  if (nom === 'grille') {
+    return (
+      <svg {...commun}>
+        <rect x="3" y="3" width="8" height="8" rx="2" />
+        <rect x="13" y="3" width="8" height="8" rx="2" />
+        <rect x="3" y="13" width="8" height="8" rx="2" />
+        <rect x="13" y="13" width="8" height="8" rx="2" />
+      </svg>
+    );
+  }
+  if (nom === 'camion') {
+    return (
+      <svg {...commun}>
+        <path d="M1 7h13v10H1zM14 10h4l3 3v4h-7z" />
+        <circle cx="6" cy="18" r="1.8" />
+        <circle cx="17" cy="18" r="1.8" />
+      </svg>
+    );
+  }
+  if (nom === 'crayon') {
+    return (
+      <svg {...commun}>
+        <path d="M17 3l4 4L8 20l-5 1 1-5L17 3z" />
+      </svg>
+    );
+  }
+  if (nom === 'coche') {
+    return (
+      <svg {...commun}>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M8 12.5l2.5 2.5L16 9.5" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...commun}>
+      <path d="M12 3L2 20h20L12 3z" />
+      <path d="M12 10v4M12 17.5v.5" />
+    </svg>
+  );
+}
+
+const ETAPES: Record<'admin' | 'boutiquier' | 'livreur', EtapeGuide[]> = {
   admin: [
     {
       titre: 'Votre tableau de bord',
       texte: 'Une carte par boutique : stock, commandes, ventes et crédit. Vous voyez tout le réseau en un coup d’œil.',
-      icone: '▦',
+      icone: 'tableau',
     },
     {
       titre: 'Voir le stock de chaque boutique',
       texte: 'Les quantités et les pastilles vertes, ambres ou rouges — avec le mot écrit, jamais la couleur seule. Une boutique sans stock déclaré n’affiche aucune alerte inventée.',
-      icone: '●',
+      icone: 'stock',
     },
     {
       titre: 'Allouer des produits',
       texte: 'Depuis la carte d’une boutique, choisissez les quantités : elles deviennent une livraison prévue que le livreur voit dans sa tournée.',
-      icone: '➤',
+      icone: 'fleche',
     },
   ],
   boutiquier: [
     {
       titre: 'Commander au catalogue',
       texte: 'Cherchez un produit, choisissez la quantité, envoyez : 3 gestes pour commander. Commande minimale 20 000 FCFA (EXEMPLE).',
-      icone: '▦',
+      icone: 'grille',
     },
     {
       titre: 'Suivre votre stock et recevoir une livraison',
       texte: 'Les alertes vous disent quoi commander. Quand la livraison arrive, confirmez la réception : votre stock se met à jour tout seul.',
-      icone: '✓',
+      icone: 'camion',
     },
     {
       titre: 'Gérer votre crédit clients',
       texte: 'Votre cahier de crédit est 100 % privé. Enregistrez un remboursement partiel ou envoyez un rappel WhatsApp (données EXEMPLE).',
-      icone: '✎',
+      icone: 'crayon',
+    },
+  ],
+  // v0.6.0 : le livreur a son guide — terrain, une action à la fois.
+  livreur: [
+    {
+      titre: 'Votre tournée du jour',
+      texte: 'Les arrêts dans l’ordre, avec l’adresse et le téléphone de chaque boutique. Touchez un arrêt pour ouvrir son détail. Tout reste visible hors ligne.',
+      icone: 'camion',
+    },
+    {
+      titre: 'Livrer et encaisser',
+      texte: 'Vérifiez chaque produit (Livré, Manquant ou Abîmé), touchez « Le boutiquier a reçu », puis confirmez l’encaissement. Les commandes payées par mobile money sont déjà payées : rien à encaisser.',
+      icone: 'coche',
+    },
+    {
+      titre: 'Signaler un problème',
+      texte: 'Boutique fermée, produit manquant : le signalement part à l’admin et la tournée continue. En fin de journée, remettez les espèces à l’admin depuis l’onglet « Caisse ».',
+      icone: 'alerte',
     },
   ],
 };
 
-export function GuideRole({ role, onTerminer }: { role: 'admin' | 'boutiquier'; onTerminer: () => void }) {
+export function GuideRole({ role, onTerminer }: { role: 'admin' | 'boutiquier' | 'livreur'; onTerminer: () => void }) {
   const etapes = ETAPES[role];
   const [index, setIndex] = useState(0);
   const etape = etapes[index];
@@ -94,8 +190,8 @@ export function GuideRole({ role, onTerminer }: { role: 'admin' | 'boutiquier'; 
         alt="Logo Koroboro Boutiki"
         style={{ width: 160, maxWidth: '60%', margin: '0 auto', borderRadius: 16 }}
       />
-      <div style={{ fontSize: 56, margin: '24px 0 8px' }} aria-hidden="true">
-        {etape.icone}
+      <div style={{ margin: '24px 0 8px' }}>
+        <IconeGuide nom={etape.icone} />
       </div>
       <h1 style={{ fontSize: 28 }}>{etape.titre}</h1>
       <p style={{ fontSize: 19, lineHeight: 1.5 }}>{etape.texte}</p>

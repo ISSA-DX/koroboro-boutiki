@@ -20,9 +20,10 @@ import {
   quantiteSuggeree,
 } from '../data/seed';
 import type { MotifMouvement, MoyenPaiement, Produit, TypeMouvement } from '../data/seed';
+import { estNouveauProduit } from '../data/admin';
 import { fcfa } from '../lib/format';
 import type { useMagasin } from '../lib/store';
-import { BandeauExemple, BarreSynchro, PastilleStock } from '../components/ui';
+import { BandeauExemple, BarreSynchro, Compteur, JaugeStock, PastilleStock } from '../components/ui';
 import type { NavigationBoutiquier } from './Boutiquier';
 import { PastillePaiement, statutLabel } from './Boutiquier';
 import { ChoixPaiement, type MoyenPaiementMobile } from './Paiement';
@@ -126,7 +127,10 @@ export function ConfirmationCommande({
             l'état réel du paiement côté serveur (un mobile money déjà initié
             à la création de la commande s'affiche « déjà payé », simulation
             étiquetée). Tant que la commande n'est pas envoyée au serveur
-            (hors ligne), le paiement ne peut pas être confirmé en ligne. */}
+            (hors ligne), le paiement ne peut pas être confirmé en ligne.
+            Bandeau SIMULATION (design v2) dans la carte paiement pour le
+            mobile money — les espèces, payées à la livraison, ne sont pas
+            une simulation. */}
         <div
           style={{
             background: '#fff',
@@ -137,6 +141,12 @@ export function ConfirmationCommande({
             textAlign: 'left',
           }}
         >
+          {commande.paiement !== 'especes' && (
+            <div className="bandeau-simulation" style={{ marginTop: 16 }}>
+              SIMULATION — pas un vrai paiement. Aucun argent ne bouge tant que l’intégration
+              Orange Money / Moov Money / Wave n’est pas branchée.
+            </div>
+          )}
           {enAttenteInternet ? (
             <>
               <h2 style={{ fontSize: 20, margin: '16px 0 8px' }}>Paiement</h2>
@@ -189,6 +199,7 @@ export function MonStock({ magasin, nav }: { magasin: Magasin; nav: NavigationBo
   const [filtre, setFiltre] = useState<FiltreStock>('tout');
   const [onglet, setOnglet] = useState<'stock' | 'mouvements'>('stock');
   const [produitSelectionne, setProduitSelectionne] = useState<string | null>(null);
+  const [modeDetail, setModeDetail] = useState<TypeMouvement>('compte');
   const [message, setMessage] = useState('');
 
   const avecStock = useMemo(
@@ -303,6 +314,7 @@ export function MonStock({ magasin, nav }: { magasin: Magasin; nav: NavigationBo
                   {stock} <small>{p.formatLivraison.toLowerCase()}(s)</small>
                 </span>
               </div>
+              <JaugeStock jours={joursDeStock(p, stock)} stock={stock} nouveau={estNouveauProduit(p, stock)} />
               <p className="etiquette">
                 {Number.isFinite(joursDeStock(p, stock))
                   ? `${Math.floor(joursDeStock(p, stock))} jour(s) de stock restant(s)`
@@ -310,9 +322,39 @@ export function MonStock({ magasin, nav }: { magasin: Magasin; nav: NavigationBo
                 {suggeree > 0 ? ` · À commander : ${suggeree}` : ''}
               </p>
               {p.peremption && <p className="etiquette">Péremption du lot : {p.peremption} (EXEMPLE)</p>}
-              <button type="button" className="btn btn-secondaire" onClick={() => setProduitSelectionne(p.id)}>
-                Voir le détail
-              </button>
+              {/* 3 actions en pile (design v2, détail produit) : vendre, ajouter
+                  au panier, compter. Même logique métier que partout ailleurs. */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+                <button type="button" className="btn btn-ambre" onClick={() => nav.aller({ vue: 'inventaire' })}>
+                  ＋ Vendre ce produit
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primaire"
+                  onClick={() => {
+                    if (suggeree <= 0) {
+                      setMessage(`Stock suffisant pour ${REGLES.couvertureJours} jours : rien à ajouter pour ${p.nom}.`);
+                      return;
+                    }
+                    const copie = { ...magasin.etat.panier };
+                    copie[p.id] = Math.max(copie[p.id] ?? 0, suggeree);
+                    magasin.mettreAJour({ panier: copie });
+                    setMessage(`${suggeree} ${p.nom} ajouté(s) au panier — vérifiez les quantités au catalogue avant d’envoyer.`);
+                  }}
+                >
+                  Ajouter au panier{suggeree > 0 ? ` (${suggeree})` : ''}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondaire"
+                  onClick={() => {
+                    setModeDetail('compte');
+                    setProduitSelectionne(p.id);
+                  }}
+                >
+                  Compter ce produit
+                </button>
+              </div>
             </div>
           ))}
 
@@ -321,6 +363,7 @@ export function MonStock({ magasin, nav }: { magasin: Magasin; nav: NavigationBo
               magasin={magasin}
               produit={selection.produit}
               stock={selection.stock}
+              modeInitial={modeDetail}
               onFermer={() => setProduitSelectionne(null)}
             />
           )}
@@ -337,15 +380,19 @@ function DetailProduit({
   magasin,
   produit,
   stock,
+  modeInitial = 'compte',
   onFermer,
 }: {
   magasin: Magasin;
   produit: Produit;
   stock: number;
+  modeInitial?: TypeMouvement;
   onFermer: () => void;
 }) {
-  const [mode, setMode] = useState<TypeMouvement>('compte');
-  const [quantite, setQuantite] = useState('');
+  const [mode, setMode] = useState<TypeMouvement>(modeInitial);
+  // Quantité saisie au compteur (design v2) : par défaut le stock actuel
+  // en mode « Compter », 1 pour une entrée ou une sortie.
+  const [quantite, setQuantite] = useState(modeInitial === 'compte' ? stock : 1);
   const [motif, setMotif] = useState<MotifMouvement>('compte');
   const [confirmation, setConfirmation] = useState('');
   const [erreur, setErreur] = useState('');
@@ -359,21 +406,21 @@ function DetailProduit({
   function choisirMode(nouveauMode: TypeMouvement) {
     setMode(nouveauMode);
     setMotif(nouveauMode === 'entree' ? 'réception' : nouveauMode === 'sortie' ? 'vente' : 'compte');
+    setQuantite(nouveauMode === 'compte' ? stock : 1);
     setConfirmation('');
     setErreur('');
   }
 
   function phraseConfirmation(): string {
-    const q = parseInt(quantite, 10);
-    if (Number.isNaN(q)) return '';
+    const q = quantite;
     if (mode === 'compte') return `Vous passez de ${stock} à ${q} ${produit.formatLivraison.toLowerCase()}(s). Confirmer ?`;
     if (mode === 'entree') return `Vous ajoutez ${q} ${produit.formatLivraison.toLowerCase()}(s) (${motif}). Nouveau stock : ${stock + q}. Confirmer ?`;
     return `Vous sortez ${q} ${produit.formatLivraison.toLowerCase()}(s) (${motif}). Nouveau stock : ${stock - q}. Confirmer ?`;
   }
 
   function demanderConfirmation() {
-    const q = parseInt(quantite, 10);
-    if (Number.isNaN(q) || q < 0) {
+    const q = quantite;
+    if (!Number.isInteger(q) || q < 0) {
       setErreur('Écrivez une quantité entière de 0 ou plus.');
       return;
     }
@@ -386,15 +433,14 @@ function DetailProduit({
   }
 
   function confirmer() {
-    const q = parseInt(quantite, 10);
-    const erreurMouvement = magasin.enregistrerMouvement(produit.id, mode, q, motif);
+    const erreurMouvement = magasin.enregistrerMouvement(produit.id, mode, quantite, motif);
     if (erreurMouvement) {
       setErreur(erreurMouvement);
       setConfirmation('');
       return;
     }
     setConfirmation('');
-    setQuantite('');
+    setQuantite(mode === 'compte' ? stock : 1);
     onFermer();
   }
 
@@ -432,21 +478,21 @@ function DetailProduit({
           </button>
         ))}
       </div>
-      <label htmlFor="quantite-stock">
+      <label id="label-quantite-stock">
         {mode === 'compte' ? 'Quantité comptée dans la boutique' : mode === 'entree' ? 'Quantité entrée' : 'Quantité sortie'}
       </label>
-      <input
-        id="quantite-stock"
-        type="number"
-        inputMode="numeric"
-        min={0}
-        value={quantite}
-        onChange={(e) => {
-          setQuantite(e.target.value);
-          setConfirmation('');
-        }}
-        placeholder="Ex. 5"
-      />
+      <div aria-labelledby="label-quantite-stock" style={{ marginBottom: 12 }}>
+        <Compteur
+          valeur={quantite}
+          min={0}
+          max={99}
+          onChanger={(v) => {
+            setQuantite(v);
+            setConfirmation('');
+          }}
+          libelle={`Quantité — ${produit.nom}`}
+        />
+      </div>
       {mode !== 'compte' && (
         <>
           <label htmlFor="motif-stock">Motif</label>
@@ -589,8 +635,12 @@ export function Reception({
   nav: NavigationBoutiquier;
 }) {
   const commande = magasin.etat.commandes.find((c) => c.id === commandeId);
-  const [conformes, setConformes] = useState<Record<string, string>>({});
-  const [abimes, setAbimes] = useState<Record<string, string>>({});
+  // Compteurs géants (design v2) : valeurs numériques, pas de champs à taper.
+  // Par défaut tout est conforme (conforme = attendu, abîmé = 0).
+  const [conformes, setConformes] = useState<Record<string, number>>({});
+  const [abimes, setAbimes] = useState<Record<string, number>>({});
+  // Lignes déjà touchées (au moins un +/−) : c'est la progression.
+  const [touches, setTouches] = useState<Record<string, boolean>>({});
   const [erreur, setErreur] = useState('');
   const [fait, setFait] = useState(false);
 
@@ -622,12 +672,20 @@ export function Reception({
   }
 
   function conformeDe(produitId: string, attendu: number): number {
-    const v = parseInt(conformes[produitId] ?? '', 10);
-    return Number.isNaN(v) ? attendu : v;
+    return conformes[produitId] ?? attendu;
   }
   function abimeDe(produitId: string): number {
-    const v = parseInt(abimes[produitId] ?? '', 10);
-    return Number.isNaN(v) ? 0 : v;
+    return abimes[produitId] ?? 0;
+  }
+  function reglerConforme(produitId: string, attendu: number, valeur: number) {
+    const abime = abimeDe(produitId);
+    setConformes((a) => ({ ...a, [produitId]: Math.max(0, Math.min(attendu - abime, valeur)) }));
+    setTouches((t) => ({ ...t, [produitId]: true }));
+  }
+  function reglerAbime(produitId: string, attendu: number, valeur: number) {
+    const conforme = conformeDe(produitId, attendu);
+    setAbimes((a) => ({ ...a, [produitId]: Math.max(0, Math.min(attendu - conforme, valeur)) }));
+    setTouches((t) => ({ ...t, [produitId]: true }));
   }
 
   const confirmerReception = () => {
@@ -681,6 +739,14 @@ export function Reception({
     );
   }
 
+  // Progression : cartons déjà vérifiés (au moins un +/− touché).
+  const nbVerifies = commande.lignes.filter((l) => touches[l.produitId]).length;
+  const pctVerifies = commande.lignes.length === 0 ? 0 : Math.round((nbVerifies / commande.lignes.length) * 100);
+  const toutConforme = commande.lignes.every((l) => {
+    const manquant = l.quantite - conformeDe(l.produitId, l.quantite) - abimeDe(l.produitId);
+    return manquant === 0 && abimeDe(l.produitId) === 0;
+  });
+
   return (
     <div className="page">
       <Synchro magasin={magasin} />
@@ -691,47 +757,69 @@ export function Reception({
         reçues entrent dans le stock.
       </p>
       <div className="carte">
+        <div className="progression">
+          <div className="ligne">
+            <span>Progression</span>
+            <strong>{nbVerifies} / {commande.lignes.length} carton(s) vérifié(s)</strong>
+          </div>
+          <div className="barre-progression">
+            <div style={{ width: `${pctVerifies}%` }} />
+          </div>
+        </div>
         <div className="ligne"><span>Paiement</span><PastillePaiement paiement={commande.paiement} /></div>
         <p className="etiquette">Livrée le {commande.creeLe} · Livreur : {commande.livreur}</p>
       </div>
+      {toutConforme && (
+        <div className="bandeau-info" style={{ fontWeight: 700 }}>
+          ✓ Tout est conforme — laissez les quantités telles quelles et confirmez.
+        </div>
+      )}
 
       {commande.lignes.map((l) => {
         const conforme = conformeDe(l.produitId, l.quantite);
         const abime = abimeDe(l.produitId);
         const manquant = l.quantite - conforme - abime;
+        const produit = magasin.produits.find((p) => p.id === l.produitId);
+        const ligneConforme = manquant === 0 && abime === 0;
         return (
           <div className="carte" key={l.produitId}>
-            <h3 style={{ marginTop: 0 }}>{l.nom}</h3>
-            <p className="etiquette">Attendu : {l.quantite}</p>
-            <div style={{ display: 'flex', gap: 12 }}>
-              <div style={{ flex: 1 }}>
-                <label htmlFor={`conforme-${l.produitId}`}>Reçu conforme</label>
-                <input
-                  id={`conforme-${l.produitId}`}
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  max={l.quantite}
-                  value={conformes[l.produitId] ?? String(l.quantite)}
-                  onChange={(e) => setConformes((a) => ({ ...a, [l.produitId]: e.target.value }))}
-                />
-              </div>
-              <div style={{ flex: 1 }}>
-                <label htmlFor={`abime-${l.produitId}`}>Abîmé</label>
-                <input
-                  id={`abime-${l.produitId}`}
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  max={l.quantite}
-                  value={abimes[l.produitId] ?? '0'}
-                  onChange={(e) => setAbimes((a) => ({ ...a, [l.produitId]: e.target.value }))}
-                />
+            <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+              {produit && <img src={produit.image} alt={produit.nom} loading="lazy" style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 12 }} />}
+              <div>
+                <div style={{ fontWeight: 800 }}>{l.nom}</div>
+                <div className="etiquette" style={{ margin: 0 }}>Attendu : {l.quantite}</div>
               </div>
             </div>
-            <p>
+            <div style={{ display: 'flex', gap: 12, marginTop: 12 }}>
+              <div style={{ flex: 1 }}>
+                <label id={`label-conforme-${l.produitId}`}>Reçu conforme</label>
+                <div aria-labelledby={`label-conforme-${l.produitId}`} style={{ marginTop: 6 }}>
+                  <Compteur
+                    valeur={conforme}
+                    min={0}
+                    max={l.quantite - abime}
+                    onChanger={(v) => reglerConforme(l.produitId, l.quantite, v)}
+                    libelle={`Reçu conforme — ${l.nom}`}
+                  />
+                </div>
+              </div>
+              <div style={{ flex: 1 }}>
+                <label id={`label-abime-${l.produitId}`}>Abîmé</label>
+                <div aria-labelledby={`label-abime-${l.produitId}`} style={{ marginTop: 6 }}>
+                  <Compteur
+                    valeur={abime}
+                    min={0}
+                    max={l.quantite - conforme}
+                    onChanger={(v) => reglerAbime(l.produitId, l.quantite, v)}
+                    libelle={`Abîmé — ${l.nom}`}
+                  />
+                </div>
+              </div>
+            </div>
+            <p style={{ marginTop: 10 }}>
               Manquant : <strong style={{ color: manquant > 0 ? '#b91c1c' : '#14532d' }}>{manquant}</strong>
               {abime > 0 && <span> · Abîmé : <strong style={{ color: '#b91c1c' }}>{abime}</strong></span>}
+              {ligneConforme && <span style={{ color: '#14532d', fontWeight: 700 }}> · ✓ Tout est conforme</span>}
             </p>
           </div>
         );
@@ -765,16 +853,27 @@ export function NotificationsBoutiquier({ magasin, nav }: { magasin: Magasin; na
         </button>
       )}
       <div className="espacement-haut">
-        {magasin.etat.notifications.length === 0 && <p>Aucune notification pour le moment.</p>}
+        {magasin.etat.notifications.length === 0 && (
+          <div className="etat-vide">
+            <div className="ev-icone" aria-hidden="true">
+              <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.7 21a2 2 0 0 1-3.4 0" />
+              </svg>
+            </div>
+            <h3>Aucune notification pour le moment.</h3>
+            <p className="etiquette">Prix publiés, livraisons et alertes de stock apparaîtront ici.</p>
+          </div>
+        )}
         {magasin.etat.notifications.map((n) => (
           <div className="carte" key={n.id}>
             <div className="ligne">
               <span className="pastille pastille-gris">{LABELS_NOTIFICATION[n.type] ?? n.type}</span>
               {!n.lue && <span className="pastille pastille-rouge">Non lue</span>}
             </div>
-            <h3 style={{ marginTop: 8 }}>{n.titre}</h3>
-            <p>{n.texte}</p>
-            <p className="etiquette">{n.date}</p>
+            <h3 style={{ marginTop: 8, marginBottom: 4 }}>{n.titre}</h3>
+            <p style={{ margin: 0 }}>{n.texte}</p>
+            <p className="etiquette" style={{ marginBottom: 0 }}>{n.date}</p>
           </div>
         ))}
       </div>
@@ -923,27 +1022,42 @@ export function FicheClient({
         <h3 style={{ marginTop: 0 }}>Relance WhatsApp</h3>
         <p className="etiquette">
           Message déjà écrit, à envoyer vous-même depuis votre propre compte WhatsApp. Aucun envoi automatique.
+          Lisez-le avant d’envoyer :
         </p>
-        <p style={{ fontSize: 14 }}>{messageRelance()}</p>
-        <a
-          className="btn btn-secondaire"
-          href={lienWhatsApp}
-          target="_blank"
-          rel="noreferrer"
-          style={{ textDecoration: 'none' }}
-        >
-          Relancer sur WhatsApp
-        </a>
-        <button
-          type="button"
-          className="btn btn-secondaire btn-petit espacement-haut"
-          onClick={() => {
-            navigator.clipboard?.writeText(messageRelance()).catch(() => undefined);
-            setMessage('Message de relance copié. Collez-le dans WhatsApp, depuis votre propre compte.');
+        <p
+          style={{
+            background: '#fbf8f1',
+            border: '1px solid #e7e2d6',
+            borderRadius: 14,
+            padding: '12px 14px',
+            fontSize: 15,
+            lineHeight: 1.5,
+            margin: '0 0 12px',
           }}
         >
-          Copier le message
-        </button>
+          « {messageRelance()} »
+        </p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <a
+            className="btn btn-primaire"
+            href={lienWhatsApp}
+            target="_blank"
+            rel="noreferrer"
+            style={{ textDecoration: 'none' }}
+          >
+            Relancer sur WhatsApp
+          </a>
+          <button
+            type="button"
+            className="btn btn-secondaire"
+            onClick={() => {
+              navigator.clipboard?.writeText(messageRelance()).catch(() => undefined);
+              setMessage('Message de relance copié. Collez-le dans WhatsApp, depuis votre propre compte.');
+            }}
+          >
+            Copier le message
+          </button>
+        </div>
       </div>
 
       <h2>Journal de ce client</h2>

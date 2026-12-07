@@ -13,7 +13,7 @@
 // aucune clé, aucune URL d'API : tout est local et étiqueté EXEMPLE.
 // ---------------------------------------------------------------------------
 
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import {
   CODE_DEV,
   COMPTES_TEST,
@@ -302,6 +302,114 @@ function EtapeCode({
   );
 }
 
+/** Étape « code personnel » BOUTIQUE (design v2) : 4 grandes cases à
+ *  auto-avance — taper un chiffre passe à la case suivante, retour arrière
+ *  sur une case vide recule d'une case. Même vérification que EtapeCode
+ *  (serveur en ligne, code de démonstration hors ligne), mêmes messages.
+ *  Les écrans admin et terrain gardent EtapeCode (champ unique) — ils ne
+ *  sont pas retouchés par le redesign boutiquier. */
+function CodePersonnelCases({
+  description,
+  onVerifier,
+  onRetour,
+  libelleRetour,
+}: {
+  description: string;
+  onVerifier: (code: string) => Promise<string | null>;
+  onRetour: () => void;
+  libelleRetour: string;
+}) {
+  const [chiffres, setChiffres] = useState<string[]>(['', '', '', '']);
+  const [erreur, setErreur] = useState('');
+  const [enCours, setEnCours] = useState(false);
+  const [infoOublie, setInfoOublie] = useState(false);
+  const refs = useRef<(HTMLInputElement | null)[]>([]);
+  const code = chiffres.join('');
+
+  function saisir(index: number, valeur: string) {
+    const chiffre = valeur.replace(/\D/g, '').slice(-1);
+    const copie = [...chiffres];
+    copie[index] = chiffre;
+    setChiffres(copie);
+    if (erreur) setErreur('');
+    if (chiffre && index < 3) refs.current[index + 1]?.focus();
+  }
+
+  function touche(index: number, e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Backspace' && chiffres[index] === '' && index > 0) {
+      e.preventDefault();
+      const copie = [...chiffres];
+      copie[index - 1] = '';
+      setChiffres(copie);
+      refs.current[index - 1]?.focus();
+    }
+  }
+
+  async function valider() {
+    setEnCours(true);
+    const message = await onVerifier(code);
+    setEnCours(false);
+    if (message) setErreur(message);
+  }
+
+  return (
+    <>
+      <h1>Votre code personnel</h1>
+      <p className="etiquette">
+        {description} · Code à 4 chiffres. En ligne, le code est vérifié par le
+        serveur ; hors ligne, le code de démonstration est {CODE_DEV}.
+      </p>
+      <div className="code-cases" role="group" aria-label="Code à 4 chiffres">
+        {chiffres.map((c, i) => (
+          <input
+            key={i}
+            ref={(el) => {
+              refs.current[i] = el;
+            }}
+            className="code-case"
+            type="password"
+            inputMode="numeric"
+            maxLength={1}
+            value={c}
+            onChange={(e) => saisir(i, e.target.value)}
+            onKeyDown={(e) => touche(i, e)}
+            aria-label={`Chiffre ${i + 1} du code personnel`}
+            autoComplete={i === 0 ? 'one-time-code' : undefined}
+          />
+        ))}
+      </div>
+      {erreur && <MessageErreur message={erreur} />}
+      <button type="button" className="btn btn-primaire" onClick={valider} disabled={code.length !== 4 || enCours}>
+        Se connecter
+      </button>
+      <button
+        type="button"
+        className="btn btn-secondaire espacement-haut"
+        onClick={() => {
+          setChiffres(['', '', '', '']);
+          setErreur('');
+          onRetour();
+        }}
+      >
+        {libelleRetour}
+      </button>
+      <button
+        type="button"
+        className="btn btn-secondaire espacement-haut"
+        onClick={() => setInfoOublie(true)}
+      >
+        Code oublié ?
+      </button>
+      {infoOublie && (
+        <div className="bandeau-info espacement-haut">
+          Code oublié : votre animateur de quartier vérifie votre identité, puis l’admin
+          réinitialise votre code.
+        </div>
+      )}
+    </>
+  );
+}
+
 /* --- Écran d'entrée : choix de l'espace ------------------------------------- */
 export function EcranEntree({
   magasin,
@@ -476,7 +584,26 @@ export function EcranConnexionBoutique({
 
   function verifierIdentifiant() {
     const saisie = identifiant.trim();
-    if (estEmail(saisie)) {
+    if (methode === 'telephone') {
+      if (estEmail(saisie)) {
+        setErreur('Vous avez choisi « Téléphone » : écrivez un numéro, ou touchez « E-mail ».');
+        return;
+      }
+      const local = normaliserTelephone(saisie);
+      const compte = COMPTES_TEST.find((c) => c.telephoneLocal === local);
+      if (!compte || compte.role !== 'boutiquier') {
+        setErreur('Numéro inconnu en démonstration, ou ce compte n’est pas un compte boutique. Utilisez un compte de test ci-dessous (données EXEMPLE).');
+        return;
+      }
+    } else {
+      if (!estEmail(saisie)) {
+        setErreur(
+          /^\d+$/.test(saisie.replace(/[\s+]/g, ''))
+            ? 'Vous avez choisi « E-mail » : écrivez un e-mail, ou touchez « Téléphone ».'
+            : 'Cet e-mail ne ressemble pas à un e-mail complet. Exemple : boutiquier@koroboro.example.',
+        );
+        return;
+      }
       const compte = COMPTES_TEST.find((c) => c.email && normaliserEmail(c.email) === normaliserEmail(saisie));
       if (!compte || compte.role !== 'boutiquier') {
         if (!magasin.enLigne) {
@@ -484,20 +611,7 @@ export function EcranConnexionBoutique({
           return;
         }
         // En ligne : le serveur vérifiera l'e-mail.
-        setMethode('email');
-        setErreur('');
-        setEtape('code');
-        return;
       }
-      setMethode('email');
-    } else {
-      const local = normaliserTelephone(saisie);
-      const compte = COMPTES_TEST.find((c) => c.telephoneLocal === local);
-      if (!compte || compte.role !== 'boutiquier') {
-        setErreur('Numéro inconnu en démonstration, ou ce compte n’est pas un compte boutique. Utilisez un compte de test ci-dessous (données EXEMPLE).');
-        return;
-      }
-      setMethode('telephone');
     }
     setErreur('');
     setEtape('code');
@@ -551,11 +665,42 @@ export function EcranConnexionBoutique({
       {etape === 'identifiant' && (
         <>
           <h1>Ma boutique</h1>
-          <p className="etiquette">Koroboro Boutiki — Espace boutique · Connectez-vous avec votre numéro de téléphone ou votre e-mail personnel.</p>
+          <p className="etiquette">
+            Koroboro Boutiki — Espace boutique · Commandez pour votre boutique, sans vous déplacer.
+            Connectez-vous avec votre numéro de téléphone ou votre e-mail personnel.
+          </p>
+          {/* Choix visible Téléphone / E-mail (design v2) : le boutiquier se
+              connecte par téléphone OU e-mail — l'admin, lui, reste e-mail seul. */}
+          <div className="chips" style={{ justifyContent: 'center' }} role="tablist" aria-label="Se connecter par">
+            <button
+              type="button"
+              className={`chip ${methode === 'telephone' ? 'actif' : ''}`}
+              onClick={() => {
+                setMethode('telephone');
+                setErreur('');
+              }}
+            >
+              Téléphone
+            </button>
+            <button
+              type="button"
+              className={`chip ${methode === 'email' ? 'actif' : ''}`}
+              onClick={() => {
+                setMethode('email');
+                setErreur('');
+              }}
+            >
+              E-mail
+            </button>
+          </div>
           <ChampSaisie
             id="identifiant-boutique"
-            label="Numéro de téléphone ou e-mail"
-            aide="Votre numéro de téléphone (+223) ou votre e-mail personnel."
+            label={methode === 'telephone' ? 'Numéro de téléphone' : 'E-mail personnel'}
+            aide={
+              methode === 'telephone'
+                ? 'Votre numéro de téléphone à 8 chiffres (sans le +223).'
+                : 'Votre e-mail personnel.'
+            }
             erreur={erreur}
             valeur={identifiant}
             onChanger={(v) => {
@@ -565,10 +710,11 @@ export function EcranConnexionBoutique({
             onBlur={() => {
               if (identifiant.trim() === '') setErreur('Écrivez votre numéro de téléphone ou votre e-mail.');
             }}
-            type="text"
-            inputMode="text"
-            placeholder="+223 00 00 00 01 ou boutiquier@koroboro.example"
+            type={methode === 'telephone' ? 'tel' : 'email'}
+            inputMode={methode === 'telephone' ? 'tel' : 'email'}
+            placeholder={methode === 'telephone' ? '+223 00 00 00 01' : 'boutiquier@koroboro.example'}
             autoComplete="username"
+            prefixe={methode === 'telephone' ? <span className="champ-prefixe">+223</span> : undefined}
           />
           <button type="button" className="btn btn-primaire" onClick={verifierIdentifiant} disabled={identifiant.trim() === ''}>
             Continuer
@@ -576,10 +722,13 @@ export function EcranConnexionBoutique({
           <button type="button" className="btn btn-secondaire espacement-haut" onClick={onRetour}>
             Retour à l’accueil
           </button>
+          <p className="etiquette centre espacement-haut">
+            Fonctionne hors ligne après la première connexion.
+          </p>
         </>
       )}
       {etape === 'code' && (
-        <EtapeCode
+        <CodePersonnelCases
           description={
             methode === 'email'
               ? `E-mail ${normaliserEmail(identifiant)}`
@@ -601,6 +750,7 @@ export function EcranConnexionBoutique({
                 type="button"
                 className="btn btn-secondaire btn-petit"
                 onClick={() => {
+                  setMethode('telephone');
                   setIdentifiant('00000001');
                   setErreur('');
                 }}
@@ -617,6 +767,7 @@ export function EcranConnexionBoutique({
                 type="button"
                 className="btn btn-secondaire btn-petit"
                 onClick={() => {
+                  setMethode('email');
                   setIdentifiant('boutiquier@koroboro.example');
                   setErreur('');
                 }}

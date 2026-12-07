@@ -54,6 +54,9 @@ import {
 import type { Litige, StatutLitige } from '../data/admin';
 import { BandeauExemple, BarreSynchro } from '../components/ui';
 import { GraphiquesAdmin } from '../components/GraphiquesAdmin';
+import { CartesPilotageAdmin, VueReseauAdmin } from '../components/VueReseauAdmin';
+import { resumeCredit } from '../lib/tableau-bord-admin';
+import { ventesParBoutique } from '../lib/graphiques-admin';
 import { estVisible } from '../lib/catalogue';
 import { AjoutProduitAdmin, ModifierProduitAdmin, PorteeProduit, ProduitsRetiresAdmin, RetraitProduitAdmin } from './AdminCatalogue';
 
@@ -98,9 +101,23 @@ function RegleConfidentialite() {
   );
 }
 
-function Kpi(props: { label: string; valeur: string; sous: string; alerte?: boolean }) {
+function Kpi(props: {
+  label: string;
+  valeur: string;
+  sous: string;
+  alerte?: boolean;
+  /** Icône affichée dans la pastille (ex. « ⌂ », « ⚠ ») — style SerQ, 0.8.0. */
+  icone?: string;
+  /** Couleur d'accent de la carte : vert (défaut), or, rouge, bleu. */
+  ton?: 'vert' | 'or' | 'rouge' | 'bleu';
+}) {
   return (
-    <div className="carte" style={{ marginBottom: 0 }}>
+    <div className={`carte admin-kpi${props.ton ? ` ton-${props.ton}` : ''}`} style={{ marginBottom: 0 }}>
+      {props.icone && (
+        <span className="admin-kpi-icone" aria-hidden="true">
+          {props.icone}
+        </span>
+      )}
       <div className="admin-kpi-label">{props.label}</div>
       <div className={`admin-kpi-valeur${props.alerte ? ' admin-kpi-alerte' : ''}`}>
         {props.valeur}
@@ -680,27 +697,46 @@ export function AccueilAdmin({
 }) {
   const admin = useAdmin();
   const commandes = fusionnerCommandes(magasin.etat.commandes, admin.etat);
-  const enAttente = commandes.filter((c) => c.statut === 'en_attente');
-  const actives = magasin.boutiques.filter((b) => statutBoutique(b, admin) === 'active').length;
-  const enAttenteBoutiques = magasin.boutiques.length - actives;
-  const alertes = alertesRuptureParQuartier(magasin.boutiques);
+  // 0.8.0 (D34) : filtre par quartier — il ne fait que découper les mêmes
+  // données EXEMPLE ; tous les chiffres du tableau de bord (KPI, commandes
+  // par boutique, anneau, graphiques, alertes) suivent le filtre.
+  const [filtreQuartier, setFiltreQuartier] = useState('');
+  const quartiers = [...new Set(magasin.boutiques.map((b) => b.quartier))];
+  const boutiquesFiltrees =
+    filtreQuartier === ''
+      ? magasin.boutiques
+      : magasin.boutiques.filter((b) => b.quartier === filtreQuartier);
+  const commandesFiltrees = commandes.filter((c) =>
+    boutiquesFiltrees.some((b) => b.id === c.boutiqueId),
+  );
+  const enAttente = commandesFiltrees.filter((c) => c.statut === 'en_attente');
+  const actives = boutiquesFiltrees.filter((b) => statutBoutique(b, admin) === 'active').length;
+  const enAttenteBoutiques = boutiquesFiltrees.length - actives;
+  const alertes = alertesRuptureParQuartier(boutiquesFiltrees);
   const nbRuptures = alertes.reduce((s, a) => s + a.ruptures.length, 0);
   const nbASurveiller = alertes.reduce((s, a) => s + a.aSurveiller.length, 0);
-  const livrees = commandes.filter((c) => c.statut === 'livree');
+  const livrees = commandesFiltrees.filter((c) => c.statut === 'livree');
   const margeJour = livrees.reduce((s, c) => s + margeCommande(c), 0);
   const especesLivrees = livrees.filter((c) => c.paiement === 'especes');
   const attendu = especesLivrees.reduce((s, c) => s + c.total, 0);
   const encaisse = especesLivrees.reduce((s, c) => s + encaisseCommande(c), 0);
   const ecart = attendu - encaisse;
   const litigesOuverts = admin.etat.litiges.filter((l) => l.statut !== 'cloture').length;
+  // 0.8.0 : totaux réseau des nouvelles cartes KPI (ventes 14 j, crédit).
+  const ventes14j = ventesParBoutique(boutiquesFiltrees, {
+    commandes: commandesFiltrees,
+    stocksB104: magasin.etat.stocks,
+    creditsB104: magasin.etat.credits,
+  });
+  const creditReseau = resumeCredit(boutiquesFiltrees, magasin.etat.credits);
   // Commandes par boutique (v0.4.1) : le nombre de commandes est affiché
   // boutique par boutique, avec la même règle partagée (performanceBoutique)
   // que les cartes ci-dessous et que « Mes performances » du boutiquier.
   // Plus de total global seul en tête du tableau de bord : le total réseau
   // n'apparaît qu'étiqueté comme tel, sous le détail par boutique.
-  const commandesParBoutique = magasin.boutiques.map((b) => {
+  const commandesParBoutique = boutiquesFiltrees.map((b) => {
     const perf = performanceBoutique(b.id, {
-      commandes,
+      commandes: commandesFiltrees,
       stocksB104: magasin.etat.stocks,
       creditsB104: magasin.etat.credits,
     });
@@ -726,6 +762,28 @@ export function AccueilAdmin({
       <Synchro magasin={magasin} />
       <h1>Tableau de bord</h1>
       <p className="etiquette">Pilote — données EXEMPLE · Semaine {LISTE_PRIX.valideDu} → {LISTE_PRIX.valideAu}.</p>
+      {/* 0.8.0 (D34) : filtre par quartier, façon SerQ — tout le tableau de bord suit. */}
+      <div className="puces filtres-quartier" role="group" aria-label="Filtrer le tableau de bord par quartier">
+        <button
+          type="button"
+          className={`puce${filtreQuartier === '' ? ' active' : ''}`}
+          aria-pressed={filtreQuartier === ''}
+          onClick={() => setFiltreQuartier('')}
+        >
+          Tous les quartiers
+        </button>
+        {quartiers.map((q) => (
+          <button
+            key={q}
+            type="button"
+            className={`puce${filtreQuartier === q ? ' active' : ''}`}
+            aria-pressed={filtreQuartier === q}
+            onClick={() => setFiltreQuartier(q)}
+          >
+            {q}
+          </button>
+        ))}
+      </div>
       <RegleConfidentialite />
       <div className="carte carte-commandes-recues">
         <h3 style={{ marginTop: 0 }}>
@@ -779,6 +837,11 @@ export function AccueilAdmin({
             <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('finances')}>
               Finances et critères J+90
             </button>
+            {enAttenteBoutiques > 0 && (
+              <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('boutiques')}>
+                Voir les dossiers en attente ({enAttenteBoutiques})
+              </button>
+            )}
             {/* 0.5.0 : raccourci vers le formulaire d'ajout de produit. */}
             <button
               type="button"
@@ -791,12 +854,17 @@ export function AccueilAdmin({
         </div>
       )}
       <div className="grille-kpi">
-        <Kpi label="Boutiques actives" valeur={`${actives} / ${magasin.boutiques.length}`} sous={`${enAttenteBoutiques} dossier(s) en attente`} />
-        <Kpi label="Alertes rupture" valeur={`${nbASurveiller} produit(s) à surveiller`} sous={`${nbRuptures} en rupture de stock`} alerte={nbRuptures > 0} />
-        <Kpi label="Marge du jour" valeur={fcfa(margeJour)} sous="Ventes livrées moins achats (EXEMPLE)" />
-        <Kpi label="Écart d’encaissement (espèces)" valeur={fcfa(ecart)} sous={ecart === 0 ? 'Aucun écart — tout est encaissé.' : 'À vérifier avec le livreur.'} alerte={ecart !== 0} />
-        <Kpi label="Écarts de réception" valeur={`${litigesOuverts} litige(s) ouvert(s)`} sous="Manquants ou abîmés signalés par les boutiquiers" alerte={litigesOuverts > 0} />
+        <Kpi label="Boutiques actives" valeur={`${actives} / ${boutiquesFiltrees.length}`} sous={`${enAttenteBoutiques} dossier(s) en attente`} icone="⌂" ton="vert" />
+        <Kpi label="Alertes rupture" valeur={`${nbASurveiller} produit(s) à surveiller`} sous={`${nbRuptures} en rupture de stock`} alerte={nbRuptures > 0} icone="⚠" ton={nbRuptures > 0 ? 'rouge' : 'vert'} />
+        <Kpi label="Marge du jour" valeur={fcfa(margeJour)} sous="Ventes livrées moins achats (EXEMPLE)" icone="↗" ton="vert" />
+        <Kpi label="Écart d’encaissement (espèces)" valeur={fcfa(ecart)} sous={ecart === 0 ? 'Aucun écart — tout est encaissé.' : 'À vérifier avec le livreur.'} alerte={ecart !== 0} icone="≠" ton={ecart !== 0 ? 'rouge' : 'vert'} />
+        <Kpi label="Écarts de réception" valeur={`${litigesOuverts} litige(s) ouvert(s)`} sous="Manquants ou abîmés signalés par les boutiquiers" alerte={litigesOuverts > 0} icone="✚" ton={litigesOuverts > 0 ? 'rouge' : 'vert'} />
+        <Kpi label="Ventes 14 j — Total réseau" valeur={fcfa(ventes14j.totalValeurFcfa)} sous={`${ventes14j.totalUnites} unités vendues (EXEMPLE)`} icone="▦" ton="bleu" />
+        <Kpi label="Crédit clients dû" valeur={fcfa(creditReseau.totalDu)} sous={`${creditReseau.nbClients} client(s) à crédit (EXEMPLE)`} icone="✎" ton="or" />
       </div>
+
+      {/* 0.8.0 (D34) : vue réseau façon SerQ — donut par type, statuts, top boutiques, récapitulatif à partager. */}
+      <VueReseauAdmin magasin={magasin} commandes={commandesFiltrees} boutiques={boutiquesFiltrees} />
 
       <div className="carte admin-cmd-boutique">
         <h3 style={{ marginTop: 0 }}>Commandes par boutique</h3>
@@ -816,11 +884,14 @@ export function AccueilAdmin({
         </div>
       </div>
 
-      <DonutSanteStock boutiques={magasin.boutiques} commandes={commandes} magasin={magasin} />
+      <DonutSanteStock boutiques={boutiquesFiltrees} commandes={commandesFiltrees} magasin={magasin} />
 
       {/* 0.5.0 (D31) : la carte « Ventes détail » devient la section
           « Ventes & stock » (vues A + E + D, défaut D). */}
-      <GraphiquesAdmin magasin={magasin} commandes={commandes} />
+      <GraphiquesAdmin magasin={magasin} commandes={commandesFiltrees} boutiques={boutiquesFiltrees} />
+
+      {/* 0.8.0 (D34) : cartes de pilotage — tournée du jour, crédit clients, équipe terrain. */}
+      <CartesPilotageAdmin magasin={magasin} commandes={commandesFiltrees} onNaviguer={onNaviguer} />
 
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Alertes rupture par quartier</h3>

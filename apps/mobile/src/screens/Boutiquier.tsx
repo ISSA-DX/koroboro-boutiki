@@ -7,18 +7,20 @@ import {
   SEUIL_REACHAT_J90,
   STATUTS_COMMANDE,
   aEncaisserEspeces,
+  jourISO,
+  joursDeStock,
   libellePaiement,
   normaliserRecherche,
   pastilleStock,
   quantiteSuggeree,
 } from '../data/seed';
 import type { Commande, MoyenPaiement, Produit } from '../data/seed';
+import { estNouveauProduit } from '../data/admin';
 import { fcfa } from '../lib/format';
 import { prixPublie, useAdmin } from '../lib/adminStore';
 import type { useMagasin } from '../lib/store';
-import { BandeauExemple, BarreSynchro, CarteProduit } from '../components/ui';
-import { performanceBoutique } from '../data/admin';
-import { GraphiqueAPayer, GraphiqueStockProduits, SuiviCommande, TitreEtape, lignesProduits } from '../components/parcours';
+import { BandeauExemple, BarreSynchro, Compteur, initiales } from '../components/ui';
+import { SuiviCommande } from '../components/parcours';
 
 type Magasin = ReturnType<typeof useMagasin>;
 
@@ -87,11 +89,63 @@ export function PastillePaiement({ paiement }: { paiement: MoyenPaiement }) {
   );
 }
 
-/* --- Accueil boutiquier (B03) — parcours guidé v0.5.0 -------------------
-   Ordre logique, une étape après l'autre :
-     ma boutique → 1. mon stock (graphique par type) → 2. ma commande
-     (panier pré-rempli) → 3. le suivi, jusqu'à la prise en compte par
-     l'admin. Le reste (performances, notifications) vient après. */
+/** Icônes SVG trait simple (DESIGN-SYSTEM §7) pour les actions rapides. */
+function IconeAction({ nom }: { nom: 'caisse' | 'grille' | 'crayon' | 'alerte' }) {
+  const commun = {
+    width: 26,
+    height: 26,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 2,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true,
+  };
+  if (nom === 'caisse') {
+    return (
+      <svg {...commun}>
+        <rect x="2" y="6" width="20" height="14" rx="3" />
+        <path d="M2 10h20M16 15h2" />
+      </svg>
+    );
+  }
+  if (nom === 'grille') {
+    return (
+      <svg {...commun}>
+        <rect x="3" y="3" width="8" height="8" rx="2" />
+        <rect x="13" y="3" width="8" height="8" rx="2" />
+        <rect x="3" y="13" width="8" height="8" rx="2" />
+        <rect x="13" y="13" width="8" height="8" rx="2" />
+      </svg>
+    );
+  }
+  if (nom === 'crayon') {
+    return (
+      <svg {...commun}>
+        <path d="M17 3l4 4L8 20l-5 1 1-5L17 3z" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...commun}>
+      <path d="M12 3L2 20h20L12 3z" />
+      <path d="M12 10v4M12 17.5v.5" />
+    </svg>
+  );
+}
+
+/* --- Accueil boutiquier (B03) — design v2 « Comptoir » (v0.7.0) --------------
+   Le matin de la boutique : le tiroir-caisse d'abord (l'argent gagné
+   aujourd'hui, en 40 px), puis 4 actions rapides, puis 3 cartes « matin »
+   numérotées et cliquables (urgences → commander → suivre). La frise de
+   suivi de la commande en cours reste visible sous la carte 3 (même
+   composant SuiviCommande, mêmes données — pas de nouvel écran de suivi).
+   Les graphiques par type de produit et les « performances » en lignes de
+   texte quittent l'accueil (ils appartiennent à l'inventaire / à l'admin) ;
+   le stock se résume en un coup d'œil (en stock / à surveiller / urgent /
+   nouveau) avec le bouton vers l'inventaire. Mêmes données, mêmes règles :
+   fenêtre vendredi 18 h, livraison samedi, minimum 20 000 F (EXEMPLE). */
 export function AccueilBoutiquier({
   magasin,
   nav,
@@ -113,27 +167,36 @@ export function AccueilBoutiquier({
     .sort((a, b) => b.id.localeCompare(a.id))[0];
   const aReceptionner = commandes.filter((c) => c.statut === 'livree');
   const boutique = magasin.boutiques.find((b) => b.id === magasin.etat.boutiqueId);
-  const perf = performanceBoutique(magasin.etat.boutiqueId, {
-    commandes: magasin.etat.commandes,
-    stocksB104: magasin.etat.stocks,
-    creditsB104: magasin.etat.credits,
-  });
 
-  // Étape 1 — stock
+  // Tiroir-caisse : ventes du jour (quantités × prix de vente graine,
+  // EXEMPLE — mêmes prix que l'inventaire).
+  const aujourdHui = jourISO();
+  const ventesJour = magasin.etat.ventesJour.filter((v) => v.date === aujourdHui);
+  const nbVentesJour = ventesJour.length;
+  const nbProduitsVendus = ventesJour.reduce((s, v) => s + v.quantite, 0);
+  const totalVentesJour = ventesJour.reduce((s, v) => {
+    const p = magasin.produits.find((x) => x.id === v.produitId);
+    return s + (p ? p.prixVente * v.quantite : 0);
+  }, 0);
+
+  // Stock en un coup d'œil (même pastilleStock que partout).
   const niveaux = magasin.produits.map((p) => pastilleStock(p, magasin.stockDe(p.id)).niveau);
   const nbOk = niveaux.filter((n) => n === 'ok').length;
   const nbAmbre = niveaux.filter((n) => n === 'ambre').length;
   const nbRouge = niveaux.filter((n) => n === 'rouge').length;
-  const [toutVoir, setToutVoir] = useState(false);
+  const nbNouveau = magasin.produits.filter((p) => estNouveauProduit(p, magasin.stockDe(p.id))).length;
 
   // Étape 2 — commande suggérée (couverture 7 jours, EXEMPLE)
   const prixDe = (p: Produit): number =>
     magasin.etat.donneesServeur?.prix.find((x) => x.id === p.id)?.prixVente ?? prixPublie(p.id, admin.etat).vente;
-  const lignes = lignesProduits(magasin.produits, magasin.stockDe, quantiteSuggeree, prixDe);
   const suggestion = magasin.produits
     .map((p) => ({ p, q: quantiteSuggeree(p, magasin.stockDe(p.id)) }))
     .filter((l) => l.q > 0);
+  const totalSuggere = suggestion.reduce((s, l) => s + prixDe(l.p) * l.q, 0);
   const articlesPanier = Object.values(magasin.etat.panier).reduce((t, q) => t + q, 0);
+
+  // Cahier de crédit (mêmes chiffres que l'onglet Cahier).
+  const totalDettes = magasin.etat.credits.reduce((s, c) => s + c.montant, 0);
 
   function preparerCommande() {
     const panier = { ...magasin.etat.panier };
@@ -144,39 +207,116 @@ export function AccueilBoutiquier({
     nav.allerOnglet('catalogue');
   }
 
-  const initiales = (boutique?.gerant ?? 'KB')
-    .split(' ')
-    .map((m) => m[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
-
   return (
     <div className="page">
       <Synchro magasin={magasin} />
 
-      {/* Présentation : qui je suis, où je suis, quand je commande */}
-      <div className="carte carte-profil">
-        <div className="profil-entete">
-          <span className="avatar" aria-hidden="true">{initiales}</span>
-          <div>
-            <h1 style={{ margin: 0 }}>Bonjour, {boutique?.nom ?? 'Boutique Exemple'}</h1>
-            <p className="etiquette" style={{ margin: 0 }}>
-              {boutique?.gerant} · {boutique?.quartier} · Membre du réseau (EXEMPLE)
-            </p>
-          </div>
+      <h1 style={{ marginBottom: 4 }}>Bonjour, {boutique?.nom ?? 'Boutique Exemple'}</h1>
+      <p className="etiquette">
+        {boutique?.gerant} · {boutique?.quartier} · Membre du réseau (EXEMPLE)
+        <br />
+        Commandez avant {REGLES.fermetureCommandeJour} {REGLES.fermetureCommandeHeure} · Livraison{' '}
+        {REGLES.jourLivraison} · Minimum {fcfa(REGLES.commandeMinimaleFcfa)} (EXEMPLE)
+      </p>
+
+      {/* Tiroir-caisse : l'argent gagné aujourd'hui, d'abord. */}
+      <div className="tiroir">
+        <span className="libelle">Ventes d’aujourd’hui</span>
+        <div className="tiroir-montant">{fcfa(totalVentesJour)}</div>
+        <div className="sous">
+          {nbVentesJour} vente(s) · {nbProduitsVendus} produit(s) vendu(s) · prix EXEMPLE
         </div>
-        <div className="profil-chiffres">
-          <div><strong>{magasin.produits.length}</strong><span>produits suivis</span></div>
-          <div><strong>{perf.commandesEnCours}</strong><span>commande(s) en cours</span></div>
-          <div><strong>{REGLES.jourLivraison}</strong><span>jour de livraison</span></div>
-        </div>
-        <p className="profil-guide">
-          Votre semaine en 3 étapes : <strong>regardez votre stock</strong>, <strong>préparez la commande</strong>,
-          puis <strong>suivez-la</strong> jusqu’à la livraison. Commandes jusqu’à {REGLES.fermetureCommandeJour}{' '}
-          {REGLES.fermetureCommandeHeure} · minimum {fcfa(REGLES.commandeMinimaleFcfa)} (EXEMPLE).
-        </p>
+        <button
+          type="button"
+          className="btn btn-ambre espacement-haut"
+          style={{ boxShadow: 'none' }}
+          onClick={() => nav.aller({ vue: 'inventaire' })}
+        >
+          ＋ Enregistrer une vente
+        </button>
       </div>
+
+      {/* Actions rapides (style Wave / Orange Money). */}
+      <div className="actions-rapides">
+        <button type="button" className="action-rapide" onClick={() => nav.aller({ vue: 'inventaire' })}>
+          <span className="qa-icone ambre"><IconeAction nom="caisse" /></span>
+          Vendre
+        </button>
+        <button type="button" className="action-rapide" onClick={() => nav.allerOnglet('catalogue')}>
+          <span className="qa-icone"><IconeAction nom="grille" /></span>
+          Commander
+        </button>
+        <button type="button" className="action-rapide" onClick={() => nav.allerOnglet('cahier')}>
+          <span className="qa-icone"><IconeAction nom="crayon" /></span>
+          Cahier
+        </button>
+        <button type="button" className="action-rapide" onClick={() => nav.aller({ vue: 'inventaire' })}>
+          <span className="qa-icone ambre">
+            <IconeAction nom="alerte" />
+            {nbRouge > 0 && <span className="qa-badge">{nbRouge}</span>}
+          </span>
+          Alertes
+        </button>
+      </div>
+
+      <h2>À faire aujourd’hui — 3 gestes</h2>
+      <button type="button" className="carte-matin" onClick={() => nav.aller({ vue: 'inventaire' })}>
+        <span className="carte-matin-numero">1</span>
+        <span>
+          <span className="titre">Vérifier les urgences</span>
+          <br />
+          <span className="detail">
+            <strong style={{ color: '#b91c1c' }}>{nbRouge} produit(s) urgent(s)</strong> · {nbAmbre} à
+            surveiller · dont {nbNouveau} nouveau(x) produit(s) à recevoir
+          </span>
+        </span>
+        <span className="fleche" aria-hidden="true">›</span>
+      </button>
+      <button
+        type="button"
+        className="carte-matin"
+        onClick={suggestion.length > 0 ? preparerCommande : () => nav.allerOnglet('catalogue')}
+      >
+        <span className="carte-matin-numero">2</span>
+        <span>
+          <span className="titre">Commander le nécessaire</span>
+          <br />
+          <span className="detail">
+            {suggestion.length > 0 ? (
+              <>
+                Votre panier est déjà prêt : <strong>{suggestion.length} produit(s) — {fcfa(totalSuggere)}</strong>{' '}
+                (EXEMPLE). Vérifiez et envoyez.
+              </>
+            ) : (
+              <>Votre stock couvre déjà {REGLES.couvertureJours} jours : rien d’urgent à commander.</>
+            )}
+            {articlesPanier > 0 && (
+              <> Votre panier contient déjà {articlesPanier} article(s).</>
+            )}
+          </span>
+        </span>
+        <span className="fleche" aria-hidden="true">›</span>
+      </button>
+      <button type="button" className="carte-matin" onClick={() => nav.allerOnglet('commandes')}>
+        <span className="carte-matin-numero vert">3</span>
+        <span>
+          <span className="titre">
+            {commandeEnCours ? `Suivre ma commande ${commandeEnCours.id}` : 'Suivre ma commande'}
+          </span>
+          <br />
+          <span className="detail">
+            {commandeEnCours ? (
+              <>
+                {statutLabel(commandeEnCours.statut)} · Livraison <strong>{REGLES.jourLivraison}</strong> ·{' '}
+                {fcfa(commandeEnCours.total)} (EXEMPLE)
+              </>
+            ) : (
+              <>Aucune commande en cours.</>
+            )}
+          </span>
+        </span>
+        <span className="fleche" aria-hidden="true">›</span>
+      </button>
 
       {aReceptionner.length > 0 && (
         <div className="carte carte-ambre">
@@ -191,52 +331,8 @@ export function AccueilBoutiquier({
         </div>
       )}
 
-      {/* Étape 1 — Mon stock */}
-      <TitreEtape numero={1} titre="Mon stock aujourd’hui" sous="Ce qu’il vous reste, par type de produit." />
-      <div className="carte">
-        <div className="resume-stock">
-          <div className="resume-ok"><strong>{nbOk}</strong><span>En stock</span></div>
-          <div className="resume-ambre"><strong>{nbAmbre}</strong><span>À surveiller</span></div>
-          <div className="resume-rouge"><strong>{nbRouge}</strong><span>Urgent</span></div>
-        </div>
-        <GraphiqueStockProduits lignes={lignes} limite={toutVoir ? undefined : 8} />
-        {lignes.length > 8 && (
-          <button type="button" className="btn btn-secondaire btn-petit lien-tout-voir" onClick={() => setToutVoir((v) => !v)} aria-expanded={toutVoir}>
-            {toutVoir ? 'Voir seulement les plus urgents' : `Voir les ${lignes.length} produits`}
-          </button>
-        )}
-        <button type="button" className="btn btn-secondaire" onClick={() => nav.aller({ vue: 'inventaire' })}>
-          Mon inventaire — stock, ventes du jour, comptage
-        </button>
-      </div>
-
-      {/* Étape 2 — Ma commande */}
-      <TitreEtape numero={2} titre="Préparer ma commande" sous={`Pour tenir ${REGLES.couvertureJours} jours jusqu’à la prochaine livraison.`} />
-      <div className="carte carte-commande">
-        {suggestion.length === 0 ? (
-          <p>Votre stock couvre déjà {REGLES.couvertureJours} jours : rien d’urgent à commander.</p>
-        ) : (
-          <>
-            <p>
-              Il vous faut <strong>{suggestion.length} produit(s)</strong> pour tenir {REGLES.couvertureJours} jours. Voici
-              ce que chacun coûte (prix de la liste en vigueur, EXEMPLE) :
-            </p>
-            <GraphiqueAPayer lignes={lignes} fcfa={fcfa} />
-          </>
-        )}
-        <button type="button" className="btn btn-primaire" onClick={suggestion.length > 0 ? preparerCommande : () => nav.allerOnglet('catalogue')}>
-          {suggestion.length > 0 ? 'Préparer ma commande' : 'Commander au catalogue'}
-        </button>
-        <p className="etiquette" style={{ marginTop: 8, marginBottom: 0 }}>
-          {articlesPanier > 0
-            ? `Votre panier contient ${articlesPanier} article(s). Vous vérifiez les quantités et le paiement avant d’envoyer.`
-            : 'Le panier se remplit avec ces quantités ; vous les modifiez avant d’envoyer.'}
-        </p>
-      </div>
-
-      {/* Étape 3 — Suivi */}
-      <TitreEtape numero={3} titre="Suivre ma commande" sous="L’équipe Koroboro reçoit votre commande et la prend en compte." />
-      {commandeEnCours ? (
+      {/* Suivi de la commande en cours (frise 4 étapes, même composant). */}
+      {commandeEnCours && (
         <div className="carte">
           <h3 style={{ marginTop: 0 }}>Commande en cours</h3>
           <div className="ligne">
@@ -248,18 +344,29 @@ export function AccueilBoutiquier({
           <div className="ligne"><span>Total</span><strong>{fcfa(commandeEnCours.total)}</strong></div>
           <small>Livraison {REGLES.jourLivraison} · Paiement à la livraison</small>
         </div>
-      ) : (
-        <div className="carte"><p style={{ margin: 0 }}>Aucune commande en cours.</p></div>
       )}
 
-      {/* Le reste, après le parcours */}
+      <h2>Mon stock en un coup d’œil</h2>
       <div className="carte">
-        <h3 style={{ marginTop: 0 }}>Mes performances</h3>
-        <p className="etiquette">Votre boutique, en un coup d’œil — mêmes chiffres que le tableau de bord de l’admin.</p>
-        <div className="ligne"><span>En cours</span><strong>{perf.commandesEnCours} — {fcfa(perf.totalEnCoursFcfa)}</strong></div>
-        <div className="ligne"><span>Livrées</span><strong>{perf.commandesLivrees} — {fcfa(perf.totalLivreesFcfa)}</strong></div>
-        <div className="ligne"><span>Total estimé — 14 jours (EXEMPLE)</span><strong>{perf.ventes14jUnites} unités — {fcfa(perf.ventes14jValeurFcfa)}</strong></div>
-        <div className="ligne"><span>Mon crédit — total dû</span><strong>{fcfa(perf.creditTotalDu)} · {perf.creditNbClients} client(s)</strong></div>
+        <div className="resume-stock">
+          <div className="resume-ok"><strong>{nbOk}</strong><span>En stock</span></div>
+          <div className="resume-ambre"><strong>{nbAmbre}</strong><span>À surveiller</span></div>
+          <div className="resume-rouge"><strong>{nbRouge}</strong><span>Urgent</span></div>
+        </div>
+        <div className="ligne"><span>◆ Nouveau — pas encore en stock</span><strong>{nbNouveau} produit(s)</strong></div>
+        <button type="button" className="btn btn-secondaire espacement-haut" onClick={() => nav.aller({ vue: 'inventaire' })}>
+          Mon inventaire — stock, ventes du jour, comptage
+        </button>
+      </div>
+
+      <h2>Mon cahier de crédit</h2>
+      <div className="carte">
+        <div className="ligne"><span>Clients qui me doivent</span><strong>{magasin.etat.credits.length} client(s)</strong></div>
+        <div className="ligne"><span>Total des dettes</span><span className="total">{fcfa(totalDettes)}</span></div>
+        <p className="etiquette">100 % privé · jamais partagé (loi APDP).</p>
+        <button type="button" className="btn btn-secondaire" onClick={() => nav.allerOnglet('cahier')}>
+          Ouvrir mon cahier
+        </button>
       </div>
 
       <div className="carte">
@@ -295,6 +402,9 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
   const [paiement, setPaiement] = useState<MoyenPaiement>('especes');
   const [message, setMessage] = useState('');
   const [erreurMinimum, setErreurMinimum] = useState('');
+  // Détail du panier replié / déplié depuis la barre collante (ouvert par
+  // défaut tant que le panier n'est pas vide, comme l'ancienne carte).
+  const [panierOuvert, setPanierOuvert] = useState(true);
   const admin = useAdmin();
 
   const panier = magasin.etat.panier;
@@ -446,40 +556,92 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
         Remet chaque produit à surveiller au niveau de 7 jours de stock (EXEMPLE). Vous gardez la main sur les quantités.
       </p>
 
-      <div className="grille-produits">
-        {visibles.map((p) => (
-          <div key={p.id}>
-            <CarteProduit produit={{ ...p, prixVente: prixDe(p) }} />
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8 }}>
-              <button type="button" className="btn btn-secondaire btn-petit" disabled={!p.enStock || (panier[p.id] ?? 0) === 0} onClick={() => fixerQuantite(p, (panier[p.id] ?? 0) - 1)} aria-label="Enlever un">−</button>
-              <input
-                type="number"
-                inputMode="numeric"
-                min={0}
-                max={99}
-                value={panier[p.id] ?? ''}
-                placeholder="0"
-                disabled={!p.enStock}
-                onChange={(e) => fixerQuantite(p, parseInt(e.target.value, 10))}
-                aria-label={`Quantité de ${p.nom}`}
-                style={{ width: 72, textAlign: 'center', marginBottom: 0, minHeight: 48 }}
-              />
-              <button type="button" className="btn btn-secondaire btn-petit" disabled={!p.enStock} onClick={() => fixerQuantite(p, (panier[p.id] ?? 0) + 1)} aria-label="Ajouter un">+</button>
-              <span className="etiquette">{p.formatLivraison} · {fcfa(prixDe(p))} l’unité</span>
+      {/* Tuiles 2 colonnes : la photo d'abord, compteur intégré (design v2). */}
+      <div className="grille-tuiles">
+        {visibles.map((p) => {
+          const q = panier[p.id] ?? 0;
+          const stock = magasin.stockDe(p.id);
+          const jours = joursDeStock(p, stock);
+          const nouveau = estNouveauProduit(p, stock);
+          const suggeree = quantiteSuggeree(p, stock);
+          return (
+            <div key={p.id} className={`tuile ${q > 0 ? 'tuile-choisie' : ''}`}>
+              <img src={p.image} alt={p.nom} loading="lazy" />
+              {nouveau && <span className="badge-coin pastille pastille-nouveau">◆ Nouveau</span>}
+              <div className="corps">
+                <div className="nom">{p.nom}</div>
+                <div className="prix">
+                  {fcfa(prixDe(p))} <small style={{ fontWeight: 400 }}>l’unité (EXEMPLE)</small>
+                </div>
+                <div className="stock-ligne">
+                  {nouveau
+                    ? 'Pas encore en stock'
+                    : Number.isFinite(jours)
+                      ? `En stock : ${stock} · ${Math.floor(jours)} jour(s)`
+                      : `En stock : ${stock}`}
+                </div>
+                {suggeree > 0 && (
+                  <div className="stock-ligne" style={{ color: '#92400e', fontWeight: 700 }}>
+                    À commander : {suggeree} pour 7 jours
+                  </div>
+                )}
+                <div style={{ marginTop: 10 }}>
+                  <Compteur
+                    valeur={q}
+                    min={0}
+                    max={99}
+                    onChanger={(v) => fixerQuantite(p, v)}
+                    libelle={p.nom}
+                    disabled={!p.enStock}
+                  />
+                </div>
+                <div className="etiquette" style={{ marginTop: 6, marginBottom: 0 }}>
+                  {p.formatLivraison} · {p.formatVente}
+                </div>
+              </div>
             </div>
-            {quantiteSuggeree(p, magasin.stockDe(p.id)) > 0 && (
-              <p className="etiquette" style={{ marginTop: 4 }}>
-                À commander : {quantiteSuggeree(p, magasin.stockDe(p.id))} {p.formatLivraison.toLowerCase()}(s) pour 7 jours
-              </p>
-            )}
-          </div>
-        ))}
-        {visibles.length === 0 && <p>Aucun produit ne correspond à votre recherche.</p>}
+          );
+        })}
       </div>
+      {visibles.length === 0 && (
+        <div className="etat-vide">
+          <h3>Aucun produit trouvé</h3>
+          <p className="etiquette">Essayez un autre mot, ou effacez la recherche.</p>
+          <button
+            type="button"
+            className="btn btn-secondaire"
+            onClick={() => {
+              setRecherche('');
+              setCategorie('Toutes');
+            }}
+          >
+            Effacer la recherche
+          </button>
+        </div>
+      )}
 
+      {/* Panier collant : visible dès que le panier n'est pas vide. */}
       {total > 0 && (
+        <div className="panier-collant">
+          <div className="ligne">
+            <span>Mon panier · {nombreArticles} article(s)</span>
+            <span className="total">{fcfa(total)}</span>
+          </div>
+          <button
+            type="button"
+            className="btn"
+            style={{ background: '#fff', color: '#14532d', marginTop: 10 }}
+            onClick={() => setPanierOuvert((o) => !o)}
+            aria-expanded={panierOuvert}
+          >
+            {panierOuvert ? 'Masquer mon panier' : 'Voir mon panier →'}
+          </button>
+        </div>
+      )}
+
+      {total > 0 && panierOuvert && (
         <div className="carte espacement-haut">
-          <h3 style={{ marginTop: 0 }}>Mon panier ({nombreArticles} article(s))</h3>
+          <h3 style={{ marginTop: 0 }}>Détail du panier ({nombreArticles} article(s))</h3>
           <ul className="liste-simple">
             {Object.entries(panier).map(([id, q]) => {
               const p = magasin.produits.find((x) => x.id === id)!;
@@ -498,12 +660,26 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
             Fenêtre : jusqu’à {REGLES.fermetureCommandeJour} {REGLES.fermetureCommandeHeure} · Livraison {REGLES.jourLivraison} ·
             Minimum {fcfa(REGLES.commandeMinimaleFcfa)} (EXEMPLE)
           </p>
-          <label htmlFor="paiement">Paiement à la livraison</label>
-          <select id="paiement" value={paiement} onChange={(e) => setPaiement(e.target.value as MoyenPaiement)}>
+          <fieldset style={{ border: 'none', padding: 0, margin: '0 0 12px' }}>
+            <legend style={{ fontWeight: 700, marginBottom: 8 }}>Paiement à la livraison</legend>
             {MOYENS_PAIEMENT.map((m) => (
-              <option key={m.id} value={m.id}>{m.label}</option>
+              <label key={m.id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '8px 0' }}>
+                <input
+                  type="radio"
+                  name="paiement-catalogue"
+                  checked={paiement === m.id}
+                  onChange={() => setPaiement(m.id)}
+                  style={{ minHeight: 24, width: 24 }}
+                />
+                <span>
+                  <strong>{libellePaiement(m.id)}</strong>
+                  {paiement === m.id && (
+                    <span style={{ color: '#14532d', fontWeight: 700 }}> · ✓ Choisi</span>
+                  )}
+                </span>
+              </label>
             ))}
-          </select>
+          </fieldset>
           <button type="button" className="btn btn-primaire" onClick={envoyerCommande}>
             Envoyer la commande
           </button>
@@ -564,11 +740,20 @@ export function CahierBoutiquier({ magasin, nav }: { magasin: Magasin; nav: Navi
     setMessage(`Crédit enregistré pour ${credit.client} : ${fcfa(m)}. Données 100 % privées, jamais partagées.`);
   }
 
+  // Le client le plus ancien (dernier du carnet — les nouveaux crédits se
+  // mettent en tête de liste) : c'est lui qu'il faut relancer en premier,
+  // son avatar est ambre (prototype v2, écran Cahier).
+  const idPlusAncien = magasin.etat.credits.length > 0 ? magasin.etat.credits[magasin.etat.credits.length - 1].id : null;
+
   return (
     <div className="page">
       <Synchro magasin={magasin} />
       <h1>Mon cahier de crédit</h1>
       <p className="etiquette">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ verticalAlign: '-3px', marginRight: 4 }}>
+          <rect x="4" y="11" width="16" height="10" rx="2" />
+          <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+        </svg>
         100 % privé · Les dettes de vos clients ne sont ni partagées ni vendues (loi APDP).
         Fonctionne entièrement hors ligne.
       </p>
@@ -596,18 +781,34 @@ export function CahierBoutiquier({ magasin, nav }: { magasin: Magasin; nav: Navi
 
       <h2>Qui me doit</h2>
       <p className="etiquette">Touchez un client pour voir sa fiche, enregistrer un remboursement ou le relancer.</p>
-      {magasin.etat.credits.length === 0 && <p>Aucune dette pour le moment.</p>}
-      {magasin.etat.credits.map((c) => (
-        <div className="carte" key={c.id}>
-          <div className="ligne">
-            <strong>{c.client}</strong>
-            <span className="total" style={{ fontSize: 18 }}>{fcfa(c.montant)}</span>
-          </div>
-          <p className="etiquette">Depuis le {c.date}</p>
-          <button type="button" className="btn btn-secondaire" onClick={() => nav.aller({ vue: 'fiche-client', creditId: c.id })}>
-            Voir la fiche
-          </button>
+      {magasin.etat.credits.length === 0 && (
+        <div className="etat-vide">
+          <h3>Aucune dette pour le moment.</h3>
+          <p className="etiquette">Personne ne vous doit d’argent — parfait !</p>
         </div>
+      )}
+      {magasin.etat.credits.map((c) => (
+        <button
+          type="button"
+          className="carte-client"
+          key={c.id}
+          onClick={() => nav.aller({ vue: 'fiche-client', creditId: c.id })}
+          aria-label={`Voir la fiche de ${c.client} — ${fcfa(c.montant)}`}
+        >
+          <span className={`avatar-client ${c.id === idPlusAncien ? 'ambre' : ''}`} aria-hidden="true">
+            {initiales(c.client)}
+          </span>
+          <span style={{ flex: 1, minWidth: 0 }}>
+            <span className="nom">{c.client}</span>
+            <br />
+            <span className="sous">
+              Depuis le {c.date}
+              {c.id === idPlusAncien ? ' · le plus ancien' : ''}
+            </span>
+          </span>
+          <span className="total" style={{ fontSize: 19 }}>{fcfa(c.montant)}</span>
+          <span style={{ fontSize: 20, color: '#14532d' }} aria-hidden="true">›</span>
+        </button>
       ))}
       {message && <div className="bandeau-info">{message}</div>}
     </div>
@@ -617,10 +818,16 @@ export function CahierBoutiquier({ magasin, nav }: { magasin: Magasin; nav: Navi
 /* --- Commandes boutiquier (B11/B12 : historique + « Recommander ») ---------- */
 export function CommandesBoutiquier({ magasin, nav }: { magasin: Magasin; nav: NavigationBoutiquier }) {
   const [message, setMessage] = useState('');
+  const [filtre, setFiltre] = useState<'toutes' | 'en_cours' | 'terminees'>('toutes');
   // Historique : la plus récente d'abord (tri par numéro décroissant —
   // même raison que la commande en cours sur l'accueil, phase finale).
   const commandes = magasin.etat.commandes
     .filter((c) => c.boutiqueId === magasin.etat.boutiqueId)
+    .filter((c) => {
+      if (filtre === 'en_cours') return c.statut !== 'livree' && c.statut !== 'receptionnee';
+      if (filtre === 'terminees') return c.statut === 'livree' || c.statut === 'receptionnee';
+      return true;
+    })
     .sort((a, b) => b.id.localeCompare(a.id));
   const prochainSeuil = magasin.etat.reorderCount >= SEUIL_REACHAT_J90;
 
@@ -646,6 +853,20 @@ export function CommandesBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
       <Synchro magasin={magasin} />
       <h1>Mes commandes</h1>
       <p className="etiquette">Historique — données EXEMPLE.</p>
+
+      <div className="chips" role="tablist" aria-label="Filtrer les commandes">
+        {(
+          [
+            ['toutes', 'Toutes'],
+            ['en_cours', 'En cours'],
+            ['terminees', 'Terminées'],
+          ] as const
+        ).map(([id, label]) => (
+          <button key={id} type="button" className={`chip ${filtre === id ? 'actif' : ''}`} onClick={() => setFiltre(id)}>
+            {label}
+          </button>
+        ))}
+      </div>
 
       <div className={`carte ${prochainSeuil ? 'carte-verte' : ''}`}>
         <h3 style={{ marginTop: 0 }}>Réachats du pilote (signal J+90)</h3>
@@ -702,8 +923,36 @@ export function CommandesBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
 }
 
 /* --- Ma boutique (B15 — socle : lecture) ------------------------------------ */
+export const CLE_GROS_CARACTERES = 'koroboro-gros-caracteres';
+
+/** Lit le réglage « Gros caractères » (localStorage, appliqué au démarrage
+ *  par main.tsx). */
+export function grosCaracteresActifs(): boolean {
+  try {
+    return localStorage.getItem(CLE_GROS_CARACTERES) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export function MaBoutique({ magasin, onRevoirGuide }: { magasin: Magasin; onRevoirGuide?: () => void }) {
   const boutique = magasin.boutiques.find((b) => b.id === magasin.etat.boutiqueId)!;
+  const [grosCaracteres, setGrosCaracteres] = useState(grosCaracteresActifs);
+
+  /** Interrupteur « Gros caractères » (design v2, accessibilité) : écrit
+   *  localStorage 'koroboro-gros-caracteres' = '1'/'0' et bascule la classe
+   *  sur document.documentElement — l'effet est immédiat, sans rechargement. */
+  function basculerGrosCaracteres() {
+    const suivant = !grosCaracteres;
+    setGrosCaracteres(suivant);
+    try {
+      localStorage.setItem(CLE_GROS_CARACTERES, suivant ? '1' : '0');
+    } catch {
+      // Stockage indisponible : le réglage ne tient que pour cette session.
+    }
+    document.documentElement.classList.toggle('gros-caracteres', suivant);
+  }
+
   return (
     <div className="page">
       <Synchro magasin={magasin} />
@@ -730,6 +979,30 @@ export function MaBoutique({ magasin, onRevoirGuide }: { magasin: Magasin; onRev
           Rempli avec votre animateur de quartier (équipement, présentation,
           assortiment, trésorerie). Le diagnostic détaillé arrive dans une phase
           suivante — pour l’instant, parlez-en avec votre animateur.
+        </p>
+      </div>
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Gros caractères</h3>
+        <p className="etiquette">
+          Texte plus grand partout dans l’application — pour les yeux fatigués et le plein soleil.
+          Corps 18 px, titres 29 px, boutons 19 px.
+        </p>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={grosCaracteres}
+          aria-label="Gros caractères"
+          className="btn btn-secondaire"
+          onClick={basculerGrosCaracteres}
+        >
+          Gros caractères : {grosCaracteres ? 'activés' : 'désactivés'}
+        </button>
+      </div>
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Besoin d’aide ?</h3>
+        <p className="etiquette">
+          Votre animateur de quartier est votre contact pour toute question — il passe vous voir
+          régulièrement et peut vous aider avec l’application.
         </p>
       </div>
       {onRevoirGuide && (
