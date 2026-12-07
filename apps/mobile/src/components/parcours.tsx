@@ -14,18 +14,39 @@ import { REGLES, pastilleStock } from '../data/seed';
 type Niveau = 'ok' | 'ambre' | 'rouge';
 
 
-/** Étapes du suivi vues par le boutiquier. */
+/** Étapes du suivi vues par le boutiquier (v0.9.0, circuit livreur D39) :
+ *  mêmes statuts que l'admin et le livreur — une commande « Assignée au
+ *  livreur » ou « En livraison » se lit partout avec le même mot. */
 const ETAPES_SUIVI: { cle: string; label: string; statuts: StatutCommande[] }[] = [
-  { cle: 'envoyee', label: 'Envoyée', statuts: ['en_attente', 'confirmee', 'preparee', 'en_route', 'livree', 'receptionnee'] },
-  { cle: 'recue', label: 'Reçue par Koroboro', statuts: ['confirmee', 'preparee', 'en_route', 'livree', 'receptionnee'] },
-  { cle: 'route', label: 'En route', statuts: ['en_route', 'livree', 'receptionnee'] },
-  { cle: 'livree', label: 'Livrée', statuts: ['livree', 'receptionnee'] },
+  { cle: 'envoyee', label: 'Envoyée', statuts: ['en_attente', 'confirmee', 'preparee', 'assignee', 'acceptee', 'en_route', 'livree', 'livree_partielle', 'receptionnee'] },
+  { cle: 'recue', label: 'Reçue par Koroboro', statuts: ['confirmee', 'preparee', 'assignee', 'acceptee', 'en_route', 'livree', 'livree_partielle', 'receptionnee'] },
+  { cle: 'assignee', label: 'Assignée au livreur', statuts: ['assignee', 'acceptee', 'en_route', 'livree', 'livree_partielle', 'receptionnee'] },
+  { cle: 'route', label: 'En route', statuts: ['en_route', 'livree', 'livree_partielle', 'receptionnee'] },
+  { cle: 'livree', label: 'Livrée', statuts: ['livree', 'livree_partielle', 'receptionnee'] },
 ];
 
 /** Frise de suivi : de l'envoi à la livraison, avec la prise en compte par l'admin. */
 export function SuiviCommande({ commande }: { commande: Commande }) {
   if (commande.statut === 'refusee') {
     return <div className="bandeau-erreur">Commande refusée par l’équipe Koroboro. Votre animateur vous appelle pour en parler.</div>;
+  }
+  if (commande.statut === 'echec_livraison') {
+    return (
+      <div>
+        <div className="bandeau-erreur">
+          Livraison reportée{commande.motifEchec ? ` — ${commande.motifEchec}` : ''}. L’équipe Koroboro
+          replanifie votre livraison et vous tient au courant.
+        </div>
+        <ol className="frise" aria-label="Suivi de la commande">
+          {ETAPES_SUIVI.slice(0, 3).map((e) => (
+            <li key={e.cle} className="faite">
+              <span className="frise-point" aria-hidden="true">✓</span>
+              <span>{e.label}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
+    );
   }
   return (
     <ol className="frise" aria-label="Suivi de la commande">
