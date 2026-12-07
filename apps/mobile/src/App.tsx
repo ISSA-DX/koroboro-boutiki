@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import type { PointerEvent as PointerEventReact } from 'react';
 import type { Role } from './data/seed';
 import { useMagasin } from './lib/store';
+import { Feuille } from './components/ui';
 import {
   AccueilBoutiquier,
   CahierBoutiquier,
@@ -95,7 +97,57 @@ export default function App() {
   const [guideTermine, setGuideTermine] = useState(false);
   // Vue de détail du boutiquier (hors onglets) : B09, B14, B16, B20–B26.
   const [detail, setDetail] = useState<VueBoutiquier | null>(null);
+  // v0.7.0 : bottom sheet de confirmation de déconnexion.
+  const [feuilleDeconnexion, setFeuilleDeconnexion] = useState(false);
+  // v0.7.0 : fond Mali — couches pour la parallaxe au scroll, conteneur
+  // des ondes dorées au tap.
+  const couchesFond = useRef<(HTMLDivElement | null)[]>([]);
+  const ondesRef = useRef<HTMLDivElement>(null);
   const role = magasin.etat.role;
+
+  // v0.7.0 (design v2 « Comptoir ») : parallaxe du fond Mali au scroll —
+  // facteurs 0,05 / 0,10 / 0,15, requestAnimationFrame, transform
+  // uniquement. Désactivée si prefers-reduced-motion.
+  useEffect(() => {
+    if (role !== 'boutiquier') return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const facteurs = [0.05, 0.1, 0.15];
+    let raf = 0;
+    let enAttente = false;
+    function appliquer() {
+      enAttente = false;
+      const y = window.scrollY;
+      couchesFond.current.forEach((couche, i) => {
+        if (couche) couche.style.transform = `translate3d(0, ${y * facteurs[i]}px, 0)`;
+      });
+    }
+    function onScroll() {
+      if (!enAttente) {
+        enAttente = true;
+        raf = requestAnimationFrame(appliquer);
+      }
+    }
+    appliquer();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      cancelAnimationFrame(raf);
+    };
+  }, [role]);
+
+  // v0.7.0 : onde dorée au tap (0,7 s), à l'endroit touché.
+  function ondeAuTap(e: PointerEventReact<HTMLDivElement>) {
+    if (role !== 'boutiquier') return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const conteneur = ondesRef.current;
+    if (!conteneur) return;
+    const onde = document.createElement('span');
+    onde.className = 'onde';
+    onde.style.left = `${e.clientX}px`;
+    onde.style.top = `${e.clientY}px`;
+    conteneur.appendChild(onde);
+    window.setTimeout(() => onde.remove(), 750);
+  }
 
   // Connexion par espace (v0.3.0) : écran d'entrée, puis l'écran de
   // connexion propre à chaque rôle. Un compte = une personne = un rôle
@@ -113,9 +165,9 @@ export default function App() {
     return <EcranEntree magasin={magasin} onChoisir={setChoix} />;
   }
 
-  // Guide de première ouverture (v0.3.0) : une fois par rôle, re-voyable.
+  // Guide de première ouverture (v0.3.0, v0.6.0 : le livreur a son guide) : une fois par rôle, re-voyable.
   const guideAFaire =
-    (role === 'admin' || role === 'boutiquier') && !guideTermine && (revoirGuide || !guideVu(role));
+    (role === 'admin' || role === 'boutiquier' || role === 'livreur') && !guideTermine && (revoirGuide || !guideVu(role));
   if (guideAFaire) {
     return (
       <GuideRole
@@ -166,13 +218,54 @@ export default function App() {
     setGuideTermine(false);
   }
 
+  // v0.7.0 : l'en-tête (logo + nom) ramène à l'accueil du rôle.
+  function allerAccueil() {
+    setDetail(null);
+    setOnglet('accueil');
+  }
+
   return (
-    <div>
+    <div className={role === 'boutiquier' ? 'espace-boutiquier' : undefined} onPointerDown={ondeAuTap}>
+      {/* v0.7.0 : fond Mali (bogolan / indigo / Dogon, médaillons, lueur) —
+          boutiquier seulement, fixe sur la fenêtre. */}
+      {role === 'boutiquier' && (
+        <div className="fond-mali" aria-hidden="true">
+          <div
+            className="fm-couche"
+            ref={(el) => {
+              couchesFond.current[0] = el;
+            }}
+          >
+            <div className="fm-motif fm-bogolan" />
+          </div>
+          <div
+            className="fm-couche"
+            ref={(el) => {
+              couchesFond.current[1] = el;
+            }}
+          >
+            <div className="fm-motif fm-indigo" />
+          </div>
+          <div
+            className="fm-couche"
+            ref={(el) => {
+              couchesFond.current[2] = el;
+            }}
+          >
+            <div className="fm-motif fm-dogon" />
+          </div>
+          <div className="medaillon medaillon-1" />
+          <div className="medaillon medaillon-2" />
+          <div className="lueur" />
+        </div>
+      )}
+      <div className="ondes" aria-hidden="true" ref={ondesRef} />
+
       <header className="entete-app">
-        <strong style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <button type="button" className="entete-accueil" onClick={allerAccueil} aria-label="Retour à l'accueil">
           <img src="/images/logo-symbole.png" alt="" style={{ width: 32, height: 32, borderRadius: 8 }} />
-          Koroboro Boutiki
-        </strong>
+          <strong>Koroboro Boutiki</strong>
+        </button>
         {/* v0.4.2 (fusion PR #1) : plus de bouton d'en-tête — « Se déconnecter »
             est en bas de chaque page, une seule fois (pied de page, D27). */}
       </header>
@@ -243,7 +336,7 @@ export default function App() {
           {role === 'livreur' && ongletActif === 'tournee' && <TourneeLivreur magasin={magasin} />}
           {role === 'livreur' && ongletActif === 'caisse' && <CaisseLivreur magasin={magasin} />}
           {role === 'livreur' && ongletActif === 'historique' && <HistoriqueLivreur magasin={magasin} />}
-          {role === 'livreur' && ongletActif === 'file' && <FileLivreur magasin={magasin} />}
+          {role === 'livreur' && ongletActif === 'file' && <FileLivreur magasin={magasin} onRevoirGuide={revoirLeGuide} />}
 
           {role === 'animateur' && ongletActif === 'visites' && <VisitesAnimateur magasin={magasin} />}
           {role === 'animateur' && ongletActif === 'quartier' && <QuartierAnimateur magasin={magasin} />}
@@ -251,28 +344,57 @@ export default function App() {
         </>
       )}
 
-      {/* v0.5.0 (demande d'Issa) : « Se déconnecter » en bas de page, une seule fois. */}
+      {/* v0.5.0 (demande d'Issa) : « Se déconnecter » en bas de page, une seule fois.
+          v0.7.0 : la confirmation passe par une bottom sheet (Feuille). */}
       <footer className="pied-app">
-        <button type="button" className="btn-deconnexion" onClick={seDeconnecter}>
+        <button type="button" className="btn-deconnexion" onClick={() => setFeuilleDeconnexion(true)}>
           Se déconnecter
         </button>
       </footer>
 
+      <Feuille
+        ouvert={feuilleDeconnexion}
+        titre="Se déconnecter ?"
+        message="Vous reviendrez à l'écran d'entrée."
+        libelleConfirmer="Oui, se déconnecter"
+        onConfirmer={() => {
+          setFeuilleDeconnexion(false);
+          seDeconnecter();
+        }}
+        onAnnuler={() => setFeuilleDeconnexion(false)}
+      />
+
       <nav className="nav-basse" aria-label="Navigation principale">
-        {onglets.map((o) => (
-          <button
-            key={o.id}
-            type="button"
-            className={ongletNavActif === o.id && !detail ? 'actif' : ''}
-            onClick={() => {
-              setDetail(null);
-              setOnglet(o.id);
-            }}
-            aria-current={ongletNavActif === o.id && !detail ? 'page' : undefined}
-          >
-            <span className="icone" aria-hidden="true">{o.icone}</span>
-            {o.label}
-          </button>
+        {onglets.map((o, i) => (
+          <Fragment key={o.id}>
+            {/* 0.8.0 (D34) : bouton d'action central admin, façon SerQ — « + Ajouter un produit ». */}
+            {role === 'admin' && i === 3 && (
+              <button
+                type="button"
+                className="action-centrale"
+                aria-label="Ajouter un produit"
+                onClick={() => {
+                  setDetail(null);
+                  setOnglet('prix');
+                  setOuvrirAjout(true);
+                }}
+              >
+                <span className="icone" aria-hidden="true">＋</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className={ongletNavActif === o.id && !detail ? 'actif' : ''}
+              onClick={() => {
+                setDetail(null);
+                setOnglet(o.id);
+              }}
+              aria-current={ongletNavActif === o.id && !detail ? 'page' : undefined}
+            >
+              <span className="icone" aria-hidden="true">{o.icone}</span>
+              {o.label}
+            </button>
+          </Fragment>
         ))}
       </nav>
     </div>

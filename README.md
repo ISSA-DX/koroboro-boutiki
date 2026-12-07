@@ -10,8 +10,33 @@ espèces ou en mobile money).
 Voir `DECISIONS.md` pour les décisions du projet (dont le contournement de la
 règle J+90 décidé par Issa le 2026-12-05, et D16 phase finale).
 
-Version : **0.5.0** (mobile `package.json`, `android/app/build.gradle`
-`versionName "0.5.0"`, `versionCode 8`, `applicationId com.koroboro.boutiki`).
+Version : **0.8.0** (mobile `package.json`, `android/app/build.gradle`
+`versionName "0.8.0"`, `versionCode 11`, `applicationId com.koroboro.boutiki`).
+
+## Nouveautés 0.8.0 (2026-12-08, plateforme Admin : tableau de bord réseau — demande d'Issa, en staging)
+
+- **Tableau de bord réseau façon SerQ** : filtre par quartier (Tous / Kalaban Coura / Sébénikoro / Badalabougou) — tout le tableau de bord suit le filtre (KPI, commandes par boutique, anneau, graphiques, alertes) ; KPI repensés (pastille icône, liseré coloré par ton) + 2 nouvelles cartes : « Ventes 14 j — Total réseau » et « Crédit clients dû ».
+- **Nouvelle section « Vue réseau »** : donut « Ventes par type de produit — 14 jours », barre empilée « Commandes par statut », classement « Top boutiques » (ventes 14 j), et bouton « Partager le récapitulatif réseau » (texte court à copier pour WhatsApp, mêmes chiffres que le tableau de bord).
+- **Cartes de pilotage** : tournée du jour (arrêts livrés, montants), crédit clients (total réseau, plus gros dû), équipe terrain (visites animateur à faire, diagnostics remontés) — avec boutons vers Tournées, Finances, Notifications.
+- **Bouton d'action central « + »** dans la navigation basse admin (façon « Quick Book » SerQ) : ouvre directement le formulaire « Ajouter un produit ».
+- **Décision d'Issa (2026-12-08) enregistrée en D34** : les produits « Nouveau » restent commandables (comportement inchangé de l'app ; le prototype disait le contraire).
+- **Correction** : l'id de tournée en double est corrigé — tournée du jour `T-2026-12-12` (Samedi 12 déc. 2026), tournée passée `T-2026-12-05` ; test d'archive mis à jour.
+- **Choix notés (instruction d'Issa « tout ce qui est logique, normal et opérable »)** : pas de filtre de période 7 j / 30 j (les données EXEMPLE ne couvrent que 14 jours — inventer une tendance serait faux) ; pas de recherche dans l'onglet Boutiques (5 boutiques seulement — le filtre quartier du tableau de bord suffit) ; le récapitulatif se copie pour WhatsApp (pas d'envoi direct, comme le bon de préparation).
+- **Tests** : mobile 124/124 (117 + 7 nouveaux), serveur 44/44, build web 0 erreur. Détail : `DECISIONS.md` D34.
+- **APK** : non publié — la mise en ligne attend la revue d'Issa (et la vérification du travail de Claude sur le repo).
+
+## Nouveautés 0.7.0 (2026-12-08, design v2 « Comptoir » — PARTIE A : thème + coque app, en staging)
+
+- **Thème v2 « Comptoir » (boutiquier seulement)** : police Plus Jakarta Sans embarquée (27 Ko, hors ligne, scopée à `.espace-boutiquier` — l'admin D30, le livreur et l'animateur gardent la police système), fond papier `#FBF8F1`, tokens or/ombres/rayons, chiffres tabulaires sur montants et quantités.
+- **Zone sûre corrigée (bug v2)** : l'en-tête s'appuie sur l'inset natif du téléphone (`env(safe-area-inset-top)`, `viewport-fit=cover` déjà dans `index.html`) — pas de fausse barre de statut ; rien ne peut passer sous la barre du système.
+- **Fond Mali animé** : trois motifs (bogolan, indigo, Dogon, opacité ~7 %), médaillons tournants, lueur chaude, dérive lente, parallaxe au scroll et onde dorée au tap — boutiquier seulement, coupé par `prefers-reduced-motion`. Les cartes restent blanches et opaques.
+- **En-tête cliquable** : logo + nom ramènent à l'accueil du rôle.
+- **Déconnexion en bottom sheet** : le bouton du pied (texte inchangé, un seul) ouvre une feuille « Se déconnecter ? » avec « Oui, se déconnecter » (rouge) et « Annuler ».
+- **Mode « Gros caractères »** : corps 18 px, titres 29 px, boutons 19 px, appliqué au démarrage quand le réglage est activé dans « Ma boutique ».
+- **Contrat de classes pour les écrans v2** : tiroir-caisse, cartes matin, jauge, tuiles, compteurs, actions rapides, feuille, états vides, toast, pastille « Nouveau », bandeau simulation, code OTP, carte client, panier collant, progression — voir `DECISIONS.md` D33.
+- **Limite connue** : les écrans boutiquier v2 eux-mêmes arrivent dans la PARTIE B (autre agent, en parallèle) ; démo hors ligne inchangée.
+- **Tests** : typecheck `tsc --noEmit` 0 erreur ; tests existants non modifiés. Détail : `DECISIONS.md` D33.
+- **APK** : non publié — la mise en ligne attend la revue d'Issa (et la vérification du travail de Claude sur le repo).
 
 ## Nouveautés 0.3.0 (2026-12-05, retour du test d'Issa sur la 0.2.0)
 
@@ -103,6 +128,20 @@ Version : **0.5.0** (mobile `package.json`, `android/app/build.gradle`
   nouveaux − 1 retiré du test d'en-tête, qui ne couvre plus l'admin
   sur le tableau de bord) ; builds 0 erreur. Détail : `DECISIONS.md`
   D22.
+
+## Nouveautés 0.6.0 (2026-12-08, plateforme Livreur — demande d'Issa, en staging)
+
+- **Tournée : liste compacte + détail d'arrêt** : un arrêt à la fois — la liste montre le statut, le montant et l'adresse ; le détail s'ouvre au tap avec les produits, l'encaissement et le signalement. Barre de progression, pastille « Prochain arrêt », total de la tournée en grand.
+- **Adresse + téléphone + « Appeler »** : chaque arrêt montre l'adresse descriptive de la boutique (EXEMPLE) et un bouton « Appeler » vers son téléphone (EXEMPLE).
+- **Allocations filtrées** : le livreur ne voit que ses allocations, pour la tournée du jour.
+- **Livraison partielle** : chaque produit est vérifié (Livré / Manquant / Abîmé) ; seuls les produits livrés sont encaissés ; un signalement part automatiquement à l'admin pour les produits non livrés. Aucun changement serveur (la règle 422 écart-sans-motif est respectée avec « Produit manquant »).
+- **Signalement en grandes cartes** : les motifs sont des boutons à toucher (plus de menu déroulant). Photo toujours impossible dans cette maquette.
+- **Caisse : remise des espèces** : « J'ai remis les espèces à l'admin » avec le reste à remettre et l'historique des remises du jour (action locale, visible sur ce téléphone seulement).
+- **Historique réel** : la tournée terminée est archivée et apparaît dans l'historique avec son détail ; total du mois en haut.
+- **Guide du livreur** : 3 écrans à la première ouverture, re-voyable depuis l'onglet « File ».
+- **Limite connue** : démo hors ligne inchangée ; la remise de caisse n'est pas synchronisée (pas d'endpoint serveur).
+- **Tests** : mobile 109/109 (97 de base + 12 nouveaux), serveur 44/44 (43 de base + 1 nouveau), build web 0 erreur. Détail : `DECISIONS.md` D32.
+- **APK** : non publié — la mise en ligne attend la revue d'Issa (et la vérification du travail de Claude sur le repo).
 
 ## Nouveautés 0.5.0 (2026-12-07, fiabilisation du flux admin + graphiques « Ventes & stock »)
 

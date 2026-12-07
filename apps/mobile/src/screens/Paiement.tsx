@@ -62,8 +62,6 @@ export function ChoixPaiement(props: {
   const [chargement, setChargement] = useState(false);
 
   const session: SessionMobile | null = magasin.etat.session;
-  const estMobileMoney = moyen !== 'ESPECES';
-
   async function confirmer() {
     setChargement(true);
     setMessage('');
@@ -128,16 +126,17 @@ export function ChoixPaiement(props: {
         Commande {commandeId} · Total à payer : <strong>{fcfa(montant)}</strong>
       </p>
 
-      {estMobileMoney && (
-        <div className="bandeau-exemple">
-          SIMULATION — pas un vrai paiement. Aucun argent ne bouge tant que
-          l’intégration Orange Money / Moov Money / Wave n’est pas branchée.
-        </div>
-      )}
+      {/* Bandeau SIMULATION noir/or en haut (design v2) : impossible à manquer. */}
+      <div className="bandeau-simulation">
+        SIMULATION — pas un vrai paiement. Aucun argent ne bouge tant que
+        l’intégration Orange Money / Moov Money / Wave n’est pas branchée.
+      </div>
 
+      {/* 4 grandes cartes radio (design v2) : on voit les 4 choix d'un coup,
+          on touche celui qu'on veut. Orange Money d'abord (défaut). */}
       {MOYENS.map((m) => (
-        <div className="carte" key={m.id}>
-          <label style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+        <div className="carte" key={m.id} style={moyen === m.id ? { borderColor: '#14532d', boxShadow: '0 0 0 3px rgba(20, 83, 45, 0.2)' } : undefined}>
+          <label style={{ display: 'flex', gap: 12, alignItems: 'flex-start', cursor: 'pointer' }}>
             <input
               type="radio"
               name="moyen-paiement"
@@ -145,8 +144,11 @@ export function ChoixPaiement(props: {
               onChange={() => setMoyen(m.id)}
               style={{ minHeight: 24, width: 24, marginTop: 4 }}
             />
-            <span>
+            <span style={{ flex: 1 }}>
               <strong>{m.label}</strong>
+              {moyen === m.id && (
+                <span style={{ color: '#14532d', fontWeight: 700 }}> · ✓ Choisi</span>
+              )}
               <span className="etiquette" style={{ display: 'block' }}>
                 {m.detail}
               </span>

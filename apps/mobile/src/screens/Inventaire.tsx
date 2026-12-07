@@ -15,9 +15,10 @@
 import { useMemo, useState } from 'react';
 import { REGLES, jourISO, normaliserRecherche, phraseConsommation } from '../data/seed';
 import type { Produit } from '../data/seed';
-import { inventaireBoutique } from '../data/admin';
+import { estNouveauProduit, inventaireBoutique } from '../data/admin';
+import { fcfa } from '../lib/format';
 import type { useMagasin } from '../lib/store';
-import { BandeauExemple, BarreSynchro } from '../components/ui';
+import { BandeauExemple, BarreSynchro, Compteur, JaugeStock } from '../components/ui';
 import type { NavigationBoutiquier } from './Boutiquier';
 
 type Magasin = ReturnType<typeof useMagasin>;
@@ -54,6 +55,17 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
   const [venteQuantite, setVenteQuantite] = useState(1);
   const [messageVente, setMessageVente] = useState('');
   const [erreurVente, setErreurVente] = useState('');
+  // Voix (phase 2) : le bouton micro n'est qu'informatif — il affiche un
+  // toast « Bientôt disponible », sans aucune fausse promesse.
+  const [toastVoix, setToastVoix] = useState('');
+
+  // Tiroir-caisse : ventes du jour en FCFA (quantités × prix de vente graine,
+  // EXEMPLE — mêmes prix que l'accueil).
+  const totalVentesJour = ventesAujourdhui.reduce((s, v) => {
+    const p = magasin.produits.find((x) => x.id === v.produitId);
+    return s + (p ? p.prixVente * v.quantite : 0);
+  }, 0);
+  const nbProduitsVendusJour = ventesAujourdhui.reduce((s, v) => s + v.quantite, 0);
 
   const produitsVente = magasin.produits.filter((p) => {
     const rech = normaliserRecherche(rechercheVente.trim());
@@ -82,16 +94,30 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
   const [detailProduitId, setDetailProduitId] = useState<string | null>(null);
   const detail = detailProduitId ? inventaire.lignes.find((l) => l.produitId === detailProduitId) ?? null : null;
 
+  // Filtres en chips (design v2) : Tout / À surveiller / En rupture / Nouveau.
+  // « Nouveau » isole les produits pas encore reçus (jamais une rupture).
+  // Tri par urgence : rouges d'abord, puis ambres, puis OK.
+  type FiltreInventaire = 'tout' | 'surveiller' | 'rupture' | 'nouveau';
+  const [filtreStock, setFiltreStock] = useState<FiltreInventaire>('tout');
+  const lignesStock = inventaire.lignes
+    .filter((l) => {
+      if (filtreStock === 'surveiller') return l.alerte === 'ambre' && !estNouveauProduit(l.produit, l.quantite);
+      if (filtreStock === 'rupture') return l.alerte === 'rouge';
+      if (filtreStock === 'nouveau') return estNouveauProduit(l.produit, l.quantite);
+      return true;
+    })
+    .slice()
+    .sort((a, b) => (a.alerte === 'rouge' ? 0 : a.alerte === 'ambre' ? 1 : 2) - (b.alerte === 'rouge' ? 0 : b.alerte === 'ambre' ? 1 : 2) || a.produit.nom.localeCompare(b.produit.nom));
+
   // --- (c) Comptage ---------------------------------------------------------
-  const [comptes, setComptes] = useState<Record<string, string>>({});
+  // Quantités comptées au compteur (design v2) : nombre par produit, pas de
+  // champ à taper. Par défaut, la quantité attendue.
+  const [comptes, setComptes] = useState<Record<string, number>>({});
   const [messageComptage, setMessageComptage] = useState('');
   const [erreurComptage, setErreurComptage] = useState('');
 
   function compteDe(ligne: { produitId: string; quantite: number }): number {
-    const saisi = comptes[ligne.produitId];
-    if (saisi === undefined || saisi === '') return ligne.quantite;
-    const v = parseInt(saisi, 10);
-    return Number.isNaN(v) ? ligne.quantite : v;
+    return comptes[ligne.produitId] ?? ligne.quantite;
   }
 
   function phraseEcart(attendu: number, compte: number): string {
@@ -177,8 +203,18 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
 
       {/* --- (a) Ventes du jour -------------------------------------------- */}
       <h2>Ventes du jour</h2>
+      <div className="tiroir">
+        <span className="libelle">Tiroir-caisse — aujourd’hui</span>
+        <div className="tiroir-montant">{fcfa(totalVentesJour)}</div>
+        <div className="sous">
+          {ventesAujourdhui.length} vente(s) · {nbProduitsVendusJour} produit(s) vendu(s) · Données EXEMPLE
+        </div>
+      </div>
       {ventesAujourdhui.length === 0 ? (
-        <p>Aucune vente enregistrée aujourd’hui pour le moment.</p>
+        <div className="etat-vide">
+          <h3>Aucune vente pour le moment</h3>
+          <p className="etiquette">Aucune vente enregistrée aujourd’hui pour le moment. Enregistrez votre première vente ci-dessous.</p>
+        </div>
       ) : (
         <ul className="liste-simple">
           {ventesAujourdhui.map((v) => {
@@ -200,6 +236,28 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Enregistrer une vente</h3>
         <p className="etiquette">2 à 3 gestes : choisissez le produit, la quantité, confirmez.</p>
+        {/* Micro « Parler pour vendre » (voix, phase 2) : informatif seulement. */}
+        <div className="carte" style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 12 }}>
+          <button
+            type="button"
+            aria-label="Parler pour vendre — bientôt disponible"
+            onClick={() => setToastVoix('Parler pour vendre — bientôt disponible. La voix arrive dans une prochaine version : dites le produit et la quantité, la vente se remplira toute seule.')}
+            style={{
+              width: 56, height: 56, minHeight: 56, borderRadius: '50%', border: 'none',
+              background: '#f59e0b', color: '#1c1917', flexShrink: 0, cursor: 'pointer',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+            }}
+          >
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="9" y="2" width="6" height="12" rx="3" />
+              <path d="M5 10a7 7 0 0 0 14 0M12 19v3" />
+            </svg>
+          </button>
+          <div>
+            <strong>Parler pour vendre</strong>
+            <p className="etiquette" style={{ margin: 0 }}>Dites le produit et la quantité — bientôt disponible.</p>
+          </div>
+        </div>
         <input
           className="champ-recherche"
           type="text"
@@ -234,29 +292,13 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
             <p>
               <strong>{produitVente.nom}</strong> — en stock : {magasin.stockDe(produitVente.id)} · {produitVente.formatVente}
             </p>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <button
-                type="button"
-                className="btn btn-secondaire"
-                style={{ minWidth: 56 }}
-                disabled={venteQuantite <= 1}
-                onClick={() => setVenteQuantite((q) => Math.max(1, q - 1))}
-                aria-label="Enlever un"
-              >
-                −
-              </button>
-              <span style={{ fontSize: 28, fontWeight: 800, minWidth: 48, textAlign: 'center' }}>{venteQuantite}</span>
-              <button
-                type="button"
-                className="btn btn-secondaire"
-                style={{ minWidth: 56 }}
-                disabled={venteQuantite >= magasin.stockDe(produitVente.id)}
-                onClick={() => setVenteQuantite((q) => q + 1)}
-                aria-label="Ajouter un"
-              >
-                +
-              </button>
-            </div>
+            <Compteur
+              valeur={venteQuantite}
+              min={1}
+              max={Math.max(1, magasin.stockDe(produitVente.id))}
+              onChanger={(v) => setVenteQuantite(v)}
+              libelle={produitVente.nom}
+            />
             <button type="button" className="btn btn-primaire espacement-haut" onClick={confirmerVente}>
               Confirmer la vente — {venteQuantite} {produitVente.nom}
             </button>
@@ -267,6 +309,20 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
         )}
         {messageVente && <div className="bandeau-info espacement-haut">{messageVente}</div>}
       </div>
+      {toastVoix && (
+        <div className="toast" role="status">
+          <span aria-hidden="true">✓</span>
+          <span style={{ flex: 1 }}>{toastVoix}</span>
+          <button
+            type="button"
+            onClick={() => setToastVoix('')}
+            aria-label="Fermer le message"
+            style={{ background: 'none', border: 'none', color: '#fff', fontSize: 18, cursor: 'pointer', padding: '0 2px' }}
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {/* --- (b) Mon stock complet ------------------------------------------ */}
       <h2>Mon stock complet</h2>
@@ -274,32 +330,63 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
         Tous les produits de votre boutique, avec la quantité restante, les jours de stock et la quantité à commander.
         Touchez un produit pour voir son détail.
       </p>
-      {inventaire.lignes
-        .slice()
-        .sort((a, b) => (a.alerte === 'rouge' ? 0 : a.alerte === 'ambre' ? 1 : 2) - (b.alerte === 'rouge' ? 0 : b.alerte === 'ambre' ? 1 : 2) || a.produit.nom.localeCompare(b.produit.nom))
-        .map((l) => (
-          <div className="carte" key={l.produitId}>
-            <div className="ligne">
-              <strong>{l.produit.nom}</strong>
-              <span className={`pastille ${classePastille(l.alerte)}`}>{l.pastilleLabel}</span>
-            </div>
-            <div className="ligne espacement-haut">
-              <img src={l.produit.image} alt={l.produit.nom} loading="lazy" style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 12 }} />
-              <span style={{ fontSize: 24, fontWeight: 800 }}>
-                {l.quantite} <small>{l.produit.formatVente}</small>
-              </span>
-            </div>
-            <p className="etiquette">
-              {phraseJours(l.joursRestants)}
-              {l.quantiteSuggeree > 0 ? ` · À commander : ${l.quantiteSuggeree}` : ' · Stock suffisant pour 7 jours'}
-              {l.ventesJour > 0 ? ` · Vendu aujourd’hui : ${l.ventesJour}` : ''}
-            </p>
-            {l.produit.peremption && <p className="etiquette">Péremption du lot : {l.produit.peremption} (EXEMPLE)</p>}
-            <button type="button" className="btn btn-secondaire" onClick={() => setDetailProduitId(l.produitId)}>
-              Voir le détail
-            </button>
-          </div>
+      <div className="chips" role="tablist" aria-label="Filtrer le stock">
+        {(
+          [
+            ['tout', 'Tout'],
+            ['surveiller', 'À surveiller'],
+            ['rupture', 'En rupture'],
+            ['nouveau', 'Nouveau'],
+          ] as const
+        ).map(([id, label]) => (
+          <button key={id} type="button" className={`chip ${filtreStock === id ? 'actif' : ''}`} onClick={() => setFiltreStock(id)}>
+            {label}
+          </button>
         ))}
+      </div>
+      <p className="etiquette">Triés par urgence : les plus urgents d’abord.</p>
+      {lignesStock.length === 0 && <p>Aucun produit dans cette liste.</p>}
+      {lignesStock.map((l) => (
+        <div
+          className="carte"
+          key={l.produitId}
+          onClick={() => setDetailProduitId(l.produitId)}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') setDetailProduitId(l.produitId);
+          }}
+          style={{ cursor: 'pointer' }}
+        >
+          <div className="ligne">
+            <strong>{l.produit.nom}</strong>
+            <span className={`pastille ${classePastille(l.alerte)}`}>{l.pastilleLabel}</span>
+          </div>
+          <div className="ligne espacement-haut">
+            <img src={l.produit.image} alt={l.produit.nom} loading="lazy" style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 12 }} />
+            <span style={{ fontSize: 24, fontWeight: 800 }}>
+              {l.quantite} <small>{l.produit.formatVente}</small>
+            </span>
+          </div>
+          <JaugeStock jours={l.joursRestants} stock={l.quantite} nouveau={estNouveauProduit(l.produit, l.quantite)} />
+          <p className="etiquette">
+            {phraseJours(l.joursRestants)}
+            {l.quantiteSuggeree > 0 ? ` · À commander : ${l.quantiteSuggeree}` : ' · Stock suffisant pour 7 jours'}
+            {l.ventesJour > 0 ? ` · Vendu aujourd’hui : ${l.ventesJour}` : ''}
+          </p>
+          {l.produit.peremption && <p className="etiquette">Péremption du lot : {l.produit.peremption} (EXEMPLE)</p>}
+          <button
+            type="button"
+            className="btn btn-secondaire"
+            onClick={(e) => {
+              e.stopPropagation();
+              setDetailProduitId(l.produitId);
+            }}
+          >
+            Voir le détail
+          </button>
+        </div>
+      ))}
 
       {detail && (
         <DetailInventaire
@@ -323,15 +410,15 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
               <span className="nom">{l.produit.nom}</span>
               <span className="etiquette">Attendu : {l.quantite}</span>
             </div>
-            <label htmlFor={`compte-${l.produitId}`}>Quantité comptée dans la boutique</label>
-            <input
-              id={`compte-${l.produitId}`}
-              type="number"
-              inputMode="numeric"
+            <p style={{ marginTop: 10, marginBottom: 8 }}>
+              <strong>Quantité comptée dans la boutique</strong>
+            </p>
+            <Compteur
+              valeur={compte}
               min={0}
-              value={comptes[l.produitId] ?? String(l.quantite)}
-              onChange={(e) => setComptes((c) => ({ ...c, [l.produitId]: e.target.value }))}
-              aria-label={`Quantité comptée de ${l.produit.nom}`}
+              max={99}
+              onChanger={(v) => setComptes((c) => ({ ...c, [l.produitId]: v }))}
+              libelle={`Quantité comptée de ${l.produit.nom}`}
             />
             <p style={{ fontWeight: compte !== l.quantite ? 700 : 400, color: compte !== l.quantite ? '#b91c1c' : undefined }}>
               {phraseEcart(l.quantite, compte)}
@@ -382,28 +469,17 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
             <span className="etiquette">{produitAjust.formatVente} · En stock : {magasin.stockDe(produitAjust.id)}</span>
           </div>
         )}
-        <label htmlFor="ajust-quantite">Quantité</label>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12 }}>
-          <button
-            type="button"
-            className="btn btn-secondaire"
-            style={{ minWidth: 56 }}
-            disabled={ajustQuantite <= 1}
-            onClick={() => setAjustQuantite((q) => Math.max(1, q - 1))}
-            aria-label="Enlever un"
-          >
-            −
-          </button>
-          <span style={{ fontSize: 28, fontWeight: 800, minWidth: 48, textAlign: 'center' }}>{ajustQuantite}</span>
-          <button
-            type="button"
-            className="btn btn-secondaire"
-            style={{ minWidth: 56 }}
-            onClick={() => setAjustQuantite((q) => q + 1)}
-            aria-label="Ajouter un"
-          >
-            +
-          </button>
+        <p style={{ marginTop: 0, marginBottom: 8 }}>
+          <strong>Quantité</strong>
+        </p>
+        <div style={{ marginBottom: 12 }}>
+          <Compteur
+            valeur={ajustQuantite}
+            min={1}
+            max={99}
+            onChanger={(v) => setAjustQuantite(v)}
+            libelle="Quantité de l’ajustement"
+          />
         </div>
         <label htmlFor="ajust-motif">
           Motif {motifObligatoire ? '(obligatoire)' : '(facultatif)'}
@@ -458,6 +534,7 @@ function DetailInventaire({
         </div>
       </div>
       <p>{phraseJours(ligne.joursRestants)}.</p>
+      <JaugeStock jours={ligne.joursRestants} stock={ligne.quantite} nouveau={estNouveauProduit(p, ligne.quantite)} />
       <p>{phraseConsommation(p)}</p>
       {ligne.quantiteSuggeree > 0 ? (
         <p>Pour {REGLES.couvertureJours} jours, commandez {ligne.quantiteSuggeree} {p.formatLivraison.toLowerCase()}(s).</p>

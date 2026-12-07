@@ -13,7 +13,7 @@
 
 import { useState } from 'react';
 import { PRODUITS } from '../data/seed';
-import type { Commande } from '../data/seed';
+import type { Boutique, Commande } from '../data/seed';
 import { fcfa } from '../lib/format';
 import type { useMagasin } from '../lib/store';
 import {
@@ -40,9 +40,12 @@ const VUES: { id: Vue; label: string }[] = [
 export function GraphiquesAdmin({
   magasin,
   commandes,
+  boutiques,
 }: {
   magasin: Magasin;
   commandes: Commande[];
+  /** Boutiques affichées — tout le réseau par défaut, ou un quartier filtré (0.8.0). */
+  boutiques?: Boutique[];
 }) {
   const [vue, setVue] = useState<Vue>('D');
   const [unite, setUnite] = useState<'fcfa' | 'unites'>('fcfa');
@@ -50,9 +53,10 @@ export function GraphiquesAdmin({
   const [produitDeplie, setProduitDeplie] = useState<string | null>(null);
   const [toutVoirStock, setToutVoirStock] = useState<Record<string, boolean>>({});
 
+  const boutiquesAffichees = boutiques ?? magasin.boutiques;
   const ctx = { commandes, stocksB104: magasin.etat.stocks, creditsB104: magasin.etat.credits };
-  const ventesB = ventesParBoutique(magasin.boutiques, ctx);
-  const ventesP = ventesParProduit(PRODUITS, magasin.boutiques);
+  const ventesB = ventesParBoutique(boutiquesAffichees, ctx);
+  const ventesP = ventesParProduit(PRODUITS, boutiquesAffichees);
   const maxVentesB = Math.max(1, ...ventesB.lignes.map((l) => (unite === 'fcfa' ? l.valeurFcfa : l.unites)));
   const maxVentesP = Math.max(1, ...ventesP.lignes.map((l) => l.unites));
   const produitsAffiches = toutVoirProduits ? ventesP.lignes : ventesP.lignes.slice(0, 8);
@@ -193,7 +197,7 @@ export function GraphiquesAdmin({
 
       {vue === 'D' && (
         <div>
-          {magasin.boutiques.map((b) => {
+          {boutiquesAffichees.map((b) => {
             // Même source que « Stock en temps réel » : inventaire tiré du
             // serveur d'abord, sinon stock vivant (B104) ou déclaré (EXEMPLE).
             const tire = magasin.etat.donneesServeur?.inventaire?.find((i) => i.boutiqueId === b.id);
