@@ -571,7 +571,7 @@ function ouvrirFiche(index = 0) {
   fireEvent.click(screen.getAllByText('Voir la fiche boutique')[index]);
 }
 import { EcranConnexionAdmin, EcranConnexionBoutique, EcranEntree } from '../src/screens/Connexion';
-import { inventaireBoutique, performanceBoutique } from '../src/data/admin';
+import { alertesRuptureParQuartier, estNouveauProduit, inventaireBoutique, pastilleStockBoutique, performanceBoutique, quantiteRecommandee } from '../src/data/admin';
 import { MonInventaire } from '../src/screens/Inventaire';
 import { fusionnerAllocationsServeur } from '../src/lib/adminStore';
 import { tirerDonnees } from '../src/lib/sync';
@@ -1465,7 +1465,7 @@ describe('v0.5.0 — catalogue admin : ajout de produit pour toutes ou certaines
     rendreEcran((m) => <PrixAdmin magasin={m} />);
     fireEvent.click(screen.getByRole('button', { name: /Ajouter un produit/ }));
     fireEvent.change(screen.getByLabelText('Nom du produit'), { target: { value: 'Huile Exemple 5 L' } });
-    fireEvent.change(screen.getByLabelText('Prix de vente (FCFA)'), { target: { value: '9000' } });
+    fireEvent.change(screen.getByLabelText(/Prix de vente \(FCFA/), { target: { value: '9000' } });
     fireEvent.change(screen.getByLabelText(/Prix d’achat \(admin seul\)/), { target: { value: '7500' } });
     fireEvent.click(screen.getByLabelText('Seulement certaines boutiques'));
     fireEvent.click(screen.getByLabelText(/Boutique Exemple #105/));
@@ -1501,7 +1501,7 @@ describe('v0.5.0 — catalogue admin : ajout de produit pour toutes ou certaines
     const avant = PRODUITS.length;
     fireEvent.click(screen.getByRole('button', { name: /Ajouter un produit/ }));
     fireEvent.change(screen.getByLabelText('Nom du produit'), { target: { value: 'Thé Exemple' } });
-    fireEvent.change(screen.getByLabelText('Prix de vente (FCFA)'), { target: { value: '3000' } });
+    fireEvent.change(screen.getByLabelText(/Prix de vente \(FCFA/), { target: { value: '3000' } });
     fireEvent.change(screen.getByLabelText(/Prix d’achat \(admin seul\)/), { target: { value: '2000' } });
     fireEvent.click(screen.getByLabelText('Seulement certaines boutiques'));
     fireEvent.click(screen.getByRole('button', { name: 'Ajouter au catalogue' }));
@@ -1575,5 +1575,248 @@ describe('phase 2 — catalogue admin : modification complète et retrait', () =
     fireEvent.click(screen.getByRole('button', { name: 'Remettre' }));
     expect(PRODUITS.some((p) => p.id === 'P02')).toBe(true);
     expect(PRODUITS_RETIRES).toHaveLength(0);
+  });
+});
+
+// --- 0.5.0 : fiabilisation du flux admin + graphiques « Ventes & stock » ---
+
+describe('v0.5.0 : statut « Nouveau » unifié (accueil / inventaire / temps réel)', () => {
+  afterEach(() => {
+    localStorage.clear();
+    chargerCatalogue();
+  });
+
+  function ajouterTheNouveau(boutiques: string[] = []) {
+    return ajouterProduit({
+      nom: 'Thé Exemple Nouveau', categorie: 'Boissons', formatLivraison: 'Carton', formatVente: '',
+      prixVente: 2500, prixAchat: 2000, ventesSemaine: 2, boutiques,
+    });
+  }
+
+  test('helpers : même pastille « Nouveau » côté boutiquier et côté admin, jamais en rupture', () => {
+    rendreEcran((m) => <AccueilAdmin magasin={m} />);
+    const ctx = {
+      commandes: magasinCourant!.etat.commandes,
+      stocksB104: magasinCourant!.etat.stocks,
+      creditsB104: magasinCourant!.etat.credits,
+    };
+    const invAvant = inventaireBoutique('B104', ctx.stocksB104, magasinCourant!.etat.ventesJour);
+    const perfAvant = performanceBoutique('B104', ctx);
+
+    const nouveau = ajouterTheNouveau();
+    expect(estNouveauProduit(nouveau, 0)).toBe(true);
+    expect(estNouveauProduit(nouveau, 3)).toBe(false);
+    expect(pastilleStock(nouveau, 0).label).toBe('Nouveau — pas encore en stock');
+    expect(pastilleStockBoutique('B104', nouveau, 0).label).toBe('Nouveau — pas encore en stock');
+    // Un produit de la graine, stock 0 : toujours « En rupture » (pas de confusion).
+    const riz = PRODUITS.find((p) => p.id === 'P01')!;
+    expect(pastilleStockBoutique('B104', riz, 0).label).toMatch(/En rupture/);
+    // Inventaire et performances B104 : en alerte (ambre), jamais en rupture.
+    const invApres = inventaireBoutique('B104', ctx.stocksB104, magasinCourant!.etat.ventesJour);
+    const ligne = invApres.lignes.find((l) => l.produitId === nouveau.id)!;
+    expect(ligne.pastilleLabel).toBe('Nouveau — pas encore en stock');
+    expect(ligne.alerte).toBe('ambre');
+    expect(invApres.nbRuptures).toBe(invAvant.nbRuptures);
+    expect(invApres.nbAlertes).toBe(invAvant.nbAlertes + 1);
+    const perfApres = performanceBoutique('B104', ctx);
+    expect(perfApres.nbRuptures).toBe(perfAvant.nbRuptures);
+    expect(perfApres.nbAlertes).toBe(perfAvant.nbAlertes + 1);
+    // Alertes par quartier : le nouveau produit est « à surveiller », pas en rupture.
+    const alertes = alertesRuptureParQuartier(magasinCourant!.boutiques);
+    expect(alertes.flatMap((a) => a.aSurveiller)).toContain('Thé Exemple Nouveau');
+    expect(alertes.flatMap((a) => a.ruptures)).not.toContain('Thé Exemple Nouveau');
+  });
+
+  test('accueil boutiquier : le « Nouveau » compte en « À surveiller », jamais en « Urgent »', () => {
+    rendreEcran((m) => <AccueilBoutiquier magasin={m} nav={navFictive} />);
+    const resume = document.querySelector('.resume-stock')!;
+    const ambreAvant = Number(resume.querySelector('.resume-ambre strong')!.textContent);
+    const rougeAvant = Number(resume.querySelector('.resume-rouge strong')!.textContent);
+    cleanup();
+    ajouterTheNouveau();
+    rendreEcran((m) => <AccueilBoutiquier magasin={m} nav={navFictive} />);
+    const resumeApres = document.querySelector('.resume-stock')!;
+    expect(Number(resumeApres.querySelector('.resume-ambre strong')!.textContent)).toBe(ambreAvant + 1);
+    expect(Number(resumeApres.querySelector('.resume-rouge strong')!.textContent)).toBe(rougeAvant);
+  });
+
+  test('inventaire boutiquier : la ligne du nouveau produit porte la pastille « Nouveau »', () => {
+    ajouterTheNouveau();
+    rendreEcran((m) => <MonInventaire magasin={m} nav={navFictive} />);
+    const cartes = screen.getAllByText('Thé Exemple Nouveau');
+    const carteStock = cartes
+      .map((el) => el.closest('.carte'))
+      .find((c) => c?.textContent?.includes('Nouveau — pas encore en stock'));
+    expect(carteStock).toBeTruthy();
+  });
+
+  test('temps réel admin : la fiche boutique affiche « Nouveau — 0 » et la pastille', () => {
+    ajouterTheNouveau();
+    rendreEcran((m) => <BoutiquesAdmin magasin={m} />);
+    ouvrirFiche(0);
+    expect(screen.getByText('Thé Exemple Nouveau — 0')).toBeTruthy();
+    expect(screen.getAllByText('Nouveau — pas encore en stock').length).toBeGreaterThan(0);
+  });
+
+  test('tableau de bord admin : le KPI « Alertes rupture » ne compte pas le « Nouveau » en rupture', () => {
+    rendreEcran((m) => <AccueilAdmin magasin={m} />);
+    const nb = (re: RegExp) => Number(screen.getByText(re).textContent!.match(/^(\d+)/)![1]);
+    const survAvant = nb(/produit\(s\) à surveiller/);
+    const ruptAvant = nb(/en rupture de stock/);
+    cleanup();
+    ajouterTheNouveau();
+    rendreEcran((m) => <AccueilAdmin magasin={m} />);
+    expect(nb(/produit\(s\) à surveiller/)).toBe(survAvant + 1);
+    expect(nb(/en rupture de stock/)).toBe(ruptAvant);
+  });
+
+  test('donut « Santé du stock » : total = produits visibles, le « Nouveau » est à surveiller', () => {
+    rendreEcran((m) => <AccueilAdmin magasin={m} />);
+    const lire = () => {
+      const donut = screen.getByText('Santé du stock du réseau (EXEMPLE)').closest('.carte')!;
+      const label = donut.querySelector('svg')!.getAttribute('aria-label')!;
+      const m = label.match(/(\d+) stocks sur (\d+) en stock, (\d+) à surveiller, (\d+) en rupture/)!;
+      return { ok: Number(m[1]), total: Number(m[2]), surveiller: Number(m[3]), ruptures: Number(m[4]) };
+    };
+    const avant = lire();
+    // Total attendu = somme des produits visibles par boutique (plus 16 codé en dur).
+    const attendu = magasinCourant!.boutiques.reduce(
+      (s, b) => s + PRODUITS.filter((p) => estVisible(p, b.id)).length,
+      0,
+    );
+    expect(avant.total).toBe(attendu);
+    cleanup();
+    ajouterTheNouveau();
+    rendreEcran((m) => <AccueilAdmin magasin={m} />);
+    const apres = lire();
+    expect(apres.total).toBe(avant.total + 5); // visible par les 5 boutiques
+    expect(apres.surveiller).toBe(avant.surveiller + 1); // compté en alerte pour B104
+    expect(apres.ruptures).toBe(avant.ruptures); // jamais en rupture
+    // Le « OK » gagne 4 : les 4 autres boutiques n'ont pas de stock déclaré
+    // pour ce produit, le donut les compte en OK (comportement préexistant).
+    expect(apres.ok).toBe(avant.ok + 4);
+  });
+});
+
+describe('v0.5.0 : validations alignées et quantité recommandée par boutique', () => {
+  afterEach(() => {
+    localStorage.clear();
+    chargerCatalogue();
+  });
+
+  test('validation alignée : vente ≥ 1 000 F, achat < vente, nom ≥ 3 lettres', () => {
+    const base = {
+      nom: 'Huile Exemple 5 L', categorie: 'Huiles', formatLivraison: 'Bidon', formatVente: '',
+      prixVente: 9000, prixAchat: 7500, ventesSemaine: 3, boutiques: [] as string[],
+    };
+    expect(verifierNouveauProduit(base)).toBeNull();
+    // Vente < 1 000 F refusée (avant : 100 F suffisaient sur mobile).
+    expect(verifierNouveauProduit({ ...base, prixVente: 500 })).toMatch(/1 000/);
+    expect(verifierNouveauProduit({ ...base, prixVente: 999 })).toMatch(/1 000/);
+    expect(verifierNouveauProduit({ ...base, prixVente: 1000, prixAchat: 900 })).toBeNull();
+    // Achat égal à la vente refusé (avant : accepté sur mobile, 400 côté serveur).
+    expect(verifierNouveauProduit({ ...base, prixAchat: 9000 })).toMatch(/achat/i);
+    expect(verifierNouveauProduit({ ...base, prixAchat: 8999 })).toBeNull();
+    // Nom trop court refusé (2 lettres).
+    expect(verifierNouveauProduit({ ...base, nom: 'Th' })).toMatch(/nom/i);
+    expect(verifierNouveauProduit({ ...base, nom: 'Thé' })).toBeNull();
+  });
+
+  test('quantiteRecommandee : consommation propre à chaque boutique (plus celle de B104)', () => {
+    const riz = PRODUITS.find((p) => p.id === 'P01')!;
+    // Riz : 14 ventes / 14 j à B104, 16 à B109, 11 à B105 (EXEMPLE).
+    expect(quantiteRecommandee('B104', riz, 0)).toBe(7);
+    expect(quantiteRecommandee('B109', riz, 0)).toBe(8);
+    expect(quantiteRecommandee('B105', riz, 0)).toBe(6);
+    expect(quantiteRecommandee('B104', riz, 3)).toBe(4);
+    expect(quantiteRecommandee('B109', riz, 3)).toBe(5);
+    // Stock suffisant : rien à commander.
+    expect(quantiteRecommandee('B104', riz, 20)).toBe(0);
+  });
+});
+
+describe('v0.5.0 : confirmation après ajout, raccourci et filtre « Voir comme »', () => {
+  afterEach(() => {
+    localStorage.clear();
+    chargerCatalogue();
+  });
+
+  async function ajouterHuileB105() {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ statut: 'ok', message: 'ok' }), { status: 200 })));
+    fireEvent.click(screen.getByRole('button', { name: /Ajouter un produit/ }));
+    fireEvent.change(screen.getByLabelText('Nom du produit'), { target: { value: 'Huile Exemple 5 L' } });
+    fireEvent.change(screen.getByLabelText(/Prix de vente \(FCFA/), { target: { value: '9000' } });
+    fireEvent.change(screen.getByLabelText(/Prix d’achat \(admin seul\)/), { target: { value: '7500' } });
+    fireEvent.click(screen.getByLabelText('Seulement certaines boutiques'));
+    fireEvent.click(screen.getByLabelText(/Boutique Exemple #105/));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Ajouter au catalogue' }));
+    });
+  }
+
+  test('confirmation après ajout : boutiques concernées + bouton « Allouer le stock de départ »', async () => {
+    let alloue: string | null = null;
+    rendreEcran((m) => <PrixAdmin magasin={m} onAllouerStock={(id) => { alloue = id; }} />);
+    await ajouterHuileB105();
+    const carte = screen.getByText(/Huile Exemple 5 L ajouté au catalogue/).closest('.carte-ajout')!;
+    expect(within(carte).getByText(/Visible par : 1 boutique/)).toBeTruthy();
+    expect(within(carte).getByText('Boutique Exemple #105')).toBeTruthy();
+    expect(within(carte).getByText('Nouveau — pas encore en stock')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Allouer le stock de départ' }));
+    expect(alloue).toBe('B105');
+  });
+
+  test('filtre « Voir comme » : un produit réservé à B105 disparaît de la vue B104', async () => {
+    rendreEcran((m) => <PrixAdmin magasin={m} />);
+    await ajouterHuileB105();
+    const lignesProduit = () =>
+      screen.getAllByRole('button').filter((b) => b.className === 'entete-ligne-catalogue' && b.textContent?.includes('Huile Exemple 5 L'));
+    expect(lignesProduit()).toHaveLength(1); // vue « Toutes les boutiques »
+    fireEvent.click(screen.getByRole('button', { name: '#105' }));
+    expect(lignesProduit()).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: '#104' }));
+    expect(lignesProduit()).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Toutes les boutiques' }));
+    expect(lignesProduit()).toHaveLength(1);
+  });
+
+  test('raccourci « + Ajouter un produit » : le tableau de bord ouvre le formulaire d’ajout', () => {
+    let demande = false;
+    // La carte « À traiter aujourd’hui » n’existe que si onNaviguer est fourni.
+    rendreEcran((m) => <AccueilAdmin magasin={m} onNaviguer={() => {}} onAjouterProduit={() => { demande = true; }} />);
+    fireEvent.click(screen.getByRole('button', { name: '+ Ajouter un produit' }));
+    expect(demande).toBe(true);
+    cleanup();
+    // PrixAdmin avec ouvrirAjout : le formulaire est ouvert dès le montage.
+    rendreEcran((m) => <PrixAdmin magasin={m} ouvrirAjout />);
+    expect(screen.getByLabelText('Nom du produit')).toBeTruthy();
+  });
+});
+
+describe('v0.5.0 : graphiques « Ventes & stock » (vues A + E + D, défaut D)', () => {
+  afterEach(() => {
+    localStorage.clear();
+    chargerCatalogue();
+  });
+
+  test('vue par défaut D, vues A et E accessibles', () => {
+    rendreEcran((m) => <AccueilAdmin magasin={m} />);
+    expect(screen.getByText('Ventes & stock (EXEMPLE)')).toBeTruthy();
+    // Vue par défaut : D — une mini-carte par boutique, 5 produits urgents.
+    expect(screen.getByRole('button', { name: 'Stock par boutique' }).className).toMatch(/active/);
+    expect(document.querySelectorAll('.mini-carte-stock').length).toBe(5);
+    expect(screen.getAllByText(/Voir tout \(\d+ produits\)/).length).toBe(5);
+    // Vue A : ventes par boutique, bascule FCFA/unités, total réseau.
+    fireEvent.click(screen.getByRole('button', { name: 'Par boutique' }));
+    const section = screen.getByText('Ventes & stock (EXEMPLE)').closest('.graphiques-admin')!;
+    expect(within(section).getByText('Total réseau (toutes boutiques)')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'En FCFA' }).className).toMatch(/active/);
+    fireEvent.click(screen.getByRole('button', { name: 'En unités' }));
+    expect(screen.getByRole('button', { name: 'En unités' }).className).toMatch(/active/);
+    // Vue E : ventes par produit, détail par boutique au tap.
+    fireEvent.click(screen.getByRole('button', { name: 'Par produit' }));
+    expect(screen.getByText(/Unités vendues au détail sur 14 jours/)).toBeTruthy();
+    fireEvent.click(screen.getAllByText('Voir le détail par boutique')[0]);
+    expect(screen.getByText('Masquer le détail par boutique')).toBeTruthy();
   });
 });
