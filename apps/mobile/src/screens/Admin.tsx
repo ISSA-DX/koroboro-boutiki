@@ -23,17 +23,23 @@ import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   LISTE_PRIX,
+  MOYEN_DEFAUT_ESPECES,
   PRODUITS,
   REGLES,
   TOURNEE,
   jourISO,
   libellePromotion,
+  libelleStatutDemande,
   libelleStatutTransaction,
+  libelleTypeMoyenDefaut,
   libelleTypeTransaction,
+  moyenDefautDepuisSaisie,
   pastilleStock,
+  prixAvecPromotion,
+  promotionApplicable,
   validerPromotion,
 } from '../data/seed';
-import type { Boutique, Produit, Promotion, StatutCommande, TransactionRegistre, TypePromotion, Visite } from '../data/seed';
+import type { Boutique, MoyenDefaut, Produit, Promotion, SaisieBoutiquier, StatutCommande, TransactionRegistre, TypeMoyenDefaut, TypePromotion, Visite } from '../data/seed';
 import { fcfa } from '../lib/format';
 import { appelApi } from '../lib/api';
 import type { useMagasin } from '../lib/store';
@@ -1229,7 +1235,7 @@ export function CommandesAdmin({ magasin }: { magasin: Magasin }) {
           <div className="ligne"><span>Total</span><span className="total">{fcfa(c.total)}</span></div>
           <p className="etiquette">
             Paiement : {c.paiement === 'especes' ? 'Espèces à la livraison' : c.paiement === 'orange_money' ? 'Orange Money' : c.paiement === 'moov_money' ? 'Moov Money' : 'Wave'}
-            {' · '}Grossiste : {c.grossiste} · Livreur : {c.livreur}
+            {' · '}Grossiste : {c.grossiste} · Livreur : {c.livreur || 'Non assigné'}
           </p>
           {(c.statut === 'livree' || c.statut === 'en_route' || c.statut === 'confirmee') && (
             <p className="etiquette">Marge (EXEMPLE) : {fcfa(margeCommande(c))} (vente {fcfa(c.total)} − achat {fcfa(achatCommande(c))})</p>
@@ -1500,6 +1506,7 @@ export function PrixAdmin({
       <BandeauExemple />
       <AjoutProduitAdmin
         magasin={magasin}
+        admin={admin}
         ouvertInitial={ouvrirAjout}
         onOuvertInitialConsomme={onAjoutOuvert}
         onAllouerStock={onAllouerStock}
@@ -1610,6 +1617,10 @@ export function PrixAdmin({
         const enRupture = !p.enStock || admin.etat.rupture[p.id] === true;
         const modifie = Number.isFinite(venteNum) && (venteNum !== publie.vente || achatNum !== publie.achat);
         const estOuvert = ouvert === p.id;
+        // v0.9.1 (D44) : remise en vigueur sur le prix publié — pastille
+        // et prix barré sur la carte produit.
+        const promo = promotionApplicable(admin.etat.promotions, p.id, publie.vente);
+        const prixRemise = promo ? prixAvecPromotion(publie.vente, promo).prixFinal : publie.vente;
         return (
           <div className={`carte ligne-catalogue${estOuvert ? ' ouverte' : ''}`} key={p.id}>
             <button
@@ -1627,10 +1638,15 @@ export function PrixAdmin({
                   {p.ajouteParAdmin && <span className="pastille pastille-ok">Ajouté par l’admin</span>}
                   {enRupture && <span className="pastille pastille-rouge">Rupture</span>}
                   {modifie && <span className="pastille pastille-ambre">Brouillon modifié</span>}
+                  {promo && <span className="pastille pastille-ok">Promo {libellePromotion(promo)}</span>}
                 </span>
               </span>
               <span className="prix-ligne">
-                <strong>{fcfa(publie.vente)}</strong>
+                {promo ? (
+                  <strong><s>{fcfa(publie.vente)}</s> {fcfa(prixRemise)}</strong>
+                ) : (
+                  <strong>{fcfa(publie.vente)}</strong>
+                )}
                 <span className="etiquette">marge {fcfa(publie.vente - publie.achat)}</span>
               </span>
             </button>
@@ -1676,6 +1692,7 @@ export function PrixAdmin({
                 {edition === p.id ? (
                   <ModifierProduitAdmin
                     magasin={magasin}
+                    admin={admin}
                     produit={p}
                     onFini={(m) => {
                       setEdition(null);
@@ -2004,6 +2021,7 @@ export function BoutiquesAdmin({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [message, setMessage] = useState<string | null>(null);
+  const [creationOuverte, setCreationOuverte] = useState(false);
 
   function approuver(boutiqueId: string) {
     if (!magasin.enLigne) {
@@ -2083,6 +2101,8 @@ export function BoutiquesAdmin({
           )}
         </div>
 
+        <MoyenDefautFicheAdmin magasin={magasin} boutique={b} />
+
         <CarteBoutiqueAdmin boutique={b} magasin={magasin} admin={admin} commandes={commandes} ouvrirAllocationInitial={ouvrirAllocation ?? false} />
 
         <div className="carte">
@@ -2155,6 +2175,10 @@ export function BoutiquesAdmin({
       <p className="etiquette">Données EXEMPLE — aucune donnée réelle.</p>
       <RegleConfidentialite />
       {message && <div className="bandeau-info"><strong>{message}</strong></div>}
+      <button type="button" className="btn btn-primaire" onClick={() => setCreationOuverte(!creationOuverte)}>
+        {creationOuverte ? 'Fermer le formulaire' : 'Créer un compte boutiquier'}
+      </button>
+      {creationOuverte && <CreationBoutiquierAdmin magasin={magasin} />}
       <StockTempsReelAdmin
         magasin={magasin}
         infos={(b) => {
@@ -2181,6 +2205,252 @@ export function BoutiquesAdmin({
           </>
         )}
       />
+    </div>
+  );
+}
+
+/* --- Création d'un compte boutiquier (v0.9.1, D41) --------------------------
+   L'admin crée le compte : boutique + gérant + téléphone (connexion) +
+   quartier + repère, et choisit le moyen de paiement par défaut du
+   boutiquier — obligatoire, « Espèces » proposé par défaut. Le moyen
+   choisi est enregistré sous forme masquée uniquement (le numéro saisi
+   sert à construire le libellé masqué, puis il est jeté). La boutique
+   naît « en attente » : l'admin l'approuve ensuite, et le boutiquier se
+   connecte avec son numéro et le code 1234 (démo). */
+const TYPES_DEFAUT: { id: TypeMoyenDefaut; label: string }[] = [
+  { id: 'especes', label: 'Espèces' },
+  { id: 'orange_money', label: 'Orange Money' },
+  { id: 'moov_money', label: 'Moov Money' },
+  { id: 'wave', label: 'Wave' },
+  { id: 'carte_bancaire', label: 'Carte bancaire' },
+];
+
+const RESEAUX_CARTE = ['Visa', 'Mastercard', 'Autre carte'] as const;
+
+export function CreationBoutiquierAdmin({ magasin }: { magasin: Magasin }) {
+  const [nom, setNom] = useState('');
+  const [gerant, setGerant] = useState('');
+  const [telephone, setTelephone] = useState('');
+  const [quartier, setQuartier] = useState('');
+  const [adresse, setAdresse] = useState('');
+  const [rccm, setRccm] = useState('');
+  const [capacite, setCapacite] = useState('');
+  const [typeDefaut, setTypeDefaut] = useState<TypeMoyenDefaut>('especes');
+  const [referenceDefaut, setReferenceDefaut] = useState('');
+  const [reseauCarte, setReseauCarte] = useState<string>('Visa');
+  const [titulaireCarte, setTitulaireCarte] = useState('');
+  const [message, setMessage] = useState('');
+  const [erreur, setErreur] = useState('');
+
+  function reinitialiser() {
+    setNom('');
+    setGerant('');
+    setTelephone('');
+    setQuartier('');
+    setAdresse('');
+    setRccm('');
+    setCapacite('');
+    setTypeDefaut('especes');
+    setReferenceDefaut('');
+    setReseauCarte('Visa');
+    setTitulaireCarte('');
+  }
+
+  function creer() {
+    const { defaut, erreur: erreurDefaut } = moyenDefautDepuisSaisie(
+      typeDefaut,
+      referenceDefaut,
+      typeDefaut === 'carte_bancaire' ? reseauCarte : undefined,
+      typeDefaut === 'carte_bancaire' ? titulaireCarte : undefined,
+    );
+    if (erreurDefaut || !defaut) {
+      setErreur(erreurDefaut ?? 'Choisissez un moyen de paiement par défaut.');
+      setMessage('');
+      return;
+    }
+    const saisie: SaisieBoutiquier = {
+      nom,
+      gerant,
+      telephone,
+      quartier,
+      adresse,
+      rccm: rccm.trim() || undefined,
+      capacite: capacite.trim() || undefined,
+      moyenDefaut: defaut,
+    };
+    const { boutique, erreur: erreurCreation } = magasin.creerBoutiquier(saisie);
+    if (erreurCreation || !boutique) {
+      setErreur(erreurCreation ?? 'La création a échoué.');
+      setMessage('');
+      return;
+    }
+    setErreur('');
+    setMessage(
+      `Compte créé : ${boutique.nom} (${boutique.id}) — moyen de paiement par défaut « ${defaut.labelMasque} ». ` +
+        `Le boutiquier se connectera avec le téléphone ${telephone.replace(/\D/g, '').replace(/(\d{2})(?=\d)/g, '$1 ')} et le code 1234 (démo), une fois la boutique approuvée ci-dessous.`,
+    );
+    reinitialiser();
+  }
+
+  return (
+    <div className="carte">
+      <h3 style={{ marginTop: 0 }}>Créer un compte boutiquier</h3>
+      <p className="etiquette">
+        Le compte est créé « en attente » : approuvez la boutique ensuite pour que le boutiquier
+        puisse se connecter. Le moyen de paiement par défaut est obligatoire — il apparaîtra sur
+        les informations du boutiquier.
+      </p>
+      <label htmlFor="nouveau-nom">Nom de la boutique</label>
+      <input id="nouveau-nom" type="text" value={nom} onChange={(e) => setNom(e.target.value)} placeholder="Ex. Boutique Exemple #113" />
+      <label htmlFor="nouveau-gerant">Gérant(e)</label>
+      <input id="nouveau-gerant" type="text" value={gerant} onChange={(e) => setGerant(e.target.value)} placeholder="Ex. Awa Traoré" />
+      <label htmlFor="nouveau-telephone">Téléphone du compte (8 chiffres — sert de connexion)</label>
+      <input id="nouveau-telephone" type="tel" inputMode="numeric" value={telephone} onChange={(e) => setTelephone(e.target.value)} placeholder="Ex. 70 00 00 13" />
+      <label htmlFor="nouveau-quartier">Quartier</label>
+      <input id="nouveau-quartier" type="text" value={quartier} onChange={(e) => setQuartier(e.target.value)} placeholder="Ex. Kalaban Coura" />
+      <label htmlFor="nouveau-adresse">Repère pour trouver la boutique</label>
+      <input id="nouveau-adresse" type="text" value={adresse} onChange={(e) => setAdresse(e.target.value)} placeholder="Ex. Près du marché" />
+      <label htmlFor="nouveau-rccm">RCCM (facultatif)</label>
+      <input id="nouveau-rccm" type="text" value={rccm} onChange={(e) => setRccm(e.target.value)} placeholder="Ex. RCCM-2026-113" />
+      <label htmlFor="nouveau-capacite">Capacité (facultatif)</label>
+      <input id="nouveau-capacite" type="text" value={capacite} onChange={(e) => setCapacite(e.target.value)} placeholder="Ex. 18 m² · Stock sec" />
+
+      <h3>Moyen de paiement par défaut</h3>
+      <div className="chips" role="tablist" aria-label="Moyen de paiement par défaut">
+        {TYPES_DEFAUT.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            className={`chip ${typeDefaut === t.id ? 'actif' : ''}`}
+            onClick={() => {
+              setTypeDefaut(t.id);
+              setReferenceDefaut('');
+              setErreur('');
+              setMessage('');
+            }}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {typeDefaut === 'especes' && (
+        <p className="etiquette">Espèces : aucun compte à saisir — le boutiquier pourra changer son moyen par défaut plus tard.</p>
+      )}
+      {typeDefaut !== 'especes' && typeDefaut !== 'carte_bancaire' && (
+        <>
+          <label htmlFor="nouveau-reference">Numéro {libelleTypeMoyenDefaut(typeDefaut)} (8 chiffres)</label>
+          <input
+            id="nouveau-reference"
+            type="tel"
+            inputMode="numeric"
+            value={referenceDefaut}
+            onChange={(e) => setReferenceDefaut(e.target.value)}
+            placeholder="Ex. 70 00 00 13"
+          />
+          <p className="etiquette">Seuls les 2 derniers chiffres seront conservés, sous la forme « +223 ••• •• 13 ».</p>
+        </>
+      )}
+      {typeDefaut === 'carte_bancaire' && (
+        <>
+          <label htmlFor="nouveau-reference">4 derniers chiffres de la carte</label>
+          <input
+            id="nouveau-reference"
+            type="text"
+            inputMode="numeric"
+            value={referenceDefaut}
+            onChange={(e) => setReferenceDefaut(e.target.value)}
+            placeholder="Ex. 4242"
+            autoComplete="off"
+          />
+          <label>Réseau de la carte</label>
+          <div className="chips" role="tablist" aria-label="Réseau de la carte">
+            {RESEAUX_CARTE.map((r) => (
+              <button key={r} type="button" className={`chip ${reseauCarte === r ? 'actif' : ''}`} onClick={() => setReseauCarte(r)}>
+                {r}
+              </button>
+            ))}
+          </div>
+          <label htmlFor="nouveau-titulaire">Nom sur la carte (facultatif)</label>
+          <input id="nouveau-titulaire" type="text" value={titulaireCarte} onChange={(e) => setTitulaireCarte(e.target.value)} placeholder="Ex. Gérant Exemple" />
+          <p className="etiquette">
+            Seuls les 4 derniers chiffres sont conservés. Aucun numéro complet, aucun PIN, aucun CVV ne doit être saisi.
+          </p>
+        </>
+      )}
+      {erreur && (
+        <div className="bandeau-exemple" role="alert">{erreur}</div>
+      )}
+      {message && <div className="bandeau-info">{message}</div>}
+      <button type="button" className="btn btn-primaire" onClick={creer}>
+        Créer le compte boutiquier
+      </button>
+    </div>
+  );
+}
+
+/* --- Moyen de paiement par défaut sur la fiche boutique (v0.9.1, D41) ------
+   L'admin voit le défaut du boutiquier et peut le changer directement
+   (parmi les moyens enregistrés de la boutique, ou « Espèces »). */
+export function MoyenDefautFicheAdmin({ magasin, boutique }: { magasin: Magasin; boutique: Boutique }) {
+  const moyens = (magasin.etat.moyensEnregistres[boutique.id] ?? []).filter((m) => m.actif);
+  const defaut = boutique.moyenPaiementDefaut;
+  const [message, setMessage] = useState('');
+  const [erreur, setErreur] = useState('');
+
+  function changer(choix: MoyenDefaut) {
+    const erreurChangement = magasin.definirMoyenDefaut(boutique.id, choix, true);
+    if (erreurChangement) {
+      setErreur(erreurChangement);
+      setMessage('');
+      return;
+    }
+    setErreur('');
+    setMessage(`Moyen de paiement par défaut de ${boutique.nom} : ${choix.labelMasque}.`);
+  }
+
+  return (
+    <div className="carte">
+      <h3 style={{ marginTop: 0 }}>Moyen de paiement par défaut</h3>
+      <p className="etiquette">
+        Choisi à la création du compte — il apparaît sur les informations du boutiquier.
+        Changez-le ici directement, ou traitez sa demande dans « Paiements &amp; registre ».
+      </p>
+      <div className="ligne"><span>Moyen actuel</span><strong>{defaut.labelMasque}</strong></div>
+      <div className="chips" role="tablist" aria-label="Changer le moyen de paiement par défaut">
+        <button
+          type="button"
+          className={`chip ${defaut.type === 'especes' ? 'actif' : ''}`}
+          onClick={() => changer({ ...MOYEN_DEFAUT_ESPECES })}
+        >
+          Espèces
+        </button>
+        {moyens.map((m) => (
+          <button
+            key={m.id}
+            type="button"
+            className={`chip ${defaut.moyenId === m.id ? 'actif' : ''}`}
+            onClick={() =>
+              changer({
+                type: m.type as TypeMoyenDefaut,
+                labelMasque: m.labelMasque,
+                derniersChiffres: m.derniersChiffres,
+                moyenId: m.id,
+                ...(m.reseau ? { reseau: m.reseau } : {}),
+                ...(m.titulaire ? { titulaire: m.titulaire } : {}),
+              })
+            }
+          >
+            {m.labelMasque}
+          </button>
+        ))}
+      </div>
+      {moyens.length === 0 && (
+        <p className="etiquette">Aucun moyen enregistré pour cette boutique — seul « Espèces » est disponible.</p>
+      )}
+      {erreur && (
+        <div className="bandeau-exemple" role="alert">{erreur}</div>
+      )}
+      {message && <div className="bandeau-info">{message}</div>}
     </div>
   );
 }
@@ -2585,7 +2855,7 @@ export function MenuAdmin({
 }
 
 /* --- Promotions (v0.9.0, A14) -------------------------------------------------
-   L'admin crée une promotion : un produit, une remise en % (1–90 %) ou en
+   L'admin crée une promotion : un produit, une remise en % (1–99 %) ou en
    montant fixe, une période de validité. Elle s'applique dans le catalogue,
    le panier et la confirmation du boutiquier, et le serveur la recalcule
    à la création de la commande (source de vérité).
@@ -2712,7 +2982,7 @@ export function PromotionsAdmin({ magasin }: { magasin: Magasin }) {
             </button>
           ))}
         </div>
-        <label htmlFor="promo-valeur">{type === 'pourcentage' ? 'Remise en % (1–90)' : 'Remise fixe en FCFA (au moins 100, inférieure au prix)'}</label>
+        <label htmlFor="promo-valeur">{type === 'pourcentage' ? 'Remise en % (1–99)' : 'Remise fixe en FCFA (1 FCFA au moins, inférieure au prix)'}</label>
         <input
           id="promo-valeur"
           type="number"
@@ -2779,6 +3049,36 @@ export function PaiementsAdmin({ magasin }: { magasin: Magasin }) {
   const [detailReference, setDetailReference] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [erreur, setErreur] = useState('');
+  const [motifRefus, setMotifRefus] = useState('');
+  const [demandeRefusId, setDemandeRefusId] = useState<string | null>(null);
+  const [messageDemandes, setMessageDemandes] = useState('');
+  const [erreurDemandes, setErreurDemandes] = useState('');
+
+  const demandes = magasin.etat.demandesChangementMoyen;
+  const demandesEnAttente = demandes.filter((d) => d.statut === 'en_attente');
+  const demandesTraitees = demandes.filter((d) => d.statut !== 'en_attente');
+
+  function traiterDemande(demandeId: string, decision: 'appliquer' | 'refuser') {
+    const erreurTraitement = magasin.traiterDemandeChangementMoyen(
+      demandeId,
+      decision,
+      decision === 'refuser' ? motifRefus : undefined,
+    );
+    if (erreurTraitement) {
+      setErreurDemandes(erreurTraitement);
+      setMessageDemandes('');
+      return;
+    }
+    const demande = demandes.find((d) => d.id === demandeId);
+    setErreurDemandes('');
+    setMessageDemandes(
+      decision === 'appliquer'
+        ? `Demande appliquée : le moyen par défaut de ${demande?.boutiqueId ?? ''} est maintenant « ${demande?.labelMasque ?? ''} ».`
+        : `Demande refusée (${demande?.labelMasque ?? ''}) — le boutiquier verra le motif.`,
+    );
+    setMotifRefus('');
+    setDemandeRefusId(null);
+  }
 
   const moyensParBoutique = magasin.etat.moyensEnregistres;
   const registre = magasin.etat.registreTransactions;
@@ -2875,18 +3175,98 @@ export function PaiementsAdmin({ magasin }: { magasin: Magasin }) {
           const boutique = magasin.boutiques.find((b) => b.id === boutiqueId);
           const actifs = moyens.filter((m) => m.actif);
           if (actifs.length === 0) return null;
+          const defaut = boutique?.moyenPaiementDefaut;
           return (
             <div key={boutiqueId} style={{ padding: '8px 0', borderBottom: '1px solid #d9d9d9' }}>
-              <p style={{ margin: '0 0 6px' }}><strong>{boutique?.nom ?? boutiqueId}</strong></p>
+              <p style={{ margin: '0 0 6px' }}>
+                <strong>{boutique?.nom ?? boutiqueId}</strong>
+                {defaut && (
+                  <span className="etiquette"> — Par défaut : {defaut.labelMasque}</span>
+                )}
+              </p>
               {actifs.map((m) => (
                 <div className="ligne" key={m.id}>
                   <span>{m.labelMasque}{m.reseau ? ` · ${m.reseau}` : ''}{m.titulaire ? ` · ${m.titulaire}` : ''}</span>
-                  <span className="etiquette">Enregistré le {m.creeLe}</span>
+                  <span className="etiquette">
+                    {defaut?.moyenId === m.id ? 'Par défaut · ' : ''}Enregistré le {m.creeLe}
+                  </span>
                 </div>
               ))}
             </div>
           );
         })}
+      </div>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Demandes de changement de moyen de paiement ({demandesEnAttente.length} en attente)</h3>
+        <p className="etiquette">
+          Un boutiquier peut demander à l’admin de changer son moyen de paiement par défaut.
+          Appliquez la demande pour changer le défaut de sa boutique, ou refusez-la avec un motif
+          que le boutiquier verra.
+        </p>
+        {erreurDemandes && (
+          <div className="bandeau-exemple" role="alert">{erreurDemandes}</div>
+        )}
+        {messageDemandes && <div className="bandeau-info">{messageDemandes}</div>}
+        {demandesEnAttente.length === 0 && <p>Aucune demande en attente.</p>}
+        {demandesEnAttente.map((d) => {
+          const boutique = magasin.boutiques.find((b) => b.id === d.boutiqueId);
+          return (
+            <div key={d.id} style={{ padding: '8px 0', borderBottom: '1px solid #d9d9d9' }}>
+              <div className="ligne">
+                <span><strong>{boutique?.nom ?? d.boutiqueId}</strong> → {d.labelMasque}</span>
+                <span className="etiquette">Demandé le {d.creeLe}</span>
+              </div>
+              <p className="etiquette">
+                Moyen actuel : {boutique?.moyenPaiementDefaut.labelMasque ?? '—'} · Nouveau moyen demandé : {d.labelMasque}
+                {d.reseau ? ` · ${d.reseau}` : ''}
+              </p>
+              <button type="button" className="btn btn-primaire btn-petit" onClick={() => traiterDemande(d.id, 'appliquer')}>
+                Appliquer
+              </button>{' '}
+              {demandeRefusId === d.id ? (
+                <>
+                  <label htmlFor={`motif-refus-${d.id}`}>Motif du refus</label>
+                  <input
+                    id={`motif-refus-${d.id}`}
+                    type="text"
+                    value={motifRefus}
+                    onChange={(e) => setMotifRefus(e.target.value)}
+                    placeholder="Ex. Compte non vérifié — envoyez un justificatif"
+                  />
+                  <button type="button" className="btn btn-primaire btn-petit" onClick={() => traiterDemande(d.id, 'refuser')}>
+                    Confirmer le refus
+                  </button>{' '}
+                  <button type="button" className="btn btn-secondaire btn-petit" onClick={() => { setDemandeRefusId(null); setMotifRefus(''); }}>
+                    Annuler
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="btn btn-secondaire btn-petit" onClick={() => setDemandeRefusId(d.id)}>
+                  Refuser
+                </button>
+              )}
+            </div>
+          );
+        })}
+        {demandesTraitees.length > 0 && (
+          <>
+            <h3 style={{ marginTop: 16 }}>Demandes traitées</h3>
+            {demandesTraitees.map((d) => {
+              const boutique = magasin.boutiques.find((b) => b.id === d.boutiqueId);
+              return (
+                <div className="ligne" key={d.id}>
+                  <span>{boutique?.nom ?? d.boutiqueId} → {d.labelMasque}</span>
+                  <span className="etiquette">
+                    {libelleStatutDemande(d.statut)}
+                    {d.traiteLe ? ` le ${d.traiteLe}` : ''}
+                    {d.statut === 'refusee' && d.motifRefus ? ` — ${d.motifRefus}` : ''}
+                  </span>
+                </div>
+              );
+            })}
+          </>
+        )}
       </div>
 
       <div className="carte">

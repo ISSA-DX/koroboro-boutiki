@@ -16,14 +16,16 @@
 
 import { useState } from 'react';
 import {
+  MOYEN_DEFAUT_ESPECES,
   detecterReseauCarte,
+  libelleStatutDemande,
   libelleTypeMoyenEnregistre,
   luhnValide,
   masquerCarte,
   masquerTelephone,
   normaliserTelephone,
 } from '../data/seed';
-import type { TypeMoyenEnregistre } from '../data/seed';
+import type { MoyenDefaut, TypeMoyenDefaut, TypeMoyenEnregistre } from '../data/seed';
 import type { useMagasin } from '../lib/store';
 import { BandeauExemple, BarreSynchro } from '../components/ui';
 import type { NavigationBoutiquier } from './Boutiquier';
@@ -51,7 +53,12 @@ export function expirationValide(saisie: string): boolean {
 
 export function MoyensPaiementBoutiquier({ magasin, nav }: { magasin: Magasin; nav: NavigationBoutiquier }) {
   const boutiqueId = magasin.etat.boutiqueId;
+  const boutique = magasin.boutiques.find((b) => b.id === boutiqueId);
+  const defaut = boutique?.moyenPaiementDefaut ?? { ...MOYEN_DEFAUT_ESPECES };
   const moyens = (magasin.etat.moyensEnregistres[boutiqueId] ?? []).filter((x) => x.actif);
+  const demandes = magasin.etat.demandesChangementMoyen.filter((d) => d.boutiqueId === boutiqueId);
+  const demandeEnAttente = demandes.find((d) => d.statut === 'en_attente');
+  const derniereDemandeTraitee = demandes.find((d) => d.statut !== 'en_attente');
 
   // --- Compte mobile money --------------------------------------------------
   const [operateur, setOperateur] = useState<TypeMoyenEnregistre>('orange_money');
@@ -65,6 +72,54 @@ export function MoyensPaiementBoutiquier({ magasin, nav }: { magasin: Magasin; n
   const [titulaire, setTitulaire] = useState('');
   const [messageCarte, setMessageCarte] = useState('');
   const [erreurCarte, setErreurCarte] = useState('');
+
+  // --- Moyen par défaut (v0.9.1, D41) ---------------------------------------
+  const [messageDefaut, setMessageDefaut] = useState('');
+  const [erreurDefaut, setErreurDefaut] = useState('');
+  const [choixDemande, setChoixDemande] = useState<string>('especes');
+  const [messageDemande, setMessageDemande] = useState('');
+  const [erreurDemande, setErreurDemande] = useState('');
+
+  function definirDefaut(defautChoisi: MoyenDefaut) {
+    const erreur = magasin.definirMoyenDefaut(boutiqueId, defautChoisi);
+    if (erreur) {
+      setErreurDefaut(erreur);
+      setMessageDefaut('');
+      return;
+    }
+    setErreurDefaut('');
+    setMessageDefaut(`Moyen de paiement par défaut : ${defautChoisi.labelMasque}.`);
+  }
+
+  function envoyerDemande() {
+    let defautDemande: MoyenDefaut;
+    if (choixDemande === 'especes') {
+      defautDemande = { ...MOYEN_DEFAUT_ESPECES };
+    } else {
+      const moyen = moyens.find((m) => m.id === choixDemande);
+      if (!moyen) {
+        setErreurDemande('Choisissez un moyen de paiement.');
+        setMessageDemande('');
+        return;
+      }
+      defautDemande = {
+        type: moyen.type as TypeMoyenDefaut,
+        labelMasque: moyen.labelMasque,
+        derniersChiffres: moyen.derniersChiffres,
+        moyenId: moyen.id,
+        ...(moyen.reseau ? { reseau: moyen.reseau } : {}),
+        ...(moyen.titulaire ? { titulaire: moyen.titulaire } : {}),
+      };
+    }
+    const erreur = magasin.demanderChangementMoyen(boutiqueId, defautDemande);
+    if (erreur) {
+      setErreurDemande(erreur);
+      setMessageDemande('');
+      return;
+    }
+    setErreurDemande('');
+    setMessageDemande(`Demande envoyée à l’admin : passer au moyen par défaut « ${defautDemande.labelMasque} ».`);
+  }
 
   function enregistrerCompte() {
     const local = normaliserTelephone(numeroCompte);
@@ -153,28 +208,112 @@ export function MoyensPaiementBoutiquier({ magasin, nav }: { magasin: Magasin; n
       </div>
 
       <h2>Mes comptes enregistrés</h2>
+      <p className="etiquette">
+        Moyen de paiement par défaut : <strong>{defaut.labelMasque}</strong> — c’est celui qui sera
+        proposé en premier pour vos règlements. Changez-le ci-dessous, ou demandez le changement à l’admin.
+      </p>
+      {erreurDefaut && (
+        <div className="bandeau-exemple" role="alert">{erreurDefaut}</div>
+      )}
+      {messageDefaut && <div className="bandeau-info">{messageDefaut}</div>}
       {moyens.length === 0 ? (
         <p>Aucun moyen de paiement enregistré pour le moment.</p>
       ) : (
         <ul className="liste-simple">
-          {moyens.map((m) => (
-            <li key={m.id}>
-              <div className="ligne">
-                <span>
-                  <strong>{m.labelMasque}</strong>
-                  {m.reseau ? ` · ${m.reseau}` : ''}
-                  {m.titulaire ? ` · ${m.titulaire}` : ''}
-                </span>
-                <span className="pastille pastille-ok">Actif</span>
-              </div>
-              <p className="etiquette">Enregistré le {m.creeLe} · Seul cet affichage masqué est conservé.</p>
-              <button type="button" className="btn btn-secondaire btn-petit" onClick={() => magasin.supprimerMoyen(m.id)}>
-                Retirer ce moyen
-              </button>
-            </li>
-          ))}
+          {moyens.map((m) => {
+            const estDefaut = defaut.moyenId === m.id;
+            return (
+              <li key={m.id}>
+                <div className="ligne">
+                  <span>
+                    <strong>{m.labelMasque}</strong>
+                    {m.reseau ? ` · ${m.reseau}` : ''}
+                    {m.titulaire ? ` · ${m.titulaire}` : ''}
+                  </span>
+                  {estDefaut ? (
+                    <span className="pastille pastille-ok">Par défaut</span>
+                  ) : (
+                    <span className="pastille pastille-ok">Actif</span>
+                  )}
+                </div>
+                <p className="etiquette">Enregistré le {m.creeLe} · Seul cet affichage masqué est conservé.</p>
+                {!estDefaut && (
+                  <button
+                    type="button"
+                    className="btn btn-secondaire btn-petit"
+                    onClick={() =>
+                      definirDefaut({
+                        type: m.type as TypeMoyenDefaut,
+                        labelMasque: m.labelMasque,
+                        derniersChiffres: m.derniersChiffres,
+                        moyenId: m.id,
+                        ...(m.reseau ? { reseau: m.reseau } : {}),
+                        ...(m.titulaire ? { titulaire: m.titulaire } : {}),
+                      })
+                    }
+                  >
+                    Définir par défaut
+                  </button>
+                )}{' '}
+                <button type="button" className="btn btn-secondaire btn-petit" onClick={() => magasin.supprimerMoyen(m.id)}>
+                  Retirer ce moyen
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
+
+      <h2>Demander le changement à l’admin</h2>
+      <div className="carte">
+        <p className="etiquette">
+          Vous pouvez aussi demander à l’admin de changer votre moyen par défaut — par exemple si
+          vous ne pouvez pas le changer vous-même. L’admin appliquera ou refusera votre demande,
+          et vous verrez sa réponse ici.
+        </p>
+        {erreurDemande && (
+          <div className="bandeau-exemple" role="alert">{erreurDemande}</div>
+        )}
+        {messageDemande && <div className="bandeau-info">{messageDemande}</div>}
+        {demandeEnAttente ? (
+          <p>
+            <strong>Demande en attente :</strong> passer au moyen « {demandeEnAttente.labelMasque} »
+            (envoyée le {demandeEnAttente.creeLe}) — {libelleStatutDemande(demandeEnAttente.statut)}.
+          </p>
+        ) : (
+          <>
+            <label htmlFor="choix-demande">Nouveau moyen par défaut souhaité</label>
+            <select
+              id="choix-demande"
+              value={choixDemande}
+              onChange={(e) => {
+                setChoixDemande(e.target.value);
+                setErreurDemande('');
+                setMessageDemande('');
+              }}
+            >
+              <option value="especes">Espèces</option>
+              {moyens.map((m) => (
+                <option key={m.id} value={m.id}>{m.labelMasque}</option>
+              ))}
+            </select>
+            <button type="button" className="btn btn-primaire" onClick={envoyerDemande}>
+              Envoyer la demande à l’admin
+            </button>
+          </>
+        )}
+        {derniereDemandeTraitee && (
+          <p className="etiquette" style={{ marginTop: 8 }}>
+            Dernière demande traitée : « {derniereDemandeTraitee.labelMasque} » —{' '}
+            {libelleStatutDemande(derniereDemandeTraitee.statut)}
+            {derniereDemandeTraitee.traiteLe ? ` le ${derniereDemandeTraitee.traiteLe}` : ''}
+            {derniereDemandeTraitee.statut === 'refusee' && derniereDemandeTraitee.motifRefus
+              ? ` — motif : ${derniereDemandeTraitee.motifRefus}`
+              : ''}
+            .
+          </p>
+        )}
+      </div>
 
       <h2>Ajouter un compte mobile money</h2>
       <div className="carte">
