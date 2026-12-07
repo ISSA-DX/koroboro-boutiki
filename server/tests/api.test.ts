@@ -1280,7 +1280,7 @@ test('v0.9.0 — promotions : création admin, validation 400/404/409, boutiquie
   const pct = await api('/api/promotions', {
     methode: 'POST',
     entetes: { Authorization: `Bearer ${tokenAdmin}` },
-    corps: { ...base, type: 'POURCENTAGE', valeur: 95 },
+    corps: { ...base, type: 'POURCENTAGE', valeur: 100 },
   });
   assert.equal(pct.statut, 400);
   // Montant fixe >= prix -> 400.
@@ -1363,6 +1363,145 @@ test('v0.9.0 — désactivation d’une promotion : la commande suivante est au 
   assert.equal(r.statut, 201);
   assert.equal((r.json as Record<string, unknown>).total, 22500);
   assert.equal((r.json as Record<string, unknown>).remise, 0);
+});
+
+// --- v0.9.1 : remise sur la fiche produit (D44) ----------------------------------
+
+test('v0.9.1 — promotions : nouvelles bornes (% 1–99, fixe 1 FCFA au moins)', async () => {
+  const base = { produitId: 'P01', debut: '2026-01-01', fin: '2030-12-31' };
+  // 99 % accepté, 100 % refusé.
+  const pct99 = await api('/api/promotions', {
+    methode: 'POST',
+    entetes: { Authorization: `Bearer ${tokenAdmin}` },
+    corps: { ...base, type: 'POURCENTAGE', valeur: 99 },
+  });
+  assert.equal(pct99.statut, 201);
+  // Fixe 1 FCFA accepté, 0 refusé.
+  const fixe1 = await api('/api/promotions', {
+    methode: 'POST',
+    entetes: { Authorization: `Bearer ${tokenAdmin}` },
+    corps: { ...base, type: 'MONTANT_FIXE', valeur: 1 },
+  });
+  assert.equal(fixe1.statut, 201);
+  const fixe0 = await api('/api/promotions', {
+    methode: 'POST',
+    entetes: { Authorization: `Bearer ${tokenAdmin}` },
+    corps: { ...base, type: 'MONTANT_FIXE', valeur: 0 },
+  });
+  assert.equal(fixe0.statut, 400);
+  const pct100 = await api('/api/promotions', {
+    methode: 'POST',
+    entetes: { Authorization: `Bearer ${tokenAdmin}` },
+    corps: { ...base, type: 'POURCENTAGE', valeur: 100 },
+  });
+  assert.equal(pct100.statut, 400);
+  // Nettoyage : on désactive les deux promotions créées (ne pas fausser
+  // les tests suivants qui commandent P01).
+  for (const creee of [pct99, fixe1]) {
+    const id = (creee.json as Record<string, unknown>).id as string;
+    const patch = await api(`/api/promotions/${id}`, {
+      methode: 'PATCH',
+      entetes: { Authorization: `Bearer ${tokenAdmin}` },
+      corps: { actif: false },
+    });
+    assert.equal(patch.statut, 200);
+  }
+});
+
+test('v0.9.1 — synchro produit avec remise : produit + promotion créés ensemble, sans doublon', async () => {
+  const action = {
+    idempotenceKey: 'SYNC-PROD-REMISE-1',
+    type: 'produit',
+    payload: {
+      produitId: 'P97',
+      nom: 'Produit test remise',
+      categorie: 'Test',
+      formatLivraison: 'Pièce',
+      formatVente: 'Pièce',
+      prixVente: 5000,
+      prixAchat: 4000,
+      ventesSemaine: 2,
+      boutiques: [],
+      promotion: { id: 'PR-TEST-SYNC-1', type: 'POURCENTAGE', valeur: 10, debut: '2026-01-01', fin: '2030-12-31' },
+    },
+  };
+  const r = await api('/api/sync', { methode: 'POST', entetes: ENTETE_ADMIN, corps: action });
+  assert.equal(r.statut, 200);
+  assert.equal((r.json as Record<string, unknown>).statut, 'ok');
+  assert.ok(await prisma.produit.findUnique({ where: { id: 'P97' } }));
+  const promo = await prisma.promotion.findUnique({ where: { id: 'PR-TEST-SYNC-1' } });
+  assert.ok(promo, 'promotion de la fiche absente');
+  assert.equal(promo.produitId, 'P97');
+  assert.equal(promo.valeur, 10);
+  assert.equal(promo.actif, true);
+  // Renvoi de la même clé : pas de doublon (ni produit, ni promotion).
+  const r2 = await api('/api/sync', { methode: 'POST', entetes: ENTETE_ADMIN, corps: action });
+  assert.equal(r2.statut, 200);
+  assert.equal((r2.json as Record<string, unknown>).dejaExistante, true);
+  assert.equal(await prisma.promotion.count({ where: { id: 'PR-TEST-SYNC-1' } }), 1);
+});
+
+test('v0.9.1 — synchro produit_modif avec remise : remplacement puis suppression', async () => {
+  // Remplacement : nouvelle remise fixe 500, ancienne désactivée.
+  const remplacer = {
+    idempotenceKey: 'SYNC-PROD-REMISE-2',
+    type: 'produit_modif',
+    payload: {
+      produitId: 'P97',
+      nom: 'Produit test remise',
+      promotionAction: {
+        mode: 'creer',
+        promotion: { id: 'PR-TEST-SYNC-2', type: 'MONTANT_FIXE', valeur: 500, debut: '2026-01-01', fin: '2030-12-31' },
+        desactiverId: 'PR-TEST-SYNC-1',
+      },
+    },
+  };
+  const r = await api('/api/sync', { methode: 'POST', entetes: ENTETE_ADMIN, corps: remplacer });
+  assert.equal(r.statut, 200);
+  assert.equal((r.json as Record<string, unknown>).statut, 'ok');
+  assert.equal((await prisma.promotion.findUnique({ where: { id: 'PR-TEST-SYNC-1' } }))?.actif, false);
+  const nouvelle = await prisma.promotion.findUnique({ where: { id: 'PR-TEST-SYNC-2' } });
+  assert.ok(nouvelle?.actif);
+  assert.equal(nouvelle?.valeur, 500);
+  assert.equal(nouvelle?.produitId, 'P97');
+  // Suppression : désactivation de la remise en vigueur.
+  const supprimer = {
+    idempotenceKey: 'SYNC-PROD-REMISE-3',
+    type: 'produit_modif',
+    payload: {
+      produitId: 'P97',
+      nom: 'Produit test remise',
+      promotionAction: { mode: 'desactiver', promotionId: 'PR-TEST-SYNC-2' },
+    },
+  };
+  const r2 = await api('/api/sync', { methode: 'POST', entetes: ENTETE_ADMIN, corps: supprimer });
+  assert.equal(r2.statut, 200);
+  assert.equal((await prisma.promotion.findUnique({ where: { id: 'PR-TEST-SYNC-2' } }))?.actif, false);
+});
+
+test('v0.9.1 — synchro produit avec remise invalide : produit créé, promotion refusée en note', async () => {
+  const action = {
+    idempotenceKey: 'SYNC-PROD-REMISE-4',
+    type: 'produit',
+    payload: {
+      produitId: 'P96',
+      nom: 'Produit test remise invalide',
+      categorie: 'Test',
+      formatLivraison: 'Pièce',
+      formatVente: 'Pièce',
+      prixVente: 5000,
+      prixAchat: 4000,
+      ventesSemaine: 1,
+      boutiques: [],
+      promotion: { id: 'PR-TEST-SYNC-3', type: 'POURCENTAGE', valeur: 100, debut: '2026-01-01', fin: '2030-12-31' },
+    },
+  };
+  const r = await api('/api/sync', { methode: 'POST', entetes: ENTETE_ADMIN, corps: action });
+  assert.equal(r.statut, 200);
+  assert.equal((r.json as Record<string, unknown>).statut, 'ok');
+  assert.ok(await prisma.produit.findUnique({ where: { id: 'P96' } }));
+  assert.equal(await prisma.promotion.count({ where: { id: 'PR-TEST-SYNC-3' } }), 0);
+  assert.match(String((r.json as Record<string, unknown>).message), /promotion a été refusée/);
 });
 
 // --- v0.9.0 : moyens de paiement enregistrés (masqués, jamais de données brutes) --
