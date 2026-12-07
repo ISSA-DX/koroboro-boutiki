@@ -69,6 +69,135 @@ export function CarteProduit(props: { produit: Produit; afficherPrixAchat?: bool
   );
 }
 
+/** Bottom sheet v0.7.0 (design v2 « Comptoir ») : voile + feuille + poignée.
+ *  Rendue seulement quand `ouvert` est vrai. `titre` s'affiche en haut de
+ *  la feuille ; `onConfirmer` est l'action validée (bouton rouge),
+ *  `onAnnuler` ferme sans rien faire. Le voile ferme aussi (tap en dehors).
+ *  Premier usage : confirmation de déconnexion (App.tsx) — le texte du
+ *  bouton de confirmation reste « Oui, se déconnecter ». */
+export function Feuille(props: {
+  ouvert: boolean;
+  titre: string;
+  message?: string;
+  libelleConfirmer: string;
+  onConfirmer: () => void;
+  onAnnuler: () => void;
+}) {
+  const { ouvert, titre, message, libelleConfirmer, onConfirmer, onAnnuler } = props;
+  if (!ouvert) return null;
+  return (
+    <>
+      <div className="voile" aria-hidden="true" onClick={onAnnuler} />
+      <div className="feuille ouverte" role="dialog" aria-modal="true" aria-label={titre}>
+        <div className="feuille-poignee" aria-hidden="true" />
+        <h2 style={{ marginTop: 0 }}>{titre}</h2>
+        {message ? <p>{message}</p> : null}
+        <div className="pile-actions">
+          <button type="button" className="btn btn-danger" onClick={onConfirmer}>
+            {libelleConfirmer}
+          </button>
+          <button type="button" className="btn btn-secondaire" onClick={onAnnuler}>
+            Annuler
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** Compteur +/− réutilisable (design v2 « Comptoir », §6.1) : deux boutons
+ *  carrés 56 dp + valeur 30 px au centre. Utilisé partout où l'on saisit
+ *  une quantité — panier, vente, réception, comptage, ajustement, stock.
+ *  `libelle` sert aux libellés accessibles (« Diminuer … / Augmenter … »).
+ *  La logique (bornes, ce qui se passe à 0) reste celle de l'appelant. */
+export function Compteur(props: {
+  valeur: number;
+  min?: number;
+  max?: number;
+  onChanger: (valeur: number) => void;
+  libelle: string;
+  disabled?: boolean;
+}) {
+  const { valeur, min = 0, max = 99, onChanger, libelle, disabled } = props;
+  return (
+    <div className="compteur">
+      <button
+        type="button"
+        className="compteur-btn"
+        disabled={disabled || valeur <= min}
+        onClick={() => onChanger(Math.max(min, valeur - 1))}
+        aria-label={`Diminuer ${libelle}`}
+      >
+        −
+      </button>
+      <span className="compteur-valeur" aria-label={`Quantité : ${libelle}`} aria-live="polite">
+        {valeur}
+      </span>
+      <button
+        type="button"
+        className="compteur-btn"
+        disabled={disabled || valeur >= max}
+        onClick={() => onChanger(Math.min(max, valeur + 1))}
+        aria-label={`Augmenter ${libelle}`}
+      >
+        +
+      </button>
+    </div>
+  );
+}
+
+/** Jauge de stock (design v2 « Comptoir », §6.4) : le stock se lit comme
+ *  une jauge qui se vide (jours restants / couverture cible 7 jours), pas
+ *  comme un tableau de chiffres. Produit Nouveau : remplissage à 4 % et
+ *  légende « Pas encore reçu · 0 / 7 jours ». */
+export function JaugeStock(props: { jours: number; stock: number; nouveau?: boolean }) {
+  const { jours, stock, nouveau } = props;
+  if (nouveau) {
+    return (
+      <div className="jauge">
+        <div className="piste">
+          <div className="jauge-remplissage jauge-ambre" style={{ width: '4%' }} />
+        </div>
+        <div className="legende">
+          <span>Pas encore reçu</span>
+          <span>0 / 7 jours</span>
+        </div>
+      </div>
+    );
+  }
+  const pct = !Number.isFinite(jours) ? 100 : Math.max(0, Math.min(100, Math.round((jours / 7) * 100)));
+  const classe = jours <= 1 ? 'jauge-rouge' : jours <= 3 ? 'jauge-ambre' : 'jauge-ok';
+  return (
+    <div className="jauge">
+      <div className="piste">
+        <div className={`jauge-remplissage ${classe}`} style={{ width: `${pct}%` }} />
+      </div>
+      <div className="legende">
+        <span>
+          {!Number.isFinite(jours)
+            ? 'Pas de vente enregistrée'
+            : jours <= 1
+              ? `Plus que ${Math.floor(jours)} jour de stock !`
+              : `${Math.floor(jours)} jours de stock`}
+        </span>
+        <span>{stock} en stock</span>
+      </div>
+    </div>
+  );
+}
+
+/** Initiales d'un nom, pour les avatars clients (pas de photo de client —
+ *  confidentialité, DESIGN-SYSTEM §8). */
+export function initiales(nom: string): string {
+  return nom
+    .split(' ')
+    .filter(Boolean)
+    .map((m) => m[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+}
+
 /** File d'actions hors ligne (phase 2 — écrans livreur et animateur).
  *  Chaque action de terrain (livraison, encaissement, signalement,
  *  diagnostic, visite) passe par cette file : statut visible, envoi
