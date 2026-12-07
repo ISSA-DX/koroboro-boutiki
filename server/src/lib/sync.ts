@@ -10,9 +10,25 @@
 // ---------------------------------------------------------------------------
 
 import type { PrismaClient } from '@prisma/client';
-import { confirmerReception, creerCommande, erreurMetier, type ErreurMetier } from './commandes.js';
+import {
+  accepterCommande,
+  assignerCommande,
+  confirmerReception,
+  creerCommande,
+  creerMessageLivraison,
+  erreurMetier,
+  replanifierCommande,
+  retirerCommande,
+  refuserLivraison,
+  signalerEchecLivraison,
+  statutApresLivraison,
+  type ErreurMetier,
+} from './commandes.js';
 import { calculerStock, calculerStocks, jourCourant } from './stock.js';
 import { creerProduit, modifierProduit, retirerProduit } from './catalogue.js';
+import { validerChargeMoyen } from './moyens.js';
+import { enregistrerTransaction } from './transactions.js';
+import { CREDIT_MAX_FCFA, MONTANT_MAX_FCFA, QUANTITE_MAX, TEXTE_COURT_MAX, TEXTE_LONG_MAX } from './securite.js';
 
 export type TypeActionSync =
   | 'commande'
@@ -30,7 +46,58 @@ export type TypeActionSync =
   | 'stock_adjust'
   | 'produit'
   | 'produit_modif'
-  | 'produit_retrait';
+  | 'produit_retrait'
+  | 'moyen_paiement'
+  | 'moyen_paiement_retrait'
+  /// v0.9.0 (circuit livreur, D39) : transitions du circuit commande →
+  /// livraison et fil de discussion des livraisons.
+  | 'commande_validee'
+  | 'commande_preparee'
+  | 'commande_assignee'
+  | 'commande_acceptee'
+  | 'commande_refusee_livreur'
+  | 'commande_retiree'
+  | 'echec_livraison'
+  | 'commande_replanifiee'
+  | 'message_livraison';
+
+/**
+ * Motifs de signalement du livreur (v0.9.0, D37) — liste fermée, miroir
+ * de MOTIFS_SIGNALEMENT côté mobile (apps/mobile/src/data/seed.ts).
+ * Un type hors liste est rejeté (400), côté REST comme côté synchro.
+ */
+export const MOTIFS_SIGNALEMENT = [
+  'Boutique fermée',
+  'Client absent',
+  'Retard',
+  'Colis abîmé',
+  'Produit manquant',
+  'Refus partiel',
+  'Route impraticable',
+  'Autre',
+] as const;
+
+/**
+ * Codes historiques de signalement (anciennes versions / tests) vers le
+ * libellé canonique : `CLIENT_ABSENT` -> « Client absent », etc.
+ * Renvoie null si le motif est inconnu (rejet 400 par l'appelant).
+ */
+export function normaliserMotifSignalement(type: string): (typeof MOTIFS_SIGNALEMENT)[number] | null {
+  if ((MOTIFS_SIGNALEMENT as readonly string[]).includes(type)) {
+    return type as (typeof MOTIFS_SIGNALEMENT)[number];
+  }
+  const historiques: Record<string, (typeof MOTIFS_SIGNALEMENT)[number]> = {
+    BOUTIQUE_FERMEE: 'Boutique fermée',
+    CLIENT_ABSENT: 'Client absent',
+    RETARD: 'Retard',
+    COLIS_ABIME: 'Colis abîmé',
+    PRODUIT_MANQUANT: 'Produit manquant',
+    REFUS_PARTIEL: 'Refus partiel',
+    ROUTE_IMPRATICABLE: 'Route impraticable',
+    AUTRE: 'Autre',
+  };
+  return historiques[type] ?? null;
+}
 
 export interface ActionSyncRecue {
   /** Clé unique générée par le mobile (ex. `A-xxxx` + horodatage). */
@@ -149,16 +216,44 @@ async function executer(
       // Le cahier appartient au boutiquier : lui seul l'écrit (D8).
       const boutiqueId = boutiqueCible(ctx, p.boutiqueId, ['BOUTIQUIER'], 'le crédit');
       const montant = Number(p.montant);
-      if (!Number.isInteger(montant) || montant <= 0) throw erreurMetier(400, 'Montant de crédit invalide.');
+      if (!Number.isInteger(montant) || montant <= 0 || montant > CREDIT_MAX_FCFA) {
+        throw erreurMetier(400, 'Montant de crédit invalide.');
+      }
+      const client = String(p.client).trim();
+      if (client === '' || client.length > TEXTE_COURT_MAX) {
+        throw erreurMetier(400, 'Nom de client invalide.');
+      }
+      const telephoneClient = typeof p.telephone === 'string' ? p.telephone.trim() : '';
+      if (telephoneClient !== '' && !/^\+?[0-9][0-9 ()-]{6,18}$/.test(telephoneClient)) {
+        throw erreurMetier(400, 'Numéro de téléphone du client invalide.');
+      }
+      if (typeof p.note === 'string' && p.note.length > TEXTE_LONG_MAX) {
+        throw erreurMetier(400, 'Note trop longue (500 caractères au plus).');
+      }
       const signe = action.type === 'credit' ? 1 : -1;
       const compte = await prisma.compteClient.upsert({
-        where: { boutiqueId_client: { boutiqueId, client: String(p.client) } },
-        create: { boutiqueId, client: String(p.client), telephone: typeof p.telephone === 'string' ? p.telephone : null },
+        where: { boutiqueId_client: { boutiqueId, client } },
+        create: { boutiqueId, client, telephone: telephoneClient === '' ? null : telephoneClient },
         update: {},
       });
       const tx = await prisma.transactionCredit.create({
         data: { compteId: compte.id, montant: signe * montant, note: typeof p.note === 'string' ? p.note : null },
       });
+      // v0.9.0 : le remboursement entre dans le registre des transactions
+      // — SANS le nom du client (APDP : le registre ne porte que la
+      // boutique et le montant).
+      if (action.type === 'remboursement') {
+        await enregistrerTransaction(prisma, {
+          reference: `TRX-RMB-${tx.id}`,
+          type: 'remboursement_credit',
+          boutiqueId,
+          moyen: 'ESPECES',
+          montant,
+          statut: 'PAYE',
+          simulation: false,
+          evenement: `Remboursement de crédit client : ${montant} FCFA.`,
+        });
+      }
       return {
         statut: 'ok',
         message:
@@ -169,13 +264,59 @@ async function executer(
       };
     }
 
+    case 'moyen_paiement': {
+      // Enregistrement d'un moyen de paiement par le boutiquier (v0.9.0) :
+      // données MASQUÉES uniquement — un numéro complet, un PIN ou un CVV
+      // dans la charge est refusé (422).
+      const boutiqueId = boutiqueCible(ctx, p.boutiqueId, ['BOUTIQUIER'], 'un moyen de paiement');
+      const { moyen, erreur, statutHttp } = validerChargeMoyen(p);
+      if (erreur) throw erreurMetier(statutHttp ?? 400, erreur);
+      const enregistre = await prisma.moyenEnregistre.create({
+        data: {
+          boutiqueId,
+          type: moyen.type,
+          labelMasque: moyen.labelMasque,
+          derniersChiffres: moyen.derniersChiffres,
+          reseau: moyen.reseau ?? null,
+          titulaire: moyen.titulaire ?? null,
+        },
+      });
+      return {
+        statut: 'ok',
+        message: `Moyen de paiement enregistré : ${moyen.labelMasque}.`,
+        donnees: { moyenId: enregistre.id },
+      };
+    }
+
+    case 'moyen_paiement_retrait': {
+      const boutiqueId = boutiqueCible(ctx, p.boutiqueId, ['BOUTIQUIER', 'ADMIN'], 'le retrait d’un moyen de paiement');
+      const moyenId = typeof p.moyenId === 'string' ? p.moyenId : '';
+      if (!moyenId) throw erreurMetier(400, 'Moyen de paiement requis.');
+      const existant = await prisma.moyenEnregistre.findUnique({ where: { id: moyenId } });
+      if (!existant) throw erreurMetier(404, 'Moyen de paiement introuvable.');
+      if (ctx.role === 'BOUTIQUIER' && existant.boutiqueId !== boutiqueId) {
+        throw erreurMetier(403, 'Ce moyen de paiement appartient à une autre boutique.');
+      }
+      await prisma.moyenEnregistre.update({ where: { id: moyenId }, data: { actif: false } });
+      return { statut: 'ok', message: `Moyen de paiement retiré (${existant.labelMasque}).`, donnees: { moyenId } };
+    }
+
     case 'stock': {
       validerCharge(p, ['produitId', 'type', 'quantite']);
       const boutiqueId = boutiqueCible(ctx, p.boutiqueId, ['BOUTIQUIER', 'ADMIN'], 'le mouvement de stock');
       const quantite = Number(p.quantite);
-      if (!Number.isInteger(quantite) || quantite <= 0) throw erreurMetier(400, 'Quantité invalide.');
+      if (!Number.isInteger(quantite) || quantite <= 0 || quantite > QUANTITE_MAX) {
+        throw erreurMetier(400, 'Quantité invalide.');
+      }
       const types = ['RECEPTION', 'VENTE', 'PERIME', 'CASSE', 'ACHAT_AILLEURS', 'COMPTAGE'];
       if (!types.includes(String(p.type))) throw erreurMetier(400, `Type de mouvement invalide : ${p.type}.`);
+      // v0.9.0 (D37) : le produit doit exister (avant, une clé étrangère
+      // inconnue terminait en erreur 500) ; le motif est plafonné.
+      const produit = await prisma.produit.findUnique({ where: { id: String(p.produitId) } });
+      if (!produit) throw erreurMetier(404, 'Produit introuvable.');
+      if (typeof p.motif === 'string' && p.motif.length > TEXTE_LONG_MAX) {
+        throw erreurMetier(400, 'Motif trop long (500 caractères au plus).');
+      }
       const m = await prisma.mouvementStock.create({
         data: {
           boutiqueId,
@@ -209,11 +350,29 @@ async function executer(
 
     case 'signalement': {
       validerCharge(p, ['type', 'message']);
+      // v0.9.0 (D37) : seul le livreur signale (avant, n'importe quel
+      // rôle pouvait le faire via la synchro) ; le motif vient de la
+      // liste fermée ; la commande visée doit exister.
+      if (ctx.role !== 'LIVREUR') {
+        throw erreurMetier(403, 'Seul le livreur peut envoyer un signalement.');
+      }
+      // Motif normalisé (libellés français, codes historiques acceptés).
+      const motif = normaliserMotifSignalement(String(p.type));
+      if (!motif) {
+        throw erreurMetier(400, `Type de signalement invalide : ${p.type}.`);
+      }
+      if (typeof p.message !== 'string' || p.message.length > TEXTE_LONG_MAX) {
+        throw erreurMetier(400, 'Message trop long (500 caractères au plus).');
+      }
+      if (typeof p.commandeId === 'string' && p.commandeId !== '') {
+        const commande = await prisma.commande.findUnique({ where: { id: p.commandeId } });
+        if (!commande) throw erreurMetier(404, 'Commande introuvable.');
+      }
       const s = await prisma.signalement.create({
         data: {
           commandeId: typeof p.commandeId === 'string' ? p.commandeId : null,
           livreur: String(ctx.nom ?? 'Livreur'),
-          type: String(p.type),
+          type: motif,
           message: String(p.message),
         },
       });
@@ -224,6 +383,27 @@ async function executer(
       validerCharge(p, ['boutiqueId', 'produitsManquants']);
       if (ctx.role !== 'ANIMATEUR' && ctx.role !== 'ADMIN') {
         throw erreurMetier(403, 'Seul l’animateur (ou l’admin) peut envoyer un diagnostic.');
+      }
+      // v0.9.0 (D37) : l'animateur ne diagnostique que son quartier
+      // (le contrôle manquait côté synchro, il n'existait que côté REST).
+      const boutiqueDiag = await prisma.boutique.findUnique({ where: { id: String(p.boutiqueId) } });
+      if (!boutiqueDiag) throw erreurMetier(404, 'Boutique introuvable.');
+      if (ctx.role === 'ANIMATEUR' && (!ctx.quartier || boutiqueDiag.quartier !== ctx.quartier)) {
+        throw erreurMetier(403, 'Cette boutique n’est pas dans votre quartier.');
+      }
+      if (!Array.isArray(p.produitsManquants) || p.produitsManquants.length === 0) {
+        throw erreurMetier(400, 'Au moins un produit manquant requis.');
+      }
+      for (const item of p.produitsManquants as Record<string, unknown>[]) {
+        if (!item || typeof item !== 'object' || typeof item.produitId !== 'string' || item.produitId === '') {
+          throw erreurMetier(400, 'Chaque produit manquant doit porter un produitId.');
+        }
+        if (item.motif !== undefined && (typeof item.motif !== 'string' || item.motif.length > TEXTE_LONG_MAX)) {
+          throw erreurMetier(400, 'Motif trop long (500 caractères au plus).');
+        }
+      }
+      if (typeof p.note === 'string' && p.note.length > TEXTE_LONG_MAX) {
+        throw erreurMetier(400, 'Note trop longue (500 caractères au plus).');
       }
       const d = await prisma.diagnostic.create({
         data: {
@@ -239,16 +419,26 @@ async function executer(
     case 'livraison': {
       // Confirmation de livraison par le livreur (montant encaissé = ce
       // qui reste à encaisser : 0 si déjà payé en mobile money).
+      // v0.9.0 (D37) : seul le livreur (ou l'admin) confirme une
+      // livraison — avant, n'importe quel rôle pouvait le faire via la
+      // synchro, y compris le boutiquier pour sa propre commande.
       validerCharge(p, ['commandeId']);
+      if (ctx.role !== 'LIVREUR' && ctx.role !== 'ADMIN') {
+        throw erreurMetier(403, 'Seul le livreur (ou l’admin) peut confirmer une livraison.');
+      }
       const commande = await prisma.commande.findUnique({
         where: { id: String(p.commandeId) },
         include: { livraison: true, paiementDetail: true },
       });
       if (!commande) throw erreurMetier(404, 'Commande introuvable.');
-      if (commande.statut === 'LIVREE') {
+      if (commande.statut === 'LIVREE' || commande.statut === 'LIVREE_PARTIELLE') {
         return { statut: 'ok', dejaExistante: true, message: `Livraison ${commande.id} déjà confirmée.`, donnees: { commandeId: commande.id } };
       }
+      const moyens = ['ESPECES', 'ORANGE_MONEY', 'MOOV_MONEY', 'WAVE'];
       const moyen = typeof p.moyen === 'string' ? p.moyen : commande.paiement;
+      if (!moyens.includes(moyen)) {
+        throw erreurMetier(400, `Moyen d’encaissement invalide : ${moyen}.`);
+      }
       const dejaPaye = commande.paiementDetail?.statut === 'PAYE' || commande.paiementDetail?.statut === 'SIMULATION_PAYE';
       // Montant réellement encaissé (espèces seulement, saisi par le
       // livreur) : par défaut le total attendu ; 0 si déjà payé en
@@ -256,16 +446,33 @@ async function executer(
       // conservés pour le rapprochement admin (A11).
       let montantEncaisse = dejaPaye ? 0 : commande.total;
       if (!dejaPaye && typeof p.montantEncaisse === 'number' && Number.isInteger(p.montantEncaisse) && p.montantEncaisse >= 0) {
+        if (p.montantEncaisse > MONTANT_MAX_FCFA) {
+          throw erreurMetier(400, 'Montant encaissé invalide.');
+        }
         montantEncaisse = p.montantEncaisse;
       }
       const motifEcart = typeof p.motifEcart === 'string' && p.motifEcart.trim() !== '' ? p.motifEcart.trim() : null;
+      if (motifEcart !== null && motifEcart.length > TEXTE_LONG_MAX) {
+        throw erreurMetier(400, 'Motif de l’écart trop long (500 caractères au plus).');
+      }
       if (!dejaPaye && montantEncaisse !== commande.total && !motifEcart) {
         throw erreurMetier(422, 'Montant encaissé différent du montant attendu : le motif de l’écart est requis.');
       }
+      // v0.9.0 : une commande en échec ne peut pas être livrée telle quelle
+      // — elle doit d'abord être replanifiée par l'admin (ECHEC → CONFIRMEE).
+      if (commande.statut === 'ECHEC_LIVRAISON') {
+        throw erreurMetier(422, `Commande ${commande.id} en échec de livraison — replanification par l’admin requise avant toute livraison.`);
+      }
+      // v0.9.0 : livraison partielle (produits manquants, signalée par le
+      // livreur via le flag `partielle`) → statut LIVREE_PARTIELLE, le
+      // reliquat reste visible et suivi. Sans le flag, la livraison est
+      // complète (LIVREE), même avec un écart d'encaissement (A11).
+      const partielle = p.partielle === true;
+      const statutLivraison = statutApresLivraison(partielle);
       await prisma.$transaction(async (tx) => {
         await tx.commande.update({
           where: { id: commande.id },
-          data: { statut: 'LIVREE', montantEncaisse, motifEcart },
+          data: { statut: statutLivraison, montantEncaisse, motifEcart },
         });
         if (commande.livraison) {
           await tx.livraison.update({
@@ -274,7 +481,7 @@ async function executer(
               statut: 'LIVREE',
               livreeLe: new Date(),
               montantEncaisse,
-              moyenEncaissement: moyen as 'ESPECES' | 'ORANGE_MONEY' | 'MOOV_MONEY' | 'WAVE',
+              moyenEncaissement: moyen as 'ESPECES' | 'ORANGE_MONEY' | 'MOOV_MONEY' | 'WAVE' | 'CARTE_BANCAIRE',
             },
           });
         } else {
@@ -284,19 +491,35 @@ async function executer(
               statut: 'LIVREE',
               livreeLe: new Date(),
               montantEncaisse,
-              moyenEncaissement: moyen as 'ESPECES' | 'ORANGE_MONEY' | 'MOOV_MONEY' | 'WAVE',
+              moyenEncaissement: moyen as 'ESPECES' | 'ORANGE_MONEY' | 'MOOV_MONEY' | 'WAVE' | 'CARTE_BANCAIRE',
             },
           });
         }
       });
+      // v0.9.0 : l'encaissement d'espèces entre dans le registre des
+      // transactions (rien à enregistrer si déjà payée en mobile money).
+      if (!dejaPaye && montantEncaisse > 0) {
+        await enregistrerTransaction(prisma, {
+          reference: `TRX-LIV-${commande.id}`,
+          type: 'encaissement_livraison',
+          commandeId: commande.id,
+          boutiqueId: commande.boutiqueId,
+          moyen: 'ESPECES',
+          montant: montantEncaisse,
+          statut: 'PAYE',
+          simulation: false,
+          evenement: `Livraison confirmée — ${montantEncaisse} FCFA encaissés en espèces${montantEncaisse !== commande.total ? ` (attendu ${commande.total} FCFA, écart : ${motifEcart}).` : '.'}`,
+        });
+      }
       return {
         statut: 'ok',
         message: dejaPaye
           ? `Livraison ${commande.id} confirmée — déjà payée en mobile money, rien à encaisser.`
           : montantEncaisse !== commande.total
-            ? `Livraison ${commande.id} confirmée — ${montantEncaisse} FCFA encaissés (attendu ${commande.total} FCFA, écart : ${motifEcart}).`
+            ? `Livraison ${commande.id} confirmée — ${montantEncaisse} FCFA encaissés (attendu ${commande.total} FCFA, écart : ${motifEcart})` +
+              (statutLivraison === 'LIVREE_PARTIELLE' ? ' — livraison partielle, reliquat à suivre.' : '.')
             : `Livraison ${commande.id} confirmée — ${montantEncaisse} FCFA encaissés.`,
-        donnees: { commandeId: commande.id, montantEncaisse, motifEcart },
+        donnees: { commandeId: commande.id, montantEncaisse, motifEcart, statut: statutLivraison },
       };
     }
 
@@ -318,10 +541,20 @@ async function executer(
           typeof ligne.produitId !== 'string' ||
           ligne.produitId === '' ||
           !Number.isInteger(ligne.quantite) ||
-          (ligne.quantite as number) <= 0
+          (ligne.quantite as number) <= 0 ||
+          (ligne.quantite as number) > QUANTITE_MAX
         ) {
           throw erreurMetier(400, 'Allocation invalide : chaque ligne doit porter un produitId et une quantité entière > 0.');
         }
+      }
+      if (typeof p.jour !== 'string' || p.jour.length > TEXTE_COURT_MAX) {
+        throw erreurMetier(400, 'Jour de livraison invalide.');
+      }
+      if (typeof p.livreur !== 'string' || p.livreur.trim() === '' || p.livreur.length > TEXTE_COURT_MAX) {
+        throw erreurMetier(400, 'Livreur invalide.');
+      }
+      if (typeof p.grossiste === 'string' && p.grossiste.length > TEXTE_COURT_MAX) {
+        throw erreurMetier(400, 'Grossiste trop long (120 caractères au plus).');
       }
       const boutiqueId = String(p.boutiqueId);
       const boutique = await prisma.boutique.findUnique({ where: { id: boutiqueId } });
@@ -384,8 +617,20 @@ async function executer(
 
     case 'visite': {
       validerCharge(p, ['visiteId']);
-      const visite = await prisma.visiteAnimateur.findUnique({ where: { id: String(p.visiteId) } });
+      // v0.9.0 (D37) : seul l'animateur (ou l'admin) marque une visite
+      // faite, et seulement dans son quartier — avant, n'importe quel
+      // rôle pouvait marquer n'importe quelle visite.
+      if (ctx.role !== 'ANIMATEUR' && ctx.role !== 'ADMIN') {
+        throw erreurMetier(403, 'Seul l’animateur (ou l’admin) peut marquer une visite faite.');
+      }
+      const visite = await prisma.visiteAnimateur.findUnique({
+        where: { id: String(p.visiteId) },
+        include: { boutique: true },
+      });
       if (!visite) throw erreurMetier(404, 'Visite introuvable.');
+      if (ctx.role === 'ANIMATEUR' && (!ctx.quartier || visite.boutique.quartier !== ctx.quartier)) {
+        throw erreurMetier(403, 'Cette visite n’est pas dans votre quartier.');
+      }
       if (visite.statut === 'FAITE') {
         return { statut: 'ok', dejaExistante: true, message: `Visite ${visite.id} déjà marquée faite.`, donnees: { visiteId: visite.id } };
       }
@@ -405,7 +650,9 @@ async function executer(
       const boutiqueId = String(p.boutiqueId);
       verifierAccesBoutique(ctx, boutiqueId);
       const quantite = Number(p.quantite);
-      if (!Number.isInteger(quantite) || quantite <= 0) throw erreurMetier(400, 'Quantité invalide.');
+      if (!Number.isInteger(quantite) || quantite <= 0 || quantite > QUANTITE_MAX) {
+        throw erreurMetier(400, 'Quantité invalide.');
+      }
       const jour = validerJour(p.jour);
       const boutique = await prisma.boutique.findUnique({ where: { id: boutiqueId } });
       if (!boutique) throw erreurMetier(404, 'Boutique introuvable.');
@@ -470,7 +717,8 @@ async function executer(
           typeof ligne.produitId !== 'string' ||
           ligne.produitId === '' ||
           !Number.isInteger(ligne.quantiteComptee) ||
-          (ligne.quantiteComptee as number) < 0
+          (ligne.quantiteComptee as number) < 0 ||
+          (ligne.quantiteComptee as number) > QUANTITE_MAX
         ) {
           throw erreurMetier(400, 'Comptage invalide : chaque ligne doit porter un produitId et une quantité comptée entière ≥ 0.');
         }
@@ -533,8 +781,13 @@ async function executer(
       const type = String(p.type);
       if (!types.includes(type)) throw erreurMetier(400, `Type d'ajustement invalide : ${type}.`);
       const quantite = Number(p.quantite);
-      if (!Number.isInteger(quantite) || quantite <= 0) throw erreurMetier(400, 'Quantité invalide.');
+      if (!Number.isInteger(quantite) || quantite <= 0 || quantite > QUANTITE_MAX) {
+        throw erreurMetier(400, 'Quantité invalide.');
+      }
       const motif = typeof p.motif === 'string' ? p.motif.trim() : '';
+      if (motif.length > TEXTE_LONG_MAX) {
+        throw erreurMetier(400, 'Motif trop long (500 caractères au plus).');
+      }
       if ((type === 'CASSE' || type === 'PERIME') && motif === '') {
         throw erreurMetier(422, `Motif requis pour un ajustement ${type} (casse ou périmé sans motif : que s'est-il passé ?).`);
       }
@@ -555,6 +808,124 @@ async function executer(
         statut: 'ok',
         message: `Ajustement de stock enregistré (${type}, ${quantite} × ${produit.nom}).`,
         donnees: { mouvementId: m.id },
+      };
+    }
+
+    // --- Circuit livreur 0.9.0 (D39) ----------------------------------------
+    case 'commande_validee': {
+      // Prise en compte par l'admin (EN_ATTENTE → CONFIRMEE). Idempotente :
+      // une commande déjà confirmée n'est pas modifiée.
+      if (ctx.role !== 'ADMIN') throw erreurMetier(403, 'Seul l’admin peut valider une commande.');
+      validerCharge(p, ['commandeId']);
+      const commande = await prisma.commande.findUnique({ where: { id: String(p.commandeId) } });
+      if (!commande) throw erreurMetier(404, 'Commande introuvable.');
+      if (commande.statut !== 'EN_ATTENTE') {
+        return { statut: 'ok', dejaExistante: true, message: `Commande ${commande.id} déjà prise en compte.`, donnees: { commandeId: commande.id, statut: commande.statut } };
+      }
+      await prisma.commande.update({ where: { id: commande.id }, data: { statut: 'CONFIRMEE' } });
+      return { statut: 'ok', message: `Commande ${commande.id} validée par l’admin.`, donnees: { commandeId: commande.id, statut: 'CONFIRMEE' } };
+    }
+
+    case 'commande_preparee': {
+      // Préparation des colis (CONFIRMEE → PREPAREE).
+      if (ctx.role !== 'ADMIN') throw erreurMetier(403, 'Seul l’admin peut préparer une commande.');
+      validerCharge(p, ['commandeId']);
+      const commande = await prisma.commande.findUnique({ where: { id: String(p.commandeId) } });
+      if (!commande) throw erreurMetier(404, 'Commande introuvable.');
+      if (commande.statut !== 'CONFIRMEE') {
+        return { statut: 'ok', dejaExistante: true, message: `Commande ${commande.id} déjà préparée ou au-delà.`, donnees: { commandeId: commande.id, statut: commande.statut } };
+      }
+      await prisma.commande.update({ where: { id: commande.id }, data: { statut: 'PREPAREE' } });
+      return { statut: 'ok', message: `Commande ${commande.id} préparée — colis prêts au stock central.`, donnees: { commandeId: commande.id, statut: 'PREPAREE' } };
+    }
+
+    case 'commande_assignee': {
+      if (ctx.role !== 'ADMIN') throw erreurMetier(403, 'Seul l’admin peut assigner une commande.');
+      validerCharge(p, ['commandeId', 'livreur']);
+      const { commande } = await assignerCommande(prisma, {
+        commandeId: String(p.commandeId),
+        livreur: String(p.livreur),
+        jour: typeof p.jour === 'string' ? p.jour : undefined,
+      });
+      return { statut: 'ok', message: `Commande ${commande.id} assignée à ${commande.livreur}.`, donnees: { commandeId: commande.id, statut: commande.statut, livreur: commande.livreur } };
+    }
+
+    case 'commande_acceptee': {
+      if (ctx.role !== 'LIVREUR') throw erreurMetier(403, 'Seul le livreur peut accepter une commande.');
+      validerCharge(p, ['commandeId']);
+      const { commande } = await accepterCommande(prisma, {
+        commandeId: String(p.commandeId),
+        livreur: ctx.nom ?? null,
+      });
+      return { statut: 'ok', message: `Commande ${commande.id} acceptée par le livreur.`, donnees: { commandeId: commande.id, statut: commande.statut } };
+    }
+
+    case 'commande_refusee_livreur': {
+      if (ctx.role !== 'LIVREUR') throw erreurMetier(403, 'Seul le livreur peut refuser une commande.');
+      validerCharge(p, ['commandeId', 'motif']);
+      const { commande } = await refuserLivraison(prisma, {
+        commandeId: String(p.commandeId),
+        livreur: ctx.nom ?? null,
+        motif: String(p.motif),
+      });
+      return { statut: 'ok', message: `Commande ${commande.id} refusée par le livreur — retour à l’admin pour réassignation.`, donnees: { commandeId: commande.id, statut: commande.statut } };
+    }
+
+    case 'commande_retiree': {
+      if (ctx.role !== 'LIVREUR') throw erreurMetier(403, 'Seul le livreur peut retirer les colis.');
+      validerCharge(p, ['commandeId']);
+      const { commande } = await retirerCommande(prisma, {
+        commandeId: String(p.commandeId),
+        livreur: ctx.nom ?? null,
+      });
+      return { statut: 'ok', message: `Colis de ${commande.id} retirés — le livreur est en route.`, donnees: { commandeId: commande.id, statut: commande.statut } };
+    }
+
+    case 'echec_livraison': {
+      if (ctx.role !== 'LIVREUR') throw erreurMetier(403, 'Seul le livreur peut signaler un échec de livraison.');
+      validerCharge(p, ['commandeId', 'motif']);
+      const { commande } = await signalerEchecLivraison(prisma, {
+        commandeId: String(p.commandeId),
+        livreur: ctx.nom ?? null,
+        motif: String(p.motif),
+        note: typeof p.note === 'string' ? p.note : undefined,
+      });
+      return { statut: 'ok', message: `Échec de livraison ${commande.id} — ${commande.motifEchec}, à replanifier.`, donnees: { commandeId: commande.id, statut: commande.statut, motifEchec: commande.motifEchec } };
+    }
+
+    case 'commande_replanifiee': {
+      if (ctx.role !== 'ADMIN') throw erreurMetier(403, 'Seul l’admin peut replanifier une commande.');
+      validerCharge(p, ['commandeId']);
+      const { commande } = await replanifierCommande(prisma, String(p.commandeId));
+      return { statut: 'ok', message: `Commande ${commande.id} replanifiée — retour en validation.`, donnees: { commandeId: commande.id, statut: commande.statut } };
+    }
+
+    case 'message_livraison': {
+      if (!['BOUTIQUIER', 'ADMIN', 'LIVREUR'].includes(ctx.role)) {
+        throw erreurMetier(403, 'Rôle non autorisé à écrire dans ce fil.');
+      }
+      validerCharge(p, ['commandeId', 'texte']);
+      const commande = await prisma.commande.findUnique({ where: { id: String(p.commandeId) } });
+      if (!commande) throw erreurMetier(404, 'Commande introuvable.');
+      if (ctx.role === 'BOUTIQUIER' && ctx.boutiqueId !== commande.boutiqueId) {
+        throw erreurMetier(403, 'Ce fil appartient à une autre boutique.');
+      }
+      const { message, dejaExistant } = await creerMessageLivraison(prisma, {
+        commandeId: String(p.commandeId),
+        auteurRole: ctx.role,
+        auteurNom: String(ctx.nom ?? (ctx.role === 'ADMIN' ? 'Admin' : ctx.role === 'LIVREUR' ? 'Livreur' : 'Boutiquier')),
+        texte: String(p.texte),
+        // v0.9.0 : l'idempotence porte sur le messageId du mobile (id local
+        // du message) — pas sur la clé de l'action, qui change à chaque
+        // renvoi de la file. Sans messageId, repli sur la clé d'action.
+        idempotenceKey:
+          typeof p.messageId === 'string' && p.messageId.trim() !== '' ? p.messageId : action.idempotenceKey,
+      });
+      return {
+        statut: 'ok',
+        dejaExistante: dejaExistant,
+        message: dejaExistant ? 'Message déjà envoyé — doublon évité.' : 'Message envoyé.',
+        donnees: { messageId: message.id, commandeId: message.commandeId },
       };
     }
 

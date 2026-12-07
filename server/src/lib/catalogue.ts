@@ -11,6 +11,7 @@
 
 import type { PrismaClient } from '@prisma/client';
 import { erreurMetier } from './commandes.js';
+import { MONTANT_MAX_FCFA, QUANTITE_MAX, TEXTE_COURT_MAX } from './securite.js';
 
 /** Boutiques d'un produit (null = toutes). */
 export function boutiquesDuProduit(p: { boutiques: string | null }): string[] | null {
@@ -54,29 +55,39 @@ function texte(v: unknown): string {
   return typeof v === 'string' ? v.trim() : '';
 }
 
+/** Texte plafonné (v0.9.0, D37) : un champ ne doit jamais accepter une chaîne sans limite. */
+function textePlafonne(v: unknown, max: number): string {
+  return texte(v).slice(0, max);
+}
+
 /**
  * Crée le produit et son prix dans la liste en vigueur (admin seul).
  * Idempotent sur l'identifiant : un produit déjà existant n'est pas recréé.
  */
 export async function creerProduit(prisma: PrismaClient, d: DonneesNouveauProduit) {
-  const nom = texte(d.nom);
-  const categorie = texte(d.categorie);
-  const formatLivraison = texte(d.formatLivraison);
-  const formatVente = texte(d.formatVente) || formatLivraison;
+  const nom = textePlafonne(d.nom, TEXTE_COURT_MAX);
+  const categorie = textePlafonne(d.categorie, 80);
+  const formatLivraison = textePlafonne(d.formatLivraison, 80);
+  const formatVente = textePlafonne(d.formatVente, 80) || formatLivraison;
   if (nom.length < 3) throw erreurMetier(400, 'Nom du produit requis (3 caractères au moins).');
   if (!categorie) throw erreurMetier(400, 'Type de produit requis.');
   if (!formatLivraison) throw erreurMetier(400, 'Format de livraison requis.');
   const prixVente = d.prixVente;
   const prixAchat = d.prixAchat;
-  if (!Number.isInteger(prixVente) || (prixVente as number) < 1000) {
+  if (!Number.isInteger(prixVente) || (prixVente as number) < 1000 || (prixVente as number) > MONTANT_MAX_FCFA) {
     throw erreurMetier(400, 'Prix de vente invalide (entier, 1 000 FCFA au moins).');
   }
-  if (!Number.isInteger(prixAchat) || (prixAchat as number) < 0 || (prixAchat as number) >= (prixVente as number)) {
+  if (
+    !Number.isInteger(prixAchat) ||
+    (prixAchat as number) < 0 ||
+    (prixAchat as number) > MONTANT_MAX_FCFA ||
+    (prixAchat as number) >= (prixVente as number)
+  ) {
     throw erreurMetier(400, 'Prix d’achat invalide : il doit être inférieur au prix de vente.');
   }
   const ventesSemaine =
     d.ventesSemaine === undefined || d.ventesSemaine === null ? null : Number(d.ventesSemaine);
-  if (ventesSemaine !== null && (!Number.isInteger(ventesSemaine) || ventesSemaine < 0)) {
+  if (ventesSemaine !== null && (!Number.isInteger(ventesSemaine) || ventesSemaine < 0 || ventesSemaine > QUANTITE_MAX)) {
     throw erreurMetier(400, 'Ventes estimées invalides (entier positif).');
   }
   let boutiques: string[] = [];
@@ -91,7 +102,7 @@ export async function creerProduit(prisma: PrismaClient, d: DonneesNouveauProdui
     }
   }
 
-  const id = texte(d.produitId) || `P${Date.now().toString(36).toUpperCase()}`;
+  const id = textePlafonne(d.produitId, 60) || `P${Date.now().toString(36).toUpperCase()}`;
   const existant = await prisma.produit.findUnique({ where: { id } });
   if (existant) {
     if (existant.nom === nom) return { produit: existant, dejaExistant: true };
@@ -107,7 +118,7 @@ export async function creerProduit(prisma: PrismaClient, d: DonneesNouveauProdui
       categorie,
       formatLivraison,
       formatVente,
-      image: texte(d.image) || null,
+      image: textePlafonne(d.image, 500) || null,
       boutiques: boutiques.length > 0 ? JSON.stringify(boutiques) : null,
       ventesSemaine,
       prix: {
@@ -130,27 +141,27 @@ export async function modifierProduit(prisma: PrismaClient, id: string, d: Donne
   if (!existant) throw erreurMetier(404, 'Produit introuvable.');
   const data: Record<string, unknown> = {};
   if (d.nom !== undefined) {
-    const nom = texte(d.nom);
+    const nom = textePlafonne(d.nom, TEXTE_COURT_MAX);
     if (nom.length < 3) throw erreurMetier(400, 'Nom du produit requis (3 caractères au moins).');
     data.nom = nom;
   }
   if (d.categorie !== undefined) {
-    const categorie = texte(d.categorie);
+    const categorie = textePlafonne(d.categorie, 80);
     if (!categorie) throw erreurMetier(400, 'Type de produit requis.');
     data.categorie = categorie;
   }
   if (d.formatLivraison !== undefined) {
-    const f = texte(d.formatLivraison);
+    const f = textePlafonne(d.formatLivraison, 80);
     if (!f) throw erreurMetier(400, 'Format de livraison requis.');
     data.formatLivraison = f;
   }
   if (d.formatVente !== undefined) {
-    data.formatVente = texte(d.formatVente) || String(data.formatLivraison ?? existant.formatLivraison);
+    data.formatVente = textePlafonne(d.formatVente, 80) || String(data.formatLivraison ?? existant.formatLivraison);
   }
-  if (d.image !== undefined) data.image = texte(d.image) || null;
+  if (d.image !== undefined) data.image = textePlafonne(d.image, 500) || null;
   if (d.ventesSemaine !== undefined && d.ventesSemaine !== null) {
     const v = Number(d.ventesSemaine);
-    if (!Number.isInteger(v) || v < 0) throw erreurMetier(400, 'Ventes estimées invalides (entier positif).');
+    if (!Number.isInteger(v) || v < 0 || v > QUANTITE_MAX) throw erreurMetier(400, 'Ventes estimées invalides (entier positif).');
     data.ventesSemaine = v;
   }
   if (d.boutiques !== undefined) {
