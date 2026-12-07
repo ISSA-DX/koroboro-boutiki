@@ -283,6 +283,12 @@ export function joursRestantsBoutique(boutiqueId: string, produit: Produit, stoc
   return stock / conso;
 }
 
+/** Produit ajouté par l'admin et jamais reçu : « Nouveau », pas une rupture
+ *  (0.5.0, statut unifié — même règle que pastilleStock, seed.ts). */
+export function estNouveauProduit(produit: Produit, stock: number): boolean {
+  return produit.enStock && stock <= 0 && !!produit.ajouteParAdmin;
+}
+
 /** Pastille de stock d'une boutique (mot + couleur, jamais la couleur seule),
  *  calculée avec les ventes 14 j de cette boutique. */
 export function pastilleStockBoutique(
@@ -290,8 +296,10 @@ export function pastilleStockBoutique(
   produit: Produit,
   stock: number,
 ): { label: string; niveau: 'ok' | 'ambre' | 'rouge' } {
+  if (estNouveauProduit(produit, stock)) return { label: 'Nouveau — pas encore en stock', niveau: 'ambre' };
   if (!produit.enStock || stock <= 0) return { label: 'En rupture', niveau: 'rouge' };
   const jours = joursRestantsBoutique(boutiqueId, produit, stock);
+  if (!Number.isFinite(jours)) return { label: 'En stock', niveau: 'ok' };
   if (jours <= REGLES.seuilRougeJours) return { label: 'Rupture bientôt · 1 jour', niveau: 'rouge' };
   if (jours <= REGLES.seuilAmbreJours) return { label: `Bientôt en rupture · ${Math.floor(jours)} jours`, niveau: 'ambre' };
   return { label: `En stock · ${Math.floor(jours)} jours`, niveau: 'ok' };
@@ -341,8 +349,9 @@ export function performanceBoutique(boutiqueId: string, ctx: ContextePerformance
         : (STOCKS_DECLARES[boutiqueId]?.quantites[p.id] ?? null);
     if (stock === null) return;
     const pastille = pastilleStockBoutique(boutiqueId, p, stock);
+    // « Nouveau » (jamais reçu) : à surveiller (ambre), jamais une rupture.
     if (pastille.niveau !== 'ok') nbAlertes += 1;
-    if (stock <= 0 || !p.enStock) nbRuptures += 1;
+    if ((stock <= 0 || !p.enStock) && !estNouveauProduit(p, stock)) nbRuptures += 1;
   });
   const commandes = ctx.commandes.filter((c) => c.boutiqueId === boutiqueId);
   const livrees = commandes.filter((c) => c.statut === 'livree' || c.statut === 'receptionnee');
@@ -459,7 +468,10 @@ export function inventaireBoutique(
     ventesJourTotal: lignes.reduce((s, l) => s + l.ventesJour, 0),
     ventesJourParProduit: ventesParProduit,
     nbAlertes: lignes.filter((l) => l.alerte !== 'ok').length,
-    nbRuptures: lignes.filter((l) => l.quantite <= 0 || !l.produit.enStock).length,
+    // « Nouveau » (jamais reçu) : en alerte (ambre), jamais en rupture.
+    nbRuptures: lignes.filter(
+      (l) => (l.quantite <= 0 || !l.produit.enStock) && !estNouveauProduit(l.produit, l.quantite),
+    ).length,
     nbProduits: lignes.length,
   };
 }
@@ -527,10 +539,12 @@ export function joursRestants(produit: Produit, stock: number): number {
 /** Quantité recommandée pour couvrir 7 jours (prototype A18) : si le stock
  *  restant est de 3 jours ou moins, on recommande de quoi revenir à 7 jours
  *  de couverture. Zéro sinon (aucune recommandation automatique au MVP —
- *  c'est une quantité suggérée, modifiable par l'admin). */
-export function quantiteRecommandee(produit: Produit, stock: number): number {
-  if (joursRestants(produit, stock) > REGLES.seuilAmbreJours) return 0;
-  const conso = produit.ventes14j / REGLES.fenetreConsommationJours;
+ *  c'est une quantité suggérée, modifiable par l'admin).
+ *  0.5.0 (A12) : la consommation est celle de LA boutique (ventes 14 j de
+ *  la boutique), pas celle de B104 pour tout le monde. */
+export function quantiteRecommandee(boutiqueId: string, produit: Produit, stock: number): number {
+  if (joursRestantsBoutique(boutiqueId, produit, stock) > REGLES.seuilAmbreJours) return 0;
+  const conso = ventes14jPour(boutiqueId, produit) / REGLES.fenetreConsommationJours;
   return Math.max(0, Math.ceil(conso * REGLES.couvertureJours - stock));
 }
 
@@ -577,7 +591,10 @@ export function alertesRuptureParQuartier(
       const stock = stockDeclare(b.id, p);
       if (stock === null) return;
       aDesDonnees = true;
-      if (stock <= 0 || !p.enStock) {
+      // « Nouveau » (jamais reçu) : à surveiller, jamais une rupture.
+      if (estNouveauProduit(p, stock)) {
+        if (!entree.aSurveiller.includes(p.nom)) entree.aSurveiller.push(p.nom);
+      } else if (stock <= 0 || !p.enStock) {
         if (!entree.ruptures.includes(p.nom)) entree.ruptures.push(p.nom);
       } else if (joursRestants(p, stock) <= REGLES.seuilAmbreJours) {
         if (!entree.aSurveiller.includes(p.nom)) entree.aSurveiller.push(p.nom);
