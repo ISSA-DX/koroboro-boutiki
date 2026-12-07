@@ -362,7 +362,9 @@ label { display: block; font-weight: 700; font-size: 14px; margin-bottom: 4px; }
 }
 .champ-effacer:focus-visible { outline: 3px solid var(--ambre); outline-offset: 2px; }
 .champ-aide { font-size: 13px; color: var(--texte-secondaire); margin: 6px 0 0; }
-.champ-erreur input { border-color: var(--rouge); box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.12); }
+.champ-erreur { color: var(--rouge); }
+.champ-erreur input, .champ-erreur select { border-color: var(--rouge); box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.12); }
+fieldset.champ-erreur { border-color: var(--rouge); box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.12); }
 .message-erreur { display: flex; gap: 8px; align-items: flex-start; color: var(--rouge); font-size: 14px; font-weight: 700; margin: 8px 0 0; }
 .message-erreur-icone {
   flex-shrink: 0; width: 20px; height: 20px; border-radius: 50%;
@@ -947,6 +949,24 @@ label.radio input { width: 20px; height: 20px; margin: 0; flex: 0 0 auto; }
 }
 .panier-collant .total { color: #fff; }
 .panier-collant small { color: #bbf7d0; }
+
+/* --- Barre d'action collante du formulaire d'ajout produit (0.9.1, D43) ------
+   Le bouton « Ajouter le produit » reste visible sans défiler : la barre
+   colle à 96 px + zone sûre du bas de l'écran — au-dessus de la navigation
+   basse (64 px) et du bouton « + » central admin qui dépasse de 22 px
+   (86 px + zone sûre), avec 10 px de marge. Fond plein pour couvrir les
+   champs qui défilent dessous ; marges négatives pour joindre les bords
+   de la carte. */
+.barre-action-ajout {
+  position: sticky; bottom: calc(96px + env(safe-area-inset-bottom, 0px)); z-index: 5;
+  background: var(--blanc);
+  margin: 16px -16px -16px;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--bordure);
+  border-radius: 0 0 var(--rayon) var(--rayon);
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.08);
+}
+.barre-action-ajout .texte-erreur { margin: 0 0 8px; }
 
 /* --- Progression (nouveau — pas dans le prototype : le prototype utilise
    `.barre-progres` + `<i>` ; les deux formes sont stylées) -------------------- */
