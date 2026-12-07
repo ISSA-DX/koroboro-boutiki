@@ -1,0 +1,80 @@
+# Build iOS (simulateur, non signé) — Koroboro Boutiki
+# ---------------------------------------------------------------------------
+# Pourquoi ce workflow existe : le build iOS est impossible sur la VM Linux
+# de développement Muse (pas de macOS, pas de Xcode, pas de CocoaPods). Le
+# build iOS se fait donc ici, sur un runner macOS GitHub Actions, comme le
+# build APK Android se fait sur ubuntu-latest (voir android.yml).
+#
+# Ce que ce workflow fait : il compile l'app pour le SIMULATEUR iOS, sans
+# signature. Aucun certificat Apple, aucun profil de provisionnement, aucun
+# compte Apple Developer n'est nécessaire. Il sert à détecter les erreurs
+# de compilation iOS (Swift, CocoaPods, Capacitor) avant toute tentative
+# de distribution.
+#
+# Ce que ce workflow NE fait PAS : il ne produit pas d'IPA installable sur
+# un vrai iPhone. Pour TestFlight / App Store, il faut un compte Apple
+# Developer (99 $/an), des certificats et des profils — voir IOS-README.md.
+#
+# Déclenchement : manuel (workflow_dispatch) ou sur un tag v* (ex.
+# v0.9.0-ios). Le schéma Xcode « App » est partagé dans le dépôt
+# (ios/App/App.xcodeproj/xcshareddata/xcschemes/App.xcscheme) pour que
+# `xcodebuild -scheme App` fonctionne sur le runner.
+#
+# Prérequis : le dépôt GitHub doit contenir apps/mobile (avec
+# package-lock.json et ios/). Aucun secret n'est nécessaire pour ce build
+# simulateur.
+name: Build iOS (simulateur)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-ios-simulator:
+    runs-on: macos-latest
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Installer Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+
+      - name: Installer les dépendances web
+        working-directory: apps/mobile
+        run: npm ci
+
+      - name: Construire l'app web
+        working-directory: apps/mobile
+        run: npm run build
+
+      # Le sync iOS copie les assets web dans ios/App/App/public, régénère
+      # capacitor.config.json et lance `pod install` (CocoaPods est
+      # préinstallé sur les runners macOS).
+      - name: Synchroniser Capacitor (iOS)
+        working-directory: apps/mobile
+        run: npx cap sync ios
+
+      - name: Installer les Pods CocoaPods
+        working-directory: apps/mobile/ios/App
+        run: pod install
+
+      # Build SIMULATEUR uniquement, sans signature (CODE_SIGNING_ALLOWED=NO).
+      # -derivedDataPath rend le chemin de l'app produite prévisible pour
+      # l'étape de publication. Xcode 16 (runner macos-latest) requis par
+      # Capacitor 7.
+      - name: Compiler pour le simulateur (sans signature)
+        working-directory: apps/mobile/ios/App
+        run: xcodebuild -workspace App.xcworkspace -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+
+      - name: Publier l'app simulateur
+        uses: actions/upload-artifact@v4
+        with:
+          name: koroboro-boutiki-ios-simulator-app
+          path: apps/mobile/ios/App/build/Build/Products/Debug-iphonesimulator/App.app
+          if-no-files-found: warn
