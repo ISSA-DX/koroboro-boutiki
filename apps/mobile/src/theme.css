@@ -688,3 +688,13 @@ label.radio input { width: 20px; height: 20px; margin: 0; flex: 0 0 auto; }
 /* Filtres catalogue : barre blanche collante, lisible sur fond papier. */
 .espace-admin .filtres-catalogue { background: var(--admin-fond); }
 
+
+/* --- Graphiques admin « Ventes & stock » (D31, 0.5.0) ----------------------- */
+/* Petits multiples de la vue D : une mini-carte par boutique. Les barres
+   réutilisent .barre-vente ; seuls les remplissages changent de couleur
+   selon le niveau d'alerte (vert / ambre / rouge, langage D30). */
+.graphiques-admin .mini-carte-stock { border: 1px solid var(--bordure); border-radius: 12px; padding: 12px; margin-top: 12px; background: var(--blanc); }
+.barre-vente-petite { height: 10px; }
+.remplissage-stock-ok { height: 100%; background: var(--vert-moyen); border-radius: 7px; transition: width 0.5s ease; }
+.remplissage-stock-ambre { height: 100%; background: var(--ambre); border-radius: 7px; transition: width 0.5s ease; }
+.remplissage-stock-rouge { height: 100%; background: var(--rouge); border-radius: 7px; transition: width 0.5s ease; }

@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Admin — ajouter un produit depuis l'interface (v0.5.0, demande d'Issa)
+// Admin — ajouter un produit depuis l'interface (0.4.2, demande d'Issa)
 // ---------------------------------------------------------------------------
 // Sans coder : nom, type, formats, prix (vente + achat admin seul), ventes
 // estimées, photo, et les boutiques qui le voient (toutes, ou une sélection).
@@ -7,8 +7,8 @@
 // visées ; il part au serveur par la file de synchronisation (action 'produit').
 // ---------------------------------------------------------------------------
 
-import { useState } from 'react';
-import { PRODUITS, type Produit } from '../data/seed';
+import { useEffect, useState } from 'react';
+import { PRODUITS, type Boutique, type Produit } from '../data/seed';
 import { fcfa } from '../lib/format';
 import type { useMagasin } from '../lib/store';
 import {
@@ -56,12 +56,26 @@ function lirePhoto(fichier: File): Promise<string> {
 export function AjoutProduitAdmin({
   magasin,
   onAjoute,
+  ouvertInitial,
+  onOuvertInitialConsomme,
+  onAllouerStock,
 }: {
   magasin: Magasin;
   onAjoute?: (p: Produit) => void;
+  /** Ouvrir le formulaire dès le montage (raccourci du tableau de bord). */
+  ouvertInitial?: boolean;
+  /** Appelé une fois au montage quand ouvertInitial a été consommé. */
+  onOuvertInitialConsomme?: () => void;
+  /** « Allouer le stock de départ » : ouvre la fiche de la boutique. */
+  onAllouerStock?: (boutiqueId: string) => void;
 }) {
   const categories = Array.from(new Set(PRODUITS.map((p) => p.categorie)));
-  const [ouvert, setOuvert] = useState(false);
+  const [ouvert, setOuvert] = useState(ouvertInitial ?? false);
+  // 0.5.0 : la demande d'ouverture ne vaut qu'une fois (au montage).
+  useEffect(() => {
+    if (ouvertInitial) onOuvertInitialConsomme?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [nom, setNom] = useState('');
   const [categorie, setCategorie] = useState(categories[0] ?? '');
   const [autreCategorie, setAutreCategorie] = useState('');
@@ -75,6 +89,8 @@ export function AjoutProduitAdmin({
   const [boutiques, setBoutiques] = useState<string[]>([]);
   const [erreur, setErreur] = useState('');
   const [message, setMessage] = useState('');
+  // 0.5.0 : récapitulatif par boutique après l'ajout (A7).
+  const [confirmation, setConfirmation] = useState<{ produit: Produit; boutiques: string[] } | null>(null);
 
   const vente = parseInt(prixVente, 10);
   const achat = parseInt(prixAchat, 10);
@@ -123,14 +139,57 @@ export function AjoutProduitAdmin({
       { produitId: produit.id, ...nouveau, image: nouveau.image ?? null },
     );
     setErreur('');
-    setMessage(
-      `${produit.nom} ajouté au catalogue (${produit.id}) — visible par ${
-        portee === 'toutes' ? 'toutes les boutiques' : `${boutiques.length} boutique(s)`
-      }.${magasin.enLigne ? '' : ' Hors ligne : il partira au serveur au retour du réseau.'}`,
-    );
+    setMessage('');
+    // 0.5.0 (A7) : récapitulatif par boutique, avec le stock de départ à allouer.
+    const boutiquesConcernees =
+      portee === 'toutes'
+        ? magasin.boutiques.map((b) => b.id)
+        : [...boutiques];
+    setConfirmation({ produit, boutiques: boutiquesConcernees });
     reinitialiser();
     setOuvert(false);
     onAjoute?.(produit);
+  }
+
+  // 0.5.0 (A7) : carte récapitulative après l'ajout — produit, prix,
+  // boutiques concernées et état « Nouveau » par boutique, avec le bouton
+  // vers l'allocation du stock de départ (décision d'Issa n° 1 : bouton,
+  // pas de champ dans le formulaire).
+  if (!ouvert && confirmation) {
+    const boutiquesConcernees = confirmation.boutiques
+      .map((id) => magasin.boutiques.find((b) => b.id === id))
+      .filter((b): b is Boutique => !!b);
+    return (
+      <div className="carte carte-ajout">
+        <h3 style={{ marginTop: 0 }}>{confirmation.produit.nom} ajouté au catalogue</h3>
+        <p className="etiquette" style={{ marginTop: 0 }}>
+          {confirmation.produit.id} · {fcfa(confirmation.produit.prixVente)} · {confirmation.produit.categorie}
+          {magasin.enLigne ? '' : ' · Hors ligne : il partira au serveur au retour du réseau.'}
+        </p>
+        <p style={{ marginBottom: 4 }}>
+          <strong>Visible par : {boutiquesConcernees.length} boutique(s)</strong>
+        </p>
+        <ul className="liste-simple">
+          {boutiquesConcernees.map((b) => (
+            <li key={b.id} className="ligne">
+              <span>{b.nom}</span>
+              <span className="pastille pastille-ambre">Nouveau — pas encore en stock</span>
+            </li>
+          ))}
+        </ul>
+        <p className="etiquette">Le produit est commandable par les boutiques, avec un stock de 0 pour l’instant.</p>
+        <div className="rangee-actions">
+          {onAllouerStock && boutiquesConcernees.length > 0 && (
+            <button type="button" className="btn btn-primaire" onClick={() => onAllouerStock(boutiquesConcernees[0].id)}>
+              Allouer le stock de départ
+            </button>
+          )}
+          <button type="button" className="btn btn-secondaire" onClick={() => setConfirmation(null)}>
+            Terminer
+          </button>
+        </div>
+      </div>
+    );
   }
 
   if (!ouvert) {
@@ -142,7 +201,7 @@ export function AjoutProduitAdmin({
             <p className="etiquette" style={{ margin: 0 }}>{PRODUITS.length} produits · visibles par les boutiques selon votre choix</p>
           </div>
         </div>
-        <button type="button" className="btn btn-primaire espacement-haut" onClick={() => { setOuvert(true); setMessage(''); }}>
+        <button type="button" className="btn btn-primaire espacement-haut" onClick={() => { setOuvert(true); setMessage(''); setConfirmation(null); }}>
           + Ajouter un produit
         </button>
         {message && <p className="message-ok">{message}</p>}
@@ -201,8 +260,8 @@ export function AjoutProduitAdmin({
       </div>
       <div className="deux-colonnes">
         <label>
-          Prix de vente (FCFA)
-          <input type="number" inputMode="numeric" min={100} step={100} value={prixVente} onChange={(e) => setPrixVente(e.target.value)} />
+          Prix de vente (FCFA, 1 000 au moins)
+          <input type="number" inputMode="numeric" min={1000} step={100} value={prixVente} onChange={(e) => setPrixVente(e.target.value)} />
         </label>
         <label>
           Prix d’achat (admin seul)
@@ -279,7 +338,7 @@ export function AjoutProduitAdmin({
       <button type="button" className="btn btn-primaire" onClick={enregistrer}>
         Ajouter au catalogue
       </button>
-      <button type="button" className="btn btn-secondaire espacement-haut" onClick={() => { setOuvert(false); setErreur(''); }}>
+      <button type="button" className="btn btn-secondaire espacement-haut" onClick={() => { setOuvert(false); setErreur(''); setConfirmation(null); }}>
         Annuler
       </button>
     </div>

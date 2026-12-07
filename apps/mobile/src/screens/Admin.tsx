@@ -15,7 +15,7 @@
 // de crédit. Cette règle est affichée à l'écran.
 // ---------------------------------------------------------------------------
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { LISTE_PRIX, PRODUITS, REGLES, TOURNEE, pastilleStock } from '../data/seed';
 import type { Boutique, Produit, StatutCommande, Visite } from '../data/seed';
@@ -53,6 +53,8 @@ import {
 } from '../data/admin';
 import type { Litige, StatutLitige } from '../data/admin';
 import { BandeauExemple, BarreSynchro } from '../components/ui';
+import { GraphiquesAdmin } from '../components/GraphiquesAdmin';
+import { estVisible } from '../lib/catalogue';
 import { AjoutProduitAdmin, ModifierProduitAdmin, PorteeProduit, ProduitsRetiresAdmin, RetraitProduitAdmin } from './AdminCatalogue';
 
 type Magasin = ReturnType<typeof useMagasin>;
@@ -265,7 +267,12 @@ export function construireNotifications(magasin: Magasin, admin: Admin): Notific
 
 function stockPourAdmin(boutiqueId: string, produit: Produit, magasin: Magasin): number | null {
   if (boutiqueId === 'B104') return magasin.stockDe(produit.id);
-  return stockDeclare(boutiqueId, produit);
+  const declare = stockDeclare(boutiqueId, produit);
+  // 0.5.0 : un produit ajouté par l'admin et visible par la boutique n'a
+  // jamais été livré — son stock est 0, pas « sans données » (statut
+  // « Nouveau » unifié, comme dans pastilleStockBoutique).
+  if (declare === null && produit.ajouteParAdmin && estVisible(produit, boutiqueId)) return 0;
+  return declare;
 }
 
 function CarteBoutiqueAdmin({
@@ -273,13 +280,23 @@ function CarteBoutiqueAdmin({
   magasin,
   admin,
   commandes,
+  ouvrirAllocationInitial,
 }: {
   boutique: Boutique;
   magasin: Magasin;
   admin: Admin;
   commandes: ReturnType<typeof fusionnerCommandes>;
+  /** Ouvrir le formulaire d'allocation dès le montage (0.5.0). */
+  ouvrirAllocationInitial?: boolean;
 }) {
   const [formulaireOuvert, setFormulaireOuvert] = useState(false);
+  // 0.5.0 : ouvrir le formulaire d'allocation dès le montage, pré-rempli
+  // avec les quantités recommandées (dont le stock de départ du produit
+  // qui vient d'être ajouté).
+  useEffect(() => {
+    if (ouvrirAllocationInitial) ouvrirFormulaire();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [quantites, setQuantites] = useState<Record<string, string>>({});
   const [livreur, setLivreur] = useState(LIVREURS_EXEMPLE[0]);
   const [jour, setJour] = useState(JOURS_LIVRAISON_EXEMPLE[0]);
@@ -296,7 +313,7 @@ function CarteBoutiqueAdmin({
   const recommandations = PRODUITS.map((p) => {
     const stock = stockPourAdmin(boutique.id, p, magasin);
     if (stock === null) return null;
-    const reco = quantiteRecommandee(p, stock);
+    const reco = quantiteRecommandee(boutique.id, p, stock);
     return reco > 0 ? { produit: p, quantite: reco } : null;
   }).filter((r): r is { produit: Produit; quantite: number } => r !== null);
 
@@ -521,7 +538,9 @@ function DonutSanteStock({ boutiques, commandes, magasin }: { boutiques: Boutiqu
       stocksB104: magasin.etat.stocks,
       creditsB104: magasin.etat.credits,
     });
-    total += 16;
+    // 0.5.0 (A5) : le total compte les produits visibles par la boutique,
+    // plus 16 codé en dur (faux dès qu'un produit est ajouté).
+    total += PRODUITS.filter((p) => estVisible(p, b.id)).length;
     alertes += perf.nbAlertes;
     ruptures += perf.nbRuptures;
   });
@@ -652,9 +671,12 @@ function StockTempsReelAdmin({
 export function AccueilAdmin({
   magasin,
   onNaviguer,
+  onAjouterProduit,
 }: {
   magasin: Magasin;
   onNaviguer?: (onglet: string) => void;
+  /** Raccourci « + Ajouter un produit » (0.5.0) : ouvre le formulaire d'ajout. */
+  onAjouterProduit?: () => void;
 }) {
   const admin = useAdmin();
   const commandes = fusionnerCommandes(magasin.etat.commandes, admin.etat);
@@ -671,16 +693,6 @@ export function AccueilAdmin({
   const encaisse = especesLivrees.reduce((s, c) => s + encaisseCommande(c), 0);
   const ecart = attendu - encaisse;
   const litigesOuverts = admin.etat.litiges.filter((l) => l.statut !== 'cloture').length;
-  // Ventes 14 j par boutique (EXEMPLE) pour le graphique en barres.
-  const ventesParBoutique = magasin.boutiques.map((b) => {
-    const perf = performanceBoutique(b.id, {
-      commandes,
-      stocksB104: magasin.etat.stocks,
-      creditsB104: magasin.etat.credits,
-    });
-    return { boutique: b, valeur: perf.ventes14jValeurFcfa, unites: perf.ventes14jUnites };
-  });
-  const maxVentes = Math.max(1, ...ventesParBoutique.map((v) => v.valeur));
   // Commandes par boutique (v0.4.1) : le nombre de commandes est affiché
   // boutique par boutique, avec la même règle partagée (performanceBoutique)
   // que les cartes ci-dessous et que « Mes performances » du boutiquier.
@@ -767,6 +779,14 @@ export function AccueilAdmin({
             <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('finances')}>
               Finances et critères J+90
             </button>
+            {/* 0.5.0 : raccourci vers le formulaire d'ajout de produit. */}
+            <button
+              type="button"
+              className="btn btn-secondaire"
+              onClick={() => (onAjouterProduit ? onAjouterProduit() : onNaviguer('prix'))}
+            >
+              + Ajouter un produit
+            </button>
           </div>
         </div>
       )}
@@ -798,18 +818,9 @@ export function AccueilAdmin({
 
       <DonutSanteStock boutiques={magasin.boutiques} commandes={commandes} magasin={magasin} />
 
-      <div className="carte">
-        <h3 style={{ marginTop: 0 }}>Ventes détail estimées — 14 jours, par boutique (EXEMPLE)</h3>
-        {ventesParBoutique.map((v) => (
-          <div key={v.boutique.id} style={{ marginBottom: 10 }}>
-            <div className="ligne"><span>{v.boutique.nom}</span><strong>{fcfa(v.valeur)}</strong></div>
-            <div className="barre-vente" role="img" aria-label={`${v.boutique.nom} : ${v.unites} unités, ${fcfa(v.valeur)}`}>
-              <div className="remplissage-vente" style={{ width: `${Math.round((v.valeur / maxVentes) * 100)}%` }} />
-            </div>
-            <div className="etiquette">{v.unites} unités vendues (EXEMPLE)</div>
-          </div>
-        ))}
-      </div>
+      {/* 0.5.0 (D31) : la carte « Ventes détail » devient la section
+          « Ventes & stock » (vues A + E + D, défaut D). */}
+      <GraphiquesAdmin magasin={magasin} commandes={commandes} />
 
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Alertes rupture par quartier</h3>
@@ -1130,7 +1141,20 @@ export function CommandesAdmin({ magasin }: { magasin: Magasin }) {
 }
 
 /* --- Catalogue & prix admin (A04/A05) : brouillon, publication, journal -- */
-export function PrixAdmin({ magasin }: { magasin: Magasin }) {
+export function PrixAdmin({
+  magasin,
+  ouvrirAjout,
+  onAjoutOuvert,
+  onAllouerStock,
+}: {
+  magasin: Magasin;
+  /** Ouvrir le formulaire d'ajout dès le montage (raccourci du tableau de bord, 0.5.0). */
+  ouvrirAjout?: boolean;
+  /** Appelé une fois quand la demande d'ouverture a été consommée. */
+  onAjoutOuvert?: () => void;
+  /** « Allouer le stock de départ » (0.5.0) : ouvre la fiche de la boutique. */
+  onAllouerStock?: (boutiqueId: string) => void;
+}) {
   const admin = useAdmin();
   const [brouillons, setBrouillons] = useState<Record<string, { vente: string; achat: string }>>(() => {
     const init: Record<string, { vente: string; achat: string }> = {};
@@ -1151,12 +1175,15 @@ export function PrixAdmin({ magasin }: { magasin: Magasin }) {
   const [messageCatalogue, setMessageCatalogue] = useState('');
   const [filtre, setFiltre] = useState('');
   const [categorieFiltre, setCategorieFiltre] = useState('');
+  // 0.5.0 (A6) : « Voir comme » — ce que voit une boutique.
+  const [voirComme, setVoirComme] = useState('');
   const categoriesCatalogue = Array.from(new Set(PRODUITS.map((p) => p.categorie)));
   const recherche = filtre.trim().toLowerCase();
   const produitsAffiches = PRODUITS.filter(
     (p) =>
       (!categorieFiltre || p.categorie === categorieFiltre) &&
-      (!recherche || p.nom.toLowerCase().includes(recherche) || p.id.toLowerCase() === recherche),
+      (!recherche || p.nom.toLowerCase().includes(recherche) || p.id.toLowerCase() === recherche) &&
+      (!voirComme || estVisible(p, voirComme)),
   );
 
   function enregistrerBrouillon(id: string, vente: number, achat: number) {
@@ -1266,6 +1293,9 @@ export function PrixAdmin({ magasin }: { magasin: Magasin }) {
       <BandeauExemple />
       <AjoutProduitAdmin
         magasin={magasin}
+        ouvertInitial={ouvrirAjout}
+        onOuvertInitialConsomme={onAjoutOuvert}
+        onAllouerStock={onAllouerStock}
         onAjoute={(p) => {
           setBrouillons((b) => ({ ...b, [p.id]: { vente: String(p.prixVente), achat: String(p.prixAchat) } }));
           admin.mettreAJour({
@@ -1339,6 +1369,22 @@ export function PrixAdmin({ magasin }: { magasin: Magasin }) {
               onClick={() => setCategorieFiltre(c)}
             >
               {c}
+            </button>
+          ))}
+        </div>
+        {/* 0.5.0 (A6) : « Voir comme » — ce que voit une boutique. */}
+        <div className="puces" role="group" aria-label="Voir comme la boutique">
+          <button type="button" className={voirComme === '' ? 'puce active' : 'puce'} onClick={() => setVoirComme('')}>
+            Toutes les boutiques
+          </button>
+          {magasin.boutiques.map((b) => (
+            <button
+              key={b.id}
+              type="button"
+              className={voirComme === b.id ? 'puce active' : 'puce'}
+              onClick={() => setVoirComme(b.id)}
+            >
+              {b.nom.replace('Boutique Exemple ', '')}
             </button>
           ))}
         </div>
@@ -1555,7 +1601,7 @@ export function TourneesAdmin({ magasin }: { magasin: Magasin }) {
     return PRODUITS.map((p) => {
       const stock = stockDeclare(boutiqueId, p);
       if (stock === null) return null; // Aucun stock déclaré : pas de recommandation inventée.
-      const reco = quantiteRecommandee(p, stock);
+      const reco = quantiteRecommandee(boutiqueId, p, stock);
       if (reco <= 0) return null;
       return {
         nom: p.nom,
@@ -1728,10 +1774,28 @@ export function TourneesAdmin({ magasin }: { magasin: Magasin }) {
 }
 
 /* --- Boutiques admin (A08/A09) : liste + fiche boutique ------------------- */
-export function BoutiquesAdmin({ magasin }: { magasin: Magasin }) {
+export function BoutiquesAdmin({
+  magasin,
+  boutiqueInitiale,
+  ouvrirAllocation,
+  onIntentConsomme,
+}: {
+  magasin: Magasin;
+  /** Fiche à ouvrir dès le montage (« Allouer le stock de départ », 0.5.0). */
+  boutiqueInitiale?: string | null;
+  /** Ouvrir le formulaire d'allocation de la fiche dès le montage. */
+  ouvrirAllocation?: boolean;
+  /** Appelé une fois quand la demande a été consommée. */
+  onIntentConsomme?: () => void;
+}) {
   const admin = useAdmin();
   const commandes = fusionnerCommandes(magasin.etat.commandes, admin.etat);
-  const [selectionnee, setSelectionnee] = useState<string | null>(null);
+  const [selectionnee, setSelectionnee] = useState<string | null>(boutiqueInitiale ?? null);
+  // 0.5.0 : la demande d'ouverture ne vaut qu'une fois (au montage).
+  useEffect(() => {
+    if (boutiqueInitiale) onIntentConsomme?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [message, setMessage] = useState<string | null>(null);
 
   function approuver(boutiqueId: string) {
@@ -1812,7 +1876,7 @@ export function BoutiquesAdmin({ magasin }: { magasin: Magasin }) {
           )}
         </div>
 
-        <CarteBoutiqueAdmin boutique={b} magasin={magasin} admin={admin} commandes={commandes} />
+        <CarteBoutiqueAdmin boutique={b} magasin={magasin} admin={admin} commandes={commandes} ouvrirAllocationInitial={ouvrirAllocation ?? false} />
 
         <div className="carte">
           <h3 style={{ marginTop: 0 }}>Ce qui lui manque</h3>

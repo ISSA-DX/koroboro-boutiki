@@ -819,3 +819,75 @@ iPhone, refusée par Issa (D20).
   `env(safe-area-inset-bottom)`, tap-highlight iOS neutralisé dans
   l'espace admin.
 - **Version** : 0.4.3, versionCode 6. Tag de release : `v0.4.3-android` (décision d'Issa le 2026-12-06 : le design sort seul en 0.4.3 ; la 0.5.0 combinée PR #2 + design n'est plus d'actualité — la PR #2 sera rebasée après et prendra le numéro suivant).
+
+## D31 — Tableau de bord admin : fiabilisation du flux produit + graphiques « Ventes & stock » (2026-12-07, demande d'Issa)
+
+Demande d'Issa (2026-12-07) : retravailler la partie Admin, en priorité
+l'ajout de produits — ciblage par boutique, toutes les informations
+nécessaires, produit visible sur la plateforme du boutiquier y compris
+dans les visualisations, avec son statut. Analyse préalable :
+`koroboro-boutiki-admin-graphs/analyse-ajout-produit-admin.md` (8 manques
+priorisés) et `ANALYSE-ET-PROPOSITION.md` (vues A + E + D). Décisions
+d'Issa avant construction : stock de départ par bouton vers l'allocation
+(n° 1), prix par boutique PLUS TARD (n° 2), statut « Nouveau » jusqu'à la
+première réception en boutique (n° 5), ordre en deux étapes 0.5.0 puis
+0.6.0 (n° 7). Les décisions n° 3 (ajout en masse), n° 4 (champs
+supplémentaires) et n° 6 (variantes) restent ouvertes pour la 0.6.0.
+
+- **Statut « Nouveau » unifié (A4, P0)** : le cas `ajouteParAdmin &&
+  stock 0` est appliqué dans `pastilleStockBoutique` (`data/admin.ts`,
+  comme `pastilleStock` côté boutiquier) ; un produit « Nouveau » ne
+  compte plus comme une rupture dans `performanceBoutique`, dans
+  `inventaireBoutique` ni dans `alertesRuptureParQuartier` (il y passe
+  en « à surveiller ») ; il reste compté en alerte (ambre) — dans
+  l'anneau il tombe donc en « À surveiller », pas en « En stock ».
+  `pastilleStockBoutique` ne dit plus « En stock · Infinity jours »
+  quand un produit n'a aucune vente estimée. `stockPourAdmin`
+  (`Admin.tsx`) renvoie 0 (et non null) pour un produit ajouté par
+  l'admin et visible par la boutique : la fiche boutique affiche elle
+  aussi « Nouveau — pas encore en stock », et le produit figure dans
+  les recommandations d'allocation de chaque boutique concernée.
+- **Anneau « Santé du stock » (A5)** : le dénominateur n'est plus 16
+  codé en dur mais `PRODUITS.length` filtré par `estVisible`, par
+  boutique.
+- **Validations alignées (A9, P1)** : prix de vente ≥ 1 000 FCFA
+  partout (ajout mobile `verifierNouveauProduit`, serveur
+  `creerProduit`, publication — qui l'exigeait déjà), prix d'achat
+  strictement inférieur au prix de vente partout (mobile : `>=`
+  refusé ; serveur : déjà strict), nom ≥ 3 lettres partout (mobile
+  déjà, serveur `creerProduit` / `modifierProduit` : 2 → 3).
+- **Confirmation par boutique + stock de départ (A7, C1)** : après
+  l'ajout, une carte récapitulative liste les boutiques concernées
+  avec l'état « Nouveau — pas encore en stock » et un bouton
+  « Allouer le stock de départ » (ouvre la fiche de la première
+  boutique concernée, onglet Boutiques, formulaire d'allocation
+  pré-rempli avec la quantité suggérée) ; raccourci
+  « + Ajouter un produit » dans « À traiter aujourd'hui » (ouvre
+  l'onglet Produits, formulaire ouvert) ; filtre « Voir comme »
+  (Toutes / #104 / #105 / …) dans le catalogue. Intentions de
+  navigation ponctuelles dans `App.tsx` (une seule utilisation
+  chacune, consommées au montage).
+- **Correctif `quantiteRecommandee` (A12)** : la quantité recommandée
+  utilise la consommation propre à chaque boutique
+  (`joursRestantsBoutique` / `ventes14jPour`) au lieu de celle de B104 ;
+  la signature devient `quantiteRecommandee(boutiqueId, produit,
+  stock)` (deux appels mis à jour : fiche boutique, tournées).
+  Commentaires `v0.5.0` → `0.4.2` (`AdminCatalogue.tsx`,
+  `lib/catalogue.ts`, `server/src/lib/catalogue.ts`) (C11).
+- **Nouvelle section « Ventes & stock »** (tableau de bord, composant
+  `GraphiquesAdmin`, helpers purs `lib/graphiques-admin.ts`) : 3 vues en
+  barres horizontales — A « Par boutique » (ventes 14 j, classées,
+  bascule FCFA/unités, total réseau), E « Par produit » (réseau,
+  classées, détail par boutique au tap), D « Stock par boutique »
+  (petits multiples, top 5 urgents, barre = jours de stock restants,
+  couleur = alerte, quantité à commander) — vue par défaut : D. La
+  carte « Ventes détail » est remplacée par cette section ; l'anneau
+  « Santé du stock » est conservé. Aucune donnée nouvelle (mêmes
+  helpers et mêmes données EXEMPLE).
+- **Garanties** : « Commandes par boutique » par boutique conservée ;
+  un seul bouton « Se déconnecter » ; admin e-mail seul ; paiements
+  simulés étiquetés ; démo hors ligne inchangée (un produit ajouté sur
+  un téléphone n'atteint pas les autres sans serveur hébergé).
+- **Tests** : mobile 97/97 (85 de base + 12 nouveaux), serveur 43/43
+  (42 de base + 1 nouveau), build web 0 erreur.
+- **Version** : 0.5.0, versionCode 8. Tag de release : `v0.5.0-android`.

@@ -1213,3 +1213,26 @@ test('phase 2 — retrait d’un produit : invisible et non commandable, histori
   const vus = (await api('/api/produits', { entetes: ENTETE_BOUTIQUIER })).json as { id: string }[];
   assert.ok(vus.some((x) => x.id === 'P94'));
 });
+
+test('v0.5.0 — validation alignée côté serveur : vente ≥ 1 000 F, achat < vente, nom ≥ 3 lettres', async () => {
+  const base = { produitId: 'P95', nom: 'Thé Exemple Aligné', categorie: 'Épicerie', formatLivraison: 'Carton', prixVente: 5000, prixAchat: 4000 };
+  // Vente < 1 000 F refusée (avant : 100 F suffisaient côté serveur).
+  const vente500 = await api('/api/produits', { methode: 'POST', entetes: ENTETE_ADMIN, corps: { ...base, prixVente: 500 } });
+  assert.equal(vente500.statut, 400);
+  const vente999 = await api('/api/produits', { methode: 'POST', entetes: ENTETE_ADMIN, corps: { ...base, prixVente: 999 } });
+  assert.equal(vente999.statut, 400);
+  // Achat égal à la vente refusé.
+  const achatEgal = await api('/api/produits', { methode: 'POST', entetes: ENTETE_ADMIN, corps: { ...base, prixAchat: 5000 } });
+  assert.equal(achatEgal.statut, 400);
+  // Nom trop court refusé (avant : 2 lettres suffisaient côté serveur).
+  const nomCourt = await api('/api/produits', { methode: 'POST', entetes: ENTETE_ADMIN, corps: { ...base, nom: 'Th' } });
+  assert.equal(nomCourt.statut, 400);
+  // Cas limites acceptés : vente 1 000 F, nom 3 lettres.
+  const ok = await api('/api/produits', { methode: 'POST', entetes: ENTETE_ADMIN, corps: { ...base, prixVente: 1000, prixAchat: 900, nom: 'Thé' } });
+  assert.equal(ok.statut, 201);
+  // Modification : nom trop court refusé aussi (avant : 2 lettres suffisaient).
+  const modifCourte = await api('/api/produits/P95', { methode: 'PATCH', entetes: ENTETE_ADMIN, corps: { nom: 'Th' } });
+  assert.equal(modifCourte.statut, 400);
+  const modifOk = await api('/api/produits/P95', { methode: 'PATCH', entetes: ENTETE_ADMIN, corps: { nom: 'Thé vert' } });
+  assert.equal(modifOk.statut, 200);
+});

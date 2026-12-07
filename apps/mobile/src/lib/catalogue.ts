@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Catalogue vivant (v0.5.0) — produits ajoutés par l'admin depuis l'interface
+// Catalogue vivant (0.4.2) — produits ajoutés par l'admin depuis l'interface
 // ---------------------------------------------------------------------------
 // L'admin ajoute un produit sans toucher au code : nom, type, formats, prix,
 // photo, et les boutiques qui le voient (toutes, ou une sélection). Le produit
@@ -200,9 +200,9 @@ export function verifierNouveauProduit(n: NouveauProduit): string | null {
   }
   if (!n.categorie.trim()) return 'Choisissez le type de produit.';
   if (!n.formatLivraison.trim()) return 'Indiquez le format livré (sac, carton, bidon…).';
-  if (!Number.isInteger(n.prixVente) || n.prixVente < 100) return 'Prix de vente invalide (100 FCFA au moins).';
+  if (!Number.isInteger(n.prixVente) || n.prixVente < 1000) return 'Prix de vente invalide (1 000 FCFA au moins, comme pour la publication).';
   if (!Number.isInteger(n.prixAchat) || n.prixAchat < 0) return 'Prix d’achat invalide.';
-  if (n.prixAchat > n.prixVente) return 'Le prix d’achat dépasse le prix de vente : la marge serait négative.';
+  if (n.prixAchat >= n.prixVente) return 'Le prix d’achat doit être inférieur au prix de vente : la marge serait nulle ou négative.';
   if (!Number.isInteger(n.ventesSemaine) || n.ventesSemaine < 0) return 'Ventes par semaine invalides.';
   return null;
 }

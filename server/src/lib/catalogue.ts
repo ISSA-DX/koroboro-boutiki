@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Catalogue — produits ajoutés par l'admin (v0.5.0)
+// Catalogue — produits ajoutés par l'admin (0.4.2)
 // ---------------------------------------------------------------------------
 // L'admin ajoute un produit depuis l'interface, sans coder, et choisit les
 // boutiques qui le voient : toutes (boutiques = null) ou une sélection
@@ -63,13 +63,13 @@ export async function creerProduit(prisma: PrismaClient, d: DonneesNouveauProdui
   const categorie = texte(d.categorie);
   const formatLivraison = texte(d.formatLivraison);
   const formatVente = texte(d.formatVente) || formatLivraison;
-  if (nom.length < 2) throw erreurMetier(400, 'Nom du produit requis (2 caractères au moins).');
+  if (nom.length < 3) throw erreurMetier(400, 'Nom du produit requis (3 caractères au moins).');
   if (!categorie) throw erreurMetier(400, 'Type de produit requis.');
   if (!formatLivraison) throw erreurMetier(400, 'Format de livraison requis.');
   const prixVente = d.prixVente;
   const prixAchat = d.prixAchat;
-  if (!Number.isInteger(prixVente) || (prixVente as number) < 100) {
-    throw erreurMetier(400, 'Prix de vente invalide (entier, 100 FCFA au moins).');
+  if (!Number.isInteger(prixVente) || (prixVente as number) < 1000) {
+    throw erreurMetier(400, 'Prix de vente invalide (entier, 1 000 FCFA au moins).');
   }
   if (!Number.isInteger(prixAchat) || (prixAchat as number) < 0 || (prixAchat as number) >= (prixVente as number)) {
     throw erreurMetier(400, 'Prix d’achat invalide : il doit être inférieur au prix de vente.');
@@ -131,7 +131,7 @@ export async function modifierProduit(prisma: PrismaClient, id: string, d: Donne
   const data: Record<string, unknown> = {};
   if (d.nom !== undefined) {
     const nom = texte(d.nom);
-    if (nom.length < 2) throw erreurMetier(400, 'Nom du produit requis (2 caractères au moins).');
+    if (nom.length < 3) throw erreurMetier(400, 'Nom du produit requis (3 caractères au moins).');
     data.nom = nom;
   }
   if (d.categorie !== undefined) {

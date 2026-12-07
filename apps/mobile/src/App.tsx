@@ -79,6 +79,13 @@ const ONGLETS: Record<Role, Onglet[]> = {
 export default function App() {
   const magasin = useMagasin();
   const [onglet, setOnglet] = useState('accueil');
+  // 0.5.0 : intentions de navigation ponctuelles entre écrans admin —
+  // « + Ajouter un produit » (tableau de bord → formulaire d'ajout ouvert)
+  // et « Allouer le stock de départ » (catalogue → fiche boutique, formulaire
+  // d'allocation ouvert). Chaque intention ne vaut qu'une fois.
+  const [ouvrirAjout, setOuvrirAjout] = useState(false);
+  const [cibleBoutique, setCibleBoutique] = useState<string | null>(null);
+  const [ouvrirAllocation, setOuvrirAllocation] = useState(false);
   // Écran de connexion choisi sur l'écran d'entrée (v0.3.0).
   const [choix, setChoix] = useState<ChoixEntree | null>(null);
   // Guide revu à la demande (bouton « Revoir le guide »).
@@ -193,11 +200,41 @@ export default function App() {
           {role === 'boutiquier' && ongletActif === 'commandes' && <CommandesBoutiquier magasin={magasin} nav={nav} />}
           {role === 'boutiquier' && ongletActif === 'boutique' && <MaBoutique magasin={magasin} onRevoirGuide={revoirLeGuide} />}
 
-          {role === 'admin' && ongletActif === 'accueil' && <AccueilAdmin magasin={magasin} onNaviguer={setOnglet} />}
+          {role === 'admin' && ongletActif === 'accueil' && (
+            <AccueilAdmin
+              magasin={magasin}
+              onNaviguer={setOnglet}
+              onAjouterProduit={() => {
+                setOuvrirAjout(true);
+                setOnglet('prix');
+              }}
+            />
+          )}
           {role === 'admin' && ongletActif === 'commandes' && <CommandesAdmin magasin={magasin} />}
-          {role === 'admin' && ongletActif === 'prix' && <PrixAdmin magasin={magasin} />}
+          {role === 'admin' && ongletActif === 'prix' && (
+            <PrixAdmin
+              magasin={magasin}
+              ouvrirAjout={ouvrirAjout}
+              onAjoutOuvert={() => setOuvrirAjout(false)}
+              onAllouerStock={(boutiqueId) => {
+                setCibleBoutique(boutiqueId);
+                setOuvrirAllocation(true);
+                setOnglet('boutiques');
+              }}
+            />
+          )}
           {role === 'admin' && ongletActif === 'tournees' && <TourneesAdmin magasin={magasin} />}
-          {role === 'admin' && ongletActif === 'boutiques' && <BoutiquesAdmin magasin={magasin} />}
+          {role === 'admin' && ongletActif === 'boutiques' && (
+            <BoutiquesAdmin
+              magasin={magasin}
+              boutiqueInitiale={cibleBoutique}
+              ouvrirAllocation={ouvrirAllocation}
+              onIntentConsomme={() => {
+                setCibleBoutique(null);
+                setOuvrirAllocation(false);
+              }}
+            />
+          )}
           {role === 'admin' && ongletActif === 'finances' && <FinancesAdmin magasin={magasin} />}
           {role === 'admin' && ongletActif === 'fournisseurs' && <FournisseursAdmin magasin={magasin} />}
           {role === 'admin' && ongletActif === 'notifications' && <NotificationsAdmin magasin={magasin} />}

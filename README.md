@@ -10,8 +10,8 @@ espèces ou en mobile money).
 Voir `DECISIONS.md` pour les décisions du projet (dont le contournement de la
 règle J+90 décidé par Issa le 2026-12-05, et D16 phase finale).
 
-Version : **0.4.4** (mobile `package.json`, `android/app/build.gradle`
-`versionName "0.4.4"`, `versionCode 7`, `applicationId com.koroboro.boutiki`).
+Version : **0.5.0** (mobile `package.json`, `android/app/build.gradle`
+`versionName "0.5.0"`, `versionCode 8`, `applicationId com.koroboro.boutiki`).
 
 ## Nouveautés 0.3.0 (2026-12-05, retour du test d'Issa sur la 0.2.0)
 
@@ -103,6 +103,17 @@ Version : **0.4.4** (mobile `package.json`, `android/app/build.gradle`
   nouveaux − 1 retiré du test d'en-tête, qui ne couvre plus l'admin
   sur le tableau de bord) ; builds 0 erreur. Détail : `DECISIONS.md`
   D22.
+
+## Nouveautés 0.5.0 (2026-12-07, fiabilisation du flux admin + graphiques « Ventes & stock »)
+
+- **Statut « Nouveau » unifié** : un produit ajouté par l'admin et jamais reçu s'affiche partout « Nouveau — pas encore en stock » (ambre) — accueil boutiquier, « Mon inventaire », « Stock en temps réel », fiche boutique, tableau de bord — et ne compte plus comme une rupture (KPI « Alertes rupture », anneau « Santé du stock », alertes par quartier). Il reste « à surveiller » tant qu'aucun stock n'est alloué. Le statut « Nouveau » dure jusqu'à la première réception du produit en boutique (décision d'Issa n° 5).
+- **Graphiques « Ventes & stock »** : nouvelle section du tableau de bord admin, 3 vues en barres horizontales — A « Par boutique » (ventes 14 j, classées, bascule FCFA/unités, total réseau), E « Par produit » (réseau, classées, détail par boutique au tap), D « Stock par boutique » (petits multiples, top 5 urgents, barre = jours de stock restants, quantité à commander) — vue par défaut : D. Anneau « Santé du stock » conservé, dénominateur corrigé (produits visibles, plus 16 codé en dur).
+- **Ajout de produit amélioré** : carte récapitulative après l'ajout (« Visible par : #104, #105 — Nouveau — pas encore en stock ») avec bouton « Allouer le stock de départ » (ouvre la fiche de la première boutique concernée, formulaire d'allocation pré-rempli) ; raccourci « + Ajouter un produit » dans « À traiter aujourd'hui » ; filtre « Voir comme » par boutique dans le catalogue. Stock de départ par bouton vers l'allocation, pas de champ dans le formulaire (décision d'Issa n° 1). Prix par boutique repoussé à plus tard (décision n° 2).
+- **Validations alignées** : prix de vente ≥ 1 000 FCFA partout (ajout mobile, serveur, publication), prix d'achat strictement inférieur au prix de vente partout, nom ≥ 3 lettres partout. Un produit à 500 F ne bloque plus la publication ; un achat égal à la vente n'échoue plus à la synchronisation.
+- **Correctif `quantiteRecommandee`** : la quantité recommandée utilise désormais la consommation propre à chaque boutique (plus celle de B104 pour tout le monde).
+- **Limite connue** : démo hors ligne inchangée — un produit ajouté sur un téléphone admin n'atteint pas les autres téléphones sans serveur hébergé.
+- **Tests** : mobile 97/97, serveur 43/43, build web 0 erreur. Détail : `DECISIONS.md` D31.
+- **APK** : le build APK est bloqué dans la machine de développement (Gradle : « Could not receive a message from the daemon ») — la release `v0.5.0-android` attend un build réalisé ailleurs (workflow GitHub Actions « Build APK Android (debug) », comme pour la 0.4.4).
 
 ## Nouveautés 0.4.4 (2026-12-06, fusion de la PR #2 de Claude — phase 2)
 
