@@ -207,6 +207,23 @@ export function verifierNouveauProduit(n: NouveauProduit): string | null {
   return null;
 }
 
+/** Champ du formulaire d'ajout en cause, dans le même ordre que
+ *  `verifierNouveauProduit` — pour le mettre en évidence (0.9.1, D43) :
+ *  jamais un silence, jamais un bouton invisible. */
+export type ChampNouveauProduit = 'nom' | 'categorie' | 'formatLivraison' | 'prixVente' | 'prixAchat' | 'ventesSemaine';
+
+export function champRefusNouveauProduit(n: NouveauProduit): ChampNouveauProduit | null {
+  if (n.nom.trim().length < 3) return 'nom';
+  if (PRODUITS.some((p) => p.nom.trim().toLowerCase() === n.nom.trim().toLowerCase())) return 'nom';
+  if (!n.categorie.trim()) return 'categorie';
+  if (!n.formatLivraison.trim()) return 'formatLivraison';
+  if (!Number.isInteger(n.prixVente) || n.prixVente < 1000) return 'prixVente';
+  if (!Number.isInteger(n.prixAchat) || n.prixAchat < 0) return 'prixAchat';
+  if (n.prixAchat >= n.prixVente) return 'prixAchat';
+  if (!Number.isInteger(n.ventesSemaine) || n.ventesSemaine < 0) return 'ventesSemaine';
+  return null;
+}
+
 /** Ajoute le produit au catalogue partagé et le sauvegarde. Renvoie le produit créé. */
 export function ajouterProduit(n: NouveauProduit, id = prochainIdProduit()): Produit {
   const produit: Produit = {
