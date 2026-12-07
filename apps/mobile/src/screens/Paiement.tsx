@@ -15,18 +15,29 @@
 // ---------------------------------------------------------------------------
 
 import { useState } from 'react';
-import { fcfa } from '../lib/format';
+import { fcfa, formaterDate } from '../lib/format';
 import { ErreurApi, appelApi, type SessionMobile } from '../lib/api';
+import type { MoyenPaiement } from '../data/seed';
 import type { useMagasin } from '../lib/store';
 
 type Magasin = ReturnType<typeof useMagasin>;
 
-export type MoyenPaiementMobile = 'ORANGE_MONEY' | 'MOOV_MONEY' | 'WAVE' | 'ESPECES';
+export type MoyenPaiementMobile = 'ORANGE_MONEY' | 'MOOV_MONEY' | 'WAVE' | 'ESPECES' | 'CARTE_BANCAIRE';
+
+/** Moyen serveur -> moyen mobile (pour le registre des transactions). */
+const MOYEN_SERVEUR_VERS_MOBILE: Record<MoyenPaiementMobile, MoyenPaiement> = {
+  ESPECES: 'especes',
+  ORANGE_MONEY: 'orange_money',
+  MOOV_MONEY: 'moov_money',
+  WAVE: 'wave',
+  CARTE_BANCAIRE: 'carte_bancaire',
+};
 
 const MOYENS: { id: MoyenPaiementMobile; label: string; detail: string }[] = [
   { id: 'ORANGE_MONEY', label: 'Orange Money', detail: 'Paiement mobile à la livraison — opérateur par défaut.' },
   { id: 'MOOV_MONEY', label: 'Moov Money', detail: 'Paiement mobile à la livraison.' },
   { id: 'WAVE', label: 'Wave', detail: 'Paiement mobile à la livraison.' },
+  { id: 'CARTE_BANCAIRE', label: 'Carte bancaire', detail: 'Paiement par carte à la confirmation — tokenisation par le prestataire en production.' },
   { id: 'ESPECES', label: 'Espèces à la livraison', detail: 'Vous payez le livreur en espèces, à la réception.' },
 ];
 
@@ -62,6 +73,41 @@ export function ChoixPaiement(props: {
   const [chargement, setChargement] = useState(false);
 
   const session: SessionMobile | null = magasin.etat.session;
+
+  /** Enregistre le paiement dans le registre des transactions (v0.9.0) :
+   *  référence, montant, statut, journal d'audit. Une seule ligne par
+   *  commande (même référence `TRX-<commandeId>`). */
+  function enregistrerTransaction(paiement: PaiementInitie, moyenChoisi: MoyenPaiementMobile) {
+    const statut =
+      paiement.statut === 'PAYE'
+        ? 'PAYE'
+        : paiement.statut === 'SIMULATION_PAYE'
+          ? 'SIMULATION_PAYE'
+          : paiement.statut === 'ECHEC'
+            ? 'ECHEC'
+            : 'EN_ATTENTE';
+    const reference = `TRX-${commandeId}`;
+    magasin.ajouterTransaction({
+      id: reference,
+      reference,
+      type: 'paiement_commande',
+      commandeId,
+      boutiqueId: magasin.etat.boutiqueId,
+      boutiqueNom: magasin.boutiques.find((b) => b.id === magasin.etat.boutiqueId)?.nom ?? 'Ma boutique',
+      moyen: MOYEN_SERVEUR_VERS_MOBILE[moyenChoisi],
+      montant,
+      statut,
+      simulation: paiement.simulation,
+      date: formaterDate(new Date()),
+      journal: [
+        {
+          date: formaterDate(new Date()),
+          evenement: `Paiement ${paiement.libelle} — ${fcfa(montant)}${paiement.reference ? ` — référence ${paiement.reference}.` : '.'}`,
+        },
+      ],
+    });
+  }
+
   async function confirmer() {
     setChargement(true);
     setMessage('');
@@ -74,6 +120,7 @@ export function ChoixPaiement(props: {
           : { roleDev: magasin.etat.role ?? undefined, boutiqueDev: magasin.etat.boutiqueId },
       });
       setResultat(paiement);
+      enregistrerTransaction(paiement, moyen);
       magasin.enregistrerAction(
         'paiement',
         `Paiement ${commandeId} : ${paiement.libelle} — ${fcfa(montant)}`,
@@ -106,6 +153,7 @@ export function ChoixPaiement(props: {
             reference: commandeServeur.paiementDetail?.reference ?? null,
           };
           setResultat(dejaPaye);
+          enregistrerTransaction(dejaPaye, moyen);
           onTermine?.(dejaPaye);
           return;
         } catch {
@@ -129,33 +177,43 @@ export function ChoixPaiement(props: {
       {/* Bandeau SIMULATION noir/or en haut (design v2) : impossible à manquer. */}
       <div className="bandeau-simulation">
         SIMULATION — pas un vrai paiement. Aucun argent ne bouge tant que
-        l’intégration Orange Money / Moov Money / Wave n’est pas branchée.
+        l’intégration Orange Money / Moov Money / Wave / carte bancaire n’est pas branchée.
       </div>
 
-      {/* 4 grandes cartes radio (design v2) : on voit les 4 choix d'un coup,
+      {/* 5 grandes cartes radio (design v2) : on voit les 5 choix d'un coup,
           on touche celui qu'on veut. Orange Money d'abord (défaut). */}
-      {MOYENS.map((m) => (
-        <div className="carte" key={m.id} style={moyen === m.id ? { borderColor: '#14532d', boxShadow: '0 0 0 3px rgba(20, 83, 45, 0.2)' } : undefined}>
-          <label style={{ display: 'flex', gap: 12, alignItems: 'flex-start', cursor: 'pointer' }}>
-            <input
-              type="radio"
-              name="moyen-paiement"
-              checked={moyen === m.id}
-              onChange={() => setMoyen(m.id)}
-              style={{ minHeight: 24, width: 24, marginTop: 4 }}
-            />
-            <span style={{ flex: 1 }}>
-              <strong>{m.label}</strong>
-              {moyen === m.id && (
-                <span style={{ color: '#14532d', fontWeight: 700 }}> · ✓ Choisi</span>
-              )}
-              <span className="etiquette" style={{ display: 'block' }}>
-                {m.detail}
+      {MOYENS.map((m) => {
+        const enregistre = (magasin.etat.moyensEnregistres[magasin.etat.boutiqueId] ?? []).find(
+          (x) => x.actif && MOYEN_SERVEUR_VERS_MOBILE[m.id] === x.type,
+        );
+        return (
+          <div className="carte" key={m.id} style={moyen === m.id ? { borderColor: '#14532d', boxShadow: '0 0 0 3px rgba(20, 83, 45, 0.2)' } : undefined}>
+            <label style={{ display: 'flex', gap: 12, alignItems: 'flex-start', cursor: 'pointer' }}>
+              <input
+                type="radio"
+                name="moyen-paiement"
+                checked={moyen === m.id}
+                onChange={() => setMoyen(m.id)}
+                style={{ minHeight: 24, width: 24, marginTop: 4 }}
+              />
+              <span style={{ flex: 1 }}>
+                <strong>{m.label}</strong>
+                {moyen === m.id && (
+                  <span style={{ color: '#14532d', fontWeight: 700 }}> · ✓ Choisi</span>
+                )}
+                <span className="etiquette" style={{ display: 'block' }}>
+                  {m.detail}
+                </span>
+                {enregistre && (
+                  <span className="etiquette" style={{ display: 'block', color: '#14532d', fontWeight: 700 }}>
+                    Compte enregistré : {enregistre.labelMasque}
+                  </span>
+                )}
               </span>
-            </span>
-          </label>
-        </div>
-      ))}
+            </label>
+          </div>
+        );
+      })}
 
       {resultat ? (
         <div className="carte carte-verte">
@@ -175,8 +233,9 @@ export function ChoixPaiement(props: {
       {message && <div className="bandeau-info espacement-haut">{message}</div>}
 
       <p className="etiquette centre">
-        Aucune carte bancaire. Le paiement se fait à la livraison, en espèces
-        ou en mobile money (Orange Money, Moov Money, Wave).
+        Le paiement se fait à la confirmation, en espèces à la livraison, en mobile money
+        (Orange Money, Moov Money, Wave) ou par carte bancaire — SIMULATION tant que
+        l’intégration réelle n’est pas branchée.
       </p>
     </div>
   );

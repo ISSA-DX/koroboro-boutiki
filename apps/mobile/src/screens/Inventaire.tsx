@@ -13,9 +13,9 @@
 // ---------------------------------------------------------------------------
 
 import { useMemo, useState } from 'react';
-import { REGLES, jourISO, normaliserRecherche, phraseConsommation } from '../data/seed';
-import type { Produit } from '../data/seed';
-import { estNouveauProduit, inventaireBoutique } from '../data/admin';
+import { REGLES, STATUTS_COMMANDE, jourISO, libellePaiement, normaliserRecherche, phraseConsommation } from '../data/seed';
+import type { Commande } from '../data/seed';
+import { estNouveauProduit, inventaireBoutique, pastilleStockBoutique, tendanceHebdo, ventes14jPour, ventesHebdoPour } from '../data/admin';
 import { fcfa } from '../lib/format';
 import type { useMagasin } from '../lib/store';
 import { BandeauExemple, BarreSynchro, Compteur, JaugeStock } from '../components/ui';
@@ -90,9 +90,10 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
     setVenteQuantite(1);
   }
 
-  // --- (b) Mon stock complet : détail d'un produit --------------------------
-  const [detailProduitId, setDetailProduitId] = useState<string | null>(null);
-  const detail = detailProduitId ? inventaire.lignes.find((l) => l.produitId === detailProduitId) ?? null : null;
+  // --- (b) Mon stock complet ------------------------------------------------
+  // 0.9.0 (D36) : « Voir le détail » ouvre la page détail (nav.aller) —
+  // plus de panneau en ligne (bug signalé par Issa : le panneau s'affichait
+  // tout en bas de la liste, invisible sans défiler).
 
   // Filtres en chips (design v2) : Tout / À surveiller / En rupture / Nouveau.
   // « Nouveau » isole les produits pas encore reçus (jamais une rupture).
@@ -350,11 +351,11 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
         <div
           className="carte"
           key={l.produitId}
-          onClick={() => setDetailProduitId(l.produitId)}
+          onClick={() => nav.aller({ vue: 'detail-produit', produitId: l.produitId })}
           role="button"
           tabIndex={0}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') setDetailProduitId(l.produitId);
+            if (e.key === 'Enter' || e.key === ' ') nav.aller({ vue: 'detail-produit', produitId: l.produitId });
           }}
           style={{ cursor: 'pointer' }}
         >
@@ -380,20 +381,13 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
             className="btn btn-secondaire"
             onClick={(e) => {
               e.stopPropagation();
-              setDetailProduitId(l.produitId);
+              nav.aller({ vue: 'detail-produit', produitId: l.produitId });
             }}
           >
             Voir le détail
           </button>
         </div>
       ))}
-
-      {detail && (
-        <DetailInventaire
-          ligne={detail}
-          onFermer={() => setDetailProduitId(null)}
-        />
-      )}
 
       {/* --- (c) Comptage ---------------------------------------------------- */}
       <h2>Comptage</h2>
@@ -512,39 +506,218 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
   );
 }
 
-/* --- Détail d'un produit (style B21) : jours restants, consommation,
-       quantité suggérée, péremption. Lecture seule : pour modifier le
-       stock, utilisez le comptage ou l'ajustement ci-dessus. */
-function DetailInventaire({
-  ligne,
-  onFermer,
+/* --- Page détail d'un produit (0.9.0, D36) : vraie page plein écran ---------
+   Remplace le panneau en ligne de l'inventaire (bug signalé par Issa : le
+   panneau s'affichait tout en bas de la liste, invisible sans défiler).
+   Fonctionne pour CHAQUE produit, y compris ceux ajoutés par l'admin depuis
+   l'interface : rien n'est codé en dur par produit — tout est calculé à
+   partir des données du magasin (ventes, stock, réceptions, livraisons).
+   Un produit tout juste créé affiche un état vide propre (aucune vente,
+   graphique à 0, stock = stock de départ alloué ou 0) ; les chiffres se
+   remplissent au fur et à mesure des ventes et réceptions. Lecture seule :
+   pour modifier le stock, utilisez le comptage ou l'ajustement ci-dessus.
+   La liste de l'inventaire reste en quantités seules ; cette page montre
+   aussi les montants de SES propres achats (commandes passées), demandés
+   par Issa. */
+export function DetailProduitInventaire({
+  magasin,
+  produitId,
+  nav,
 }: {
-  ligne: { produit: Produit; quantite: number; joursRestants: number; quantiteSuggeree: number };
-  onFermer: () => void;
+  magasin: Magasin;
+  produitId: string;
+  nav: NavigationBoutiquier;
 }) {
-  const p = ligne.produit;
+  const produit = magasin.produits.find((p) => p.id === produitId) ?? null;
+  const inventaire = useMemo(
+    () => inventaireBoutique(magasin.etat.boutiqueId, magasin.etat.stocks, magasin.etat.ventesJour),
+    [magasin.etat.boutiqueId, magasin.etat.stocks, magasin.etat.ventesJour],
+  );
+  const ligne = produit ? inventaire.lignes.find((l) => l.produitId === produit.id) ?? null : null;
+  // Replis si le produit n'a pas (encore) de ligne d'inventaire : stock
+  // vivant ou 0, jamais d'erreur.
+  const quantite = ligne?.quantite ?? (produit ? magasin.stockDe(produit.id) : 0);
+  const joursRestants = ligne?.joursRestants ?? Infinity;
+  const quantiteSuggeree = ligne?.quantiteSuggeree ?? 0;
+  const pastille = ligne
+    ? { niveau: ligne.alerte, label: ligne.pastilleLabel }
+    : produit
+      ? pastilleStockBoutique(magasin.etat.boutiqueId, produit, quantite)
+      : { niveau: 'ok' as const, label: '' };
+
+  if (!produit) {
+    return (
+      <div className="page">
+        <BarreSynchro
+          enLigne={magasin.enLigne}
+          derniereSynchro={magasin.etat.derniereSynchro}
+          enAttente={magasin.enAttente}
+          onSynchroniser={magasin.synchroniserMaintenant}
+        />
+        <button type="button" className="btn btn-secondaire btn-petit" onClick={() => nav.aller({ vue: 'inventaire' })} style={{ marginBottom: 12 }}>
+          ← Retour à l'inventaire
+        </button>
+        <h1>Détail du produit</h1>
+        <p>Ce produit n’existe plus dans le catalogue.</p>
+        <BandeauExemple />
+      </div>
+    );
+  }
+
+  const p = produit;
+  const ventes14jBrut = ventes14jPour(magasin.etat.boutiqueId, p);
+  const ventes14j = Number.isFinite(ventes14jBrut) ? ventes14jBrut : 0;
+  const ventesJourProduit = magasin.etat.ventesJour
+    .filter((v) => v.produitId === p.id)
+    .reduce((s, v) => s + v.quantite, 0);
+  const aucuneVente = ventes14j === 0 && ventesJourProduit === 0;
+  const commandesProduit = magasin.etat.commandes.filter(
+    (c) => c.boutiqueId === magasin.etat.boutiqueId && c.lignes.some((l) => l.produitId === p.id),
+  );
+  const receptions = magasin.etat.mouvements.filter((m) => m.produitId === p.id && m.motif === 'réception');
+  const hebdo = ventesHebdoPour(magasin.etat.boutiqueId, p);
+  const tendance = tendanceHebdo(hebdo);
+  const maxHebdo = Math.max(1, ...hebdo.map((s) => s.unites));
+  const plusForte = [...hebdo].reverse().find((s) => s.unites === maxHebdo) ?? hebdo[hebdo.length - 1];
+  const derniere = hebdo[hebdo.length - 1];
+  const statutLabel = (c: Commande) => STATUTS_COMMANDE.find((s) => s.id === c.statut)?.label ?? c.statut;
+
   return (
-    <div className="carte carte-ambre espacement-haut">
-      <h3 style={{ marginTop: 0 }}>{p.nom}</h3>
-      <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-        <img src={p.image} alt={p.nom} style={{ width: 96, height: 96, objectFit: 'cover', borderRadius: 12 }} />
-        <div>
-          <div className="ligne"><span>Stock actuel</span><span style={{ fontSize: 28, fontWeight: 800 }}>{ligne.quantite}</span></div>
-          <p className="etiquette">{p.formatVente}</p>
+    <div className="page">
+      <BarreSynchro
+        enLigne={magasin.enLigne}
+        derniereSynchro={magasin.etat.derniereSynchro}
+        enAttente={magasin.enAttente}
+        onSynchroniser={magasin.synchroniserMaintenant}
+      />
+      <button type="button" className="btn btn-secondaire btn-petit" onClick={() => nav.aller({ vue: 'inventaire' })} style={{ marginBottom: 12 }}>
+        ← Retour à l'inventaire
+      </button>
+      <h1>{p.nom}</h1>
+      <p className="etiquette">
+        {p.categorie} · {p.formatVente} (EXEMPLE)
+      </p>
+      <BandeauExemple />
+
+      {/* --- Stock actuel ----------------------------------------------------- */}
+      <div className="carte carte-ambre espacement-haut">
+        <div className="ligne">
+          <strong>Stock actuel</strong>
+          <span className={`pastille ${classePastille(pastille.niveau)}`}>{pastille.label}</span>
+        </div>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+          <img src={p.image} alt={p.nom} style={{ width: 96, height: 96, objectFit: 'cover', borderRadius: 12 }} />
+          <div>
+            <div className="ligne"><span>Quantité restante</span><span style={{ fontSize: 28, fontWeight: 800 }}>{quantite}</span></div>
+            <p className="etiquette">{p.formatVente}</p>
+          </div>
+        </div>
+        <p>{phraseJours(joursRestants)}.</p>
+        <JaugeStock jours={joursRestants} stock={quantite} nouveau={estNouveauProduit(p, quantite)} />
+        <p>{phraseConsommation(p)}</p>
+        {quantiteSuggeree > 0 ? (
+          <p>Pour {REGLES.couvertureJours} jours, commandez {quantiteSuggeree} {p.formatLivraison.toLowerCase()}(s).</p>
+        ) : (
+          <p>Votre stock couvre déjà {REGLES.couvertureJours} jours.</p>
+        )}
+        <p className="etiquette">
+          Péremption du lot : {p.peremption ?? 'pas de date saisie'} (EXEMPLE) · Seuil d’alerte : {REGLES.seuilAmbreJours} jours (ambre) / {REGLES.seuilRougeJours} jour (rouge).
+        </p>
+      </div>
+
+      {/* --- Ventes ------------------------------------------------------------ */}
+      <h2>Ventes</h2>
+      {aucuneVente ? (
+        <p>Aucune vente enregistrée pour le moment.</p>
+      ) : (
+        <div className="carte">
+          <div className="ligne"><span>Vendu aujourd’hui</span><strong>{ventesJourProduit} unité(s)</strong></div>
+          <div className="ligne"><span>Vendu sur 14 jours</span><strong>{ventes14j} unités</strong></div>
+          <div className="ligne"><span>Quantité restante</span><strong>{quantite} unité(s)</strong></div>
+          <p className="etiquette">Ventes détail estimées sur 14 jours (EXEMPLE).</p>
+        </div>
+      )}
+
+      {/* --- Achat -------------------------------------------------------------- */}
+      <h2>Achat</h2>
+      {commandesProduit.length === 0 ? (
+        <p>Aucune commande enregistrée pour ce produit (EXEMPLE).</p>
+      ) : (
+        <div className="carte">
+          {commandesProduit.map((c) => {
+            const ligneCmd = c.lignes.find((l) => l.produitId === p.id)!;
+            return (
+              <div key={c.id} style={{ marginBottom: 12 }}>
+                <div className="ligne"><span>Commande {c.id}</span><strong>{fcfa(c.total)}</strong></div>
+                <p className="etiquette" style={{ margin: '4px 0' }}>
+                  {c.creeLe} · {ligneCmd.quantite} {p.formatLivraison.toLowerCase()}(s) à {fcfa(ligneCmd.prix)} l’unité · {c.grossiste} (EXEMPLE)
+                </p>
+                <p className="etiquette" style={{ margin: 0 }}>
+                  Statut : {statutLabel(c)} · Paiement : {libellePaiement(c.paiement)}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* --- Livraison : trace --------------------------------------------------- */}
+      <h2>Livraison</h2>
+      {commandesProduit.length === 0 && receptions.length === 0 ? (
+        <p>Aucune livraison enregistrée pour ce produit (EXEMPLE).</p>
+      ) : (
+        <div className="carte">
+          {commandesProduit.map((c) => (
+            <div key={c.id} className="ligne" style={{ marginBottom: 8 }}>
+              <span>{c.id} — {c.livreur} (EXEMPLE)</span>
+              <strong>{statutLabel(c)} · {c.creeLe}</strong>
+            </div>
+          ))}
+          {receptions.map((m) => (
+            <div key={m.id} className="ligne" style={{ marginBottom: 8 }}>
+              <span>Réception : {m.quantite} {p.formatLivraison.toLowerCase()}(s) reçu(s)</span>
+              <strong>{m.date}</strong>
+            </div>
+          ))}
+          <p className="etiquette">Trace des livraisons de ce produit pour votre boutique (EXEMPLE).</p>
+        </div>
+      )}
+
+      {/* --- Ventes par semaine --------------------------------------------------- */}
+      <h2>Ventes par semaine (EXEMPLE)</h2>
+      <p className="etiquette">
+        Unités vendues par semaine, 8 dernières semaines. Répartition estimée à partir des ventes des 14 derniers jours :
+        les 2 dernières semaines totalisent {ventes14j} unités — le même chiffre que « Vendu sur 14 jours » ci-dessus.
+      </p>
+      <div
+        className="carte graphique-semaines-carte"
+        role="img"
+        aria-label={`Ventes par semaine : ${hebdo.map((s) => `${s.semaine} ${s.unites} unités`).join(', ')}`}
+      >
+        <div className="graphique-semaines">
+          {hebdo.map((s, i) => (
+            <div key={s.semaine} className="colonne-semaine">
+              <span className="valeur-semaine">{s.unites}</span>
+              <div className="zone-barre">
+                <div
+                  className={`barre-semaine${i === hebdo.length - 1 ? ' semaine-courante' : ''}`}
+                  style={{ height: `${Math.round((s.unites / maxHebdo) * 100)}%` }}
+                />
+              </div>
+              <span className="etiquette-semaine">{s.semaine}</span>
+            </div>
+          ))}
         </div>
       </div>
-      <p>{phraseJours(ligne.joursRestants)}.</p>
-      <JaugeStock jours={ligne.joursRestants} stock={ligne.quantite} nouveau={estNouveauProduit(p, ligne.quantite)} />
-      <p>{phraseConsommation(p)}</p>
-      {ligne.quantiteSuggeree > 0 ? (
-        <p>Pour {REGLES.couvertureJours} jours, commandez {ligne.quantiteSuggeree} {p.formatLivraison.toLowerCase()}(s).</p>
+      {aucuneVente ? (
+        <p>Aucune vente enregistrée pour le moment — le graphique se remplira au fur et à mesure des ventes.</p>
       ) : (
-        <p>Votre stock couvre déjà {REGLES.couvertureJours} jours.</p>
+        <div className="carte">
+          <div className="ligne"><span>Semaine en cours ({derniere.semaine})</span><strong>{derniere.unites} unités</strong></div>
+          <div className="ligne"><span>Semaine la plus forte</span><strong>{plusForte.semaine} — {plusForte.unites} unités</strong></div>
+          <div className="ligne"><span>Tendance</span><strong>{tendance === 'hausse' ? 'En hausse ↗' : tendance === 'baisse' ? 'En baisse ↘' : 'Stable →'}</strong></div>
+        </div>
       )}
-      <p className="etiquette">
-        Péremption du lot : {p.peremption ?? 'pas de date saisie'} (EXEMPLE) · Seuil d’alerte : {REGLES.seuilAmbreJours} jours (ambre) / {REGLES.seuilRougeJours} jour (rouge).
-      </p>
-      <button type="button" className="btn btn-secondaire" onClick={onFermer}>Fermer le détail</button>
     </div>
   );
 }
