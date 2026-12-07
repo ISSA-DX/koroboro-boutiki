@@ -14,6 +14,7 @@
 import type { Commande, Produit, StatutCommande, VenteJourLocal } from './seed';
 import { PRODUITS, REGLES, jourISO } from './seed';
 import { estVisible } from '../lib/catalogue';
+import { libelleStatut, tonStatut } from '../lib/circuit';
 
 /** Prélèvement État de 1 % sur les retraits en espèces (EXEMPLE — prototype). */
 export const PRELEVEMENT_ETAT_TAUX = 0.01;
@@ -28,6 +29,23 @@ export const SEUILS_J90 = {
 // --- Livreurs et grossistes (EXEMPLE — listes modifiables, prototype) -----
 export const LIVREURS_EXEMPLE = ['Livreur Exemple', 'Livreur Exemple 2', 'Livreur Exemple 3'];
 export const GROSSISTES_EXEMPLE = ['Grossiste Exemple', 'Grossiste Exemple 2', 'Grossiste Exemple 3'];
+
+/** v0.9.0 (circuit livreur, D39) : qui peut livrer où — règles d'assignation
+ *  (EXEMPLE). Un livreur n'est proposée que s'il est disponible, s'il couvre
+ *  le quartier de la boutique et si sa tournée n'est pas pleine. */
+export interface LivreurInfo {
+  nom: string;
+  quartiers: string[];
+  disponible: boolean;
+  /** Nombre maximum d'arrêts dans sa tournée du jour (EXEMPLE). */
+  maxArrets: number;
+}
+
+export const LIVREURS_INFO: LivreurInfo[] = [
+  { nom: 'Livreur Exemple', quartiers: ['Kalaban Coura', 'Sébénikoro'], disponible: true, maxArrets: 8 },
+  { nom: 'Livreur Exemple 2', quartiers: ['Kalaban Coura', 'Badalabougou'], disponible: true, maxArrets: 8 },
+  { nom: 'Livreur Exemple 3', quartiers: ['Sébénikoro', 'Badalabougou'], disponible: false, maxArrets: 8 },
+];
 export const JOURS_LIVRAISON_EXEMPLE = ['Samedi 12 déc. 2026', 'Samedi 19 déc. 2026'];
 
 // --- Fournisseurs / grossistes (EXEMPLE — A12) -----------------------------
@@ -274,6 +292,60 @@ export const CREDITS_PAR_BOUTIQUE: Record<string, { totalDu: number; nbClients: 
 /** Ventes détail 14 jours (EXEMPLE) d'un produit pour une boutique. */
 export function ventes14jPour(boutiqueId: string, produit: Produit): number {
   return VENTES_BOUTIQUE_14J[boutiqueId]?.[produit.id] ?? produit.ventes14j;
+}
+
+/* --- Ventes par semaine (0.9.0, D36 — page détail produit) ------------------ */
+// Les données EXEMPLE ne contiennent pas de relevés hebdomadaires bruts :
+// la répartition par semaine est une ESTIMATION déterministe calculée à
+// partir des ventes 14 jours (même source que le reste de la page) — elle
+// est étiquetée comme telle à l'écran (D34 rappelait qu'une tendance
+// hebdomadaire serait inventée : ici elle est affichée comme estimation,
+// jamais comme des relevés réels). Garantie de cohérence : les 2 dernières
+// semaines totalisent exactement les ventes 14 jours.
+export const SEMAINES_VENTES: string[] = [
+  '19 oct.', '26 oct.', '2 nov.', '9 nov.', '16 nov.', '23 nov.', '30 nov.', '7 déc.',
+];
+
+export interface SemaineVente {
+  semaine: string;
+  unites: number;
+}
+
+/** Ventes hebdomadaires EXEMPLE d'un produit pour une boutique (8 semaines).
+ *  Semaines 1–6 : moyenne hebdomadaire × facteurs fixes, avec un petit
+ *  décalage déterministe par produit (les courbes ne sont pas identiques) ;
+ *  semaines 7–8 : 45 % / 55 % des ventes 14 jours (total exact). */
+export function ventesHebdoPour(boutiqueId: string, produit: Produit): SemaineVente[] {
+  // Produit tout juste ajouté par l'admin : ventes14j peut valoir 0 (ou
+  // être absent) — le graphique est alors vide (que des 0), jamais en erreur.
+  const brut = ventes14jPour(boutiqueId, produit);
+  const total14j = Number.isFinite(brut) ? brut : 0;
+  // Aucune vente : graphique vide (que des 0) — le petit décalage des
+  // semaines 1–6 ne doit jamais créer des ventes à partir de rien.
+  if (total14j <= 0) {
+    return SEMAINES_VENTES.map((semaine) => ({ semaine, unites: 0 }));
+  }
+  const moyenne = total14j / 2;
+  const idx = PRODUITS.findIndex((p) => p.id === produit.id);
+  const facteurs = [0.8, 1.0, 0.9, 1.1, 0.8, 1.0];
+  const semaines: SemaineVente[] = facteurs.map((f, i) => ({
+    semaine: SEMAINES_VENTES[i],
+    unites: Math.max(0, Math.round(moyenne * f) + ((idx + i) % 3) - 1),
+  }));
+  const avantDerniere = Math.round(total14j * 0.45);
+  semaines.push({ semaine: SEMAINES_VENTES[6], unites: avantDerniere });
+  semaines.push({ semaine: SEMAINES_VENTES[7], unites: total14j - avantDerniere });
+  return semaines;
+}
+
+/** Tendance d'une semaine sur l'autre : dernière semaine vs précédente. */
+export function tendanceHebdo(semaines: SemaineVente[]): 'hausse' | 'baisse' | 'stable' {
+  if (semaines.length < 2) return 'stable';
+  const derniere = semaines[semaines.length - 1].unites;
+  const precedente = semaines[semaines.length - 2].unites;
+  if (derniere > precedente) return 'hausse';
+  if (derniere < precedente) return 'baisse';
+  return 'stable';
 }
 
 /** Jours de stock restants pour une boutique, avec ses propres ventes 14 j. */
@@ -612,23 +684,18 @@ export function tauxRupture(produits: Produit[]): number {
   return Math.round((produits.filter((p) => !p.enStock).length / produits.length) * 100);
 }
 
-/** Libellé de statut d'une commande (avec repli sur l'identifiant). */
+/** Libellé de statut d'une commande (avec repli sur l'identifiant).
+ *  v0.9.0 (D39) : libellé PARTAGÉ entre les trois rôles — même mot partout
+ *  (boutiquier, admin, livreur), via lib/circuit.ts. */
 export function statutCommandeLabel(statut: StatutCommande): string {
-  const labels: Record<StatutCommande, string> = {
-    en_attente: 'En attente de validation',
-    confirmee: 'Confirmée',
-    preparee: 'Préparée',
-    en_route: 'En route',
-    livree: 'Livrée',
-    receptionnee: 'Réceptionnée',
-    refusee: 'Refusée',
-  };
-  return labels[statut] ?? statut;
+  return libelleStatut(statut);
 }
 
-/** Classe de pastille pour un statut de commande (mot + couleur). */
+/** Classe de pastille pour un statut de commande (mot + couleur).
+ *  v0.9.0 (D39) : ton PARTAGÉ via lib/circuit.ts. */
 export function statutCommandeClasse(statut: StatutCommande): string {
-  if (statut === 'refusee') return 'pastille-rouge';
-  if (statut === 'en_attente') return 'pastille-ambre';
+  const ton = tonStatut(statut);
+  if (ton === 'rouge') return 'pastille-rouge';
+  if (ton === 'ambre') return 'pastille-ambre';
   return 'pastille-ok';
 }

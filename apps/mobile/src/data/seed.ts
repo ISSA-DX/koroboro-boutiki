@@ -52,14 +52,42 @@ export interface Boutique {
   capacite: string;
 }
 
+/** Statut d'une commande — modèle PARTAGÉ entre les trois rôles (v0.9.0,
+ *  circuit livreur, D39). Chaîne complète :
+ *  en_attente (envoyée) → confirmee (validée admin) → preparee →
+ *  assignee (livreur + tournée) → acceptee (livreur) → en_route (colis
+ *  retirés, en livraison) → livree | livree_partielle | echec_livraison
+ *  (→ confirmee après replanification) ; receptionnee = confirmée par le
+ *  boutiquier (preuve de livraison, clôture) ; refusee = refusée par l'admin.
+ *  Mêmes libellés partout (LIBELLES_STATUT_COMMANDE) : le boutiquier,
+ *  l'admin et le livreur voient exactement le même mot pour le même état. */
 export type StatutCommande =
   | 'en_attente'
   | 'confirmee'
   | 'preparee'
+  | 'assignee'
+  | 'acceptee'
   | 'en_route'
   | 'livree'
+  | 'livree_partielle'
+  | 'echec_livraison'
   | 'refusee'
   | 'receptionnee';
+
+/** Libellé + ton de pastille partagés pour chaque statut (v0.9.0). */
+export const LIBELLES_STATUT_COMMANDE: Record<StatutCommande, { label: string; ton: 'ok' | 'ambre' | 'rouge' | 'bleu' | 'gris' }> = {
+  en_attente: { label: 'Envoyée — en attente', ton: 'ambre' },
+  confirmee: { label: 'Validée par Koroboro', ton: 'bleu' },
+  preparee: { label: 'En préparation', ton: 'bleu' },
+  assignee: { label: 'Assignée au livreur', ton: 'bleu' },
+  acceptee: { label: 'Acceptée par le livreur', ton: 'bleu' },
+  en_route: { label: 'En livraison', ton: 'ambre' },
+  livree: { label: 'Livrée', ton: 'ok' },
+  livree_partielle: { label: 'Livrée (partiel)', ton: 'ambre' },
+  echec_livraison: { label: 'Échec de livraison', ton: 'rouge' },
+  refusee: { label: 'Refusée', ton: 'rouge' },
+  receptionnee: { label: 'Réception confirmée', ton: 'ok' },
+};
 
 export interface LigneCommande {
   produitId: string;
@@ -67,9 +95,13 @@ export interface LigneCommande {
   quantite: number;
   /** Prix unitaire au moment de la commande (liste datée), FCFA. */
   prix: number;
+  /** Prix unitaire avant promotion (v0.9.0) — absent = pas de promotion. */
+  prixAvantPromotion?: number;
+  /** Promotion appliquée à cette ligne (v0.9.0). */
+  promotionId?: string;
 }
 
-export type MoyenPaiement = 'especes' | 'orange_money' | 'moov_money' | 'wave';
+export type MoyenPaiement = 'especes' | 'orange_money' | 'moov_money' | 'wave' | 'carte_bancaire';
 
 export interface Commande {
   id: string;
@@ -77,7 +109,14 @@ export interface Commande {
   boutiqueNom: string;
   quartier: string;
   lignes: LigneCommande[];
+  /** Total à payer (après remises, v0.9.0). */
   total: number;
+  /** Total avant remises (v0.9.0) — absent = pas de promotion. */
+  sousTotal?: number;
+  /** Remise totale des promotions (v0.9.0) — 0 ou absent = pas de remise. */
+  remise?: number;
+  /** Promotions appliquées (v0.9.0) : promotion, produit, montant remisé. */
+  promotionsAppliquees?: { promotionId: string; produitId: string; remise: number }[];
   paiement: MoyenPaiement;
   statut: StatutCommande;
   grossiste: string;
@@ -88,6 +127,12 @@ export interface Commande {
   montantEncaisse?: number;
   /** Motif de l'écart entre attendu et encaissé (EXEMPLE). */
   motifEcart?: string;
+  /** v0.9.0 (circuit livreur, D39) : motif structuré d'un échec de
+   *  livraison (Client absent / Adresse introuvable / Refus de réception /
+   *  Boutique fermée / Autre) — la commande repart en replanification. */
+  motifEchec?: string;
+  /** v0.9.0 : date/heure d'assignation au livreur (affichage). */
+  assigneeLe?: string;
 }
 
 export interface CreditClient {
@@ -137,6 +182,77 @@ export const MOTIFS_SIGNALEMENT = [
   'Autre',
 ] as const;
 export type MotifSignalement = (typeof MOTIFS_SIGNALEMENT)[number];
+
+/* --- Circuit livreur 0.9.0 (D39) — échecs, messages, positions GPS --------- */
+
+/** Motifs structurés d'un échec de livraison (v0.9.0) : l'échec est un état
+ *  du circuit (pas un simple signalement) et la commande repart en
+ *  replanification chez l'admin. */
+export const MOTIFS_ECHEC_LIVRAISON = [
+  'Client absent',
+  'Adresse introuvable',
+  'Refus de réception',
+  'Boutique fermée',
+  'Autre',
+] as const;
+export type MotifEchecLivraison = (typeof MOTIFS_ECHEC_LIVRAISON)[number];
+
+/** Message du fil de discussion d'une livraison (v0.9.0) : livreur, admin et
+ *  boutiquier de la commande échangent dans l'app, avec horodatage. Les
+ *  messages suivent la file offline (envoyés dès le retour du réseau). */
+export interface MessageLivraison {
+  id: string;
+  commandeId: string;
+  auteurRole: 'livreur' | 'admin' | 'boutiquier';
+  auteurNom: string;
+  texte: string;
+  creeLe: string;
+  /** Vrai quand le message est parti au serveur (faux tant qu'il est en
+   *  file hors ligne). */
+  envoye: boolean;
+}
+
+/** Positions GPS EXEMPLE (v0.9.0) — Bamako et ses quartiers. Coordonnées
+ *  approximatives, étiquetées EXEMPLE : elles placent les repères sur la
+ *  carte, elles ne remplacent pas l'adresse (quartier + repère + téléphone)
+ *  qui reste le moyen de trouver la boutique, surtout hors ligne. */
+export interface PositionExemple {
+  lat: number;
+  lng: number;
+  label: string;
+}
+
+export const CENTRE_CARTE_BAMAKO: PositionExemple = {
+  lat: 12.6392,
+  lng: -8.0029,
+  label: 'Bamako (EXEMPLE)',
+};
+
+/** Point de retrait des colis — stock central Koroboro (EXEMPLE) : jambe 1
+ *  du flux (le livreur y récupère les colis avant de partir en tournée). */
+export const POINT_RETRAIT_EXEMPLE: PositionExemple & { adresse: string } = {
+  lat: 12.645,
+  lng: -8.005,
+  label: 'Stock central Koroboro (EXEMPLE)',
+  adresse: 'Quartier du Grand Marché, près du marché — Bamako (EXEMPLE)',
+};
+
+/** Position du livreur au départ de la tournée (EXEMPLE). */
+export const POSITION_LIVREUR_EXEMPLE: PositionExemple = {
+  lat: 12.63,
+  lng: -8.01,
+  label: 'Ma position (EXEMPLE)',
+};
+
+/** Position GPS EXEMPLE par boutique (quartier + repère, jamais un numéro
+ *  de rue : les adresses maliennes n'en ont pas). */
+export const POSITIONS_BOUTIQUES_EXEMPLE: Record<string, PositionExemple> = {
+  B104: { lat: 12.5573, lng: -8.0257, label: 'Kalaban Coura — près du marché (EXEMPLE)' },
+  B105: { lat: 12.5612, lng: -8.0198, label: 'Kalaban Coura — rue principale, face à la mosquée (EXEMPLE)' },
+  B106: { lat: 12.5538, lng: -8.0312, label: 'Kalaban Coura — à côté de la station (EXEMPLE)' },
+  B109: { lat: 12.6167, lng: -8.0333, label: 'Sébénikoro — près du grand marché (EXEMPLE)' },
+  B112: { lat: 12.6083, lng: -7.9833, label: 'Badalabougou — rue du fleuve (EXEMPLE)' },
+};
 
 /** Signalement de problème du livreur (L03) — visible par l'admin (A07/A13).
  *  Photo : impossible dans cette maquette — la prise de photo avec
@@ -581,6 +697,12 @@ export const NOTIFICATIONS_GRAINE: NotificationBoutiquier[] = [
   { id: 'N4', type: 'systeme', titre: 'Bienvenue sur Koroboro Boutiki', texte: 'Une seule source pour approvisionner votre boutique.', date: '04 déc., 18:00', lue: true },
 ];
 
+// --- Messages des fils de livraison (EXEMPLE, v0.9.0 — D39) -------------------
+export const MESSAGES_GRAINE: MessageLivraison[] = [
+  { id: 'MSG1', commandeId: 'KB-2026-0147', auteurRole: 'admin', auteurNom: 'Admin Exemple', texte: 'Commande assignée au livreur pour samedi. Merci de préparer les colis.', creeLe: '05 déc., 09:25', envoye: true },
+  { id: 'MSG2', commandeId: 'KB-2026-0147', auteurRole: 'livreur', auteurNom: 'Livreur Exemple', texte: 'Bien reçu, je passe au stock central avant 10h.', creeLe: '05 déc., 09:30', envoye: true },
+];
+
 // --- Visites de l'animateur (EXEMPLE) ------------------------------------------
 export const VISITES_GRAINE: Visite[] = [
   { id: 'V1', boutiqueId: 'B104', boutiqueNom: 'Boutique Exemple #104', quartier: 'Kalaban Coura', motif: 'Alerte stock bas (Huile Dinor)', statut: 'a_faire', jour: 'Samedi 12 déc. 2026' },
@@ -595,16 +717,21 @@ export const MOYENS_PAIEMENT: { id: MoyenPaiement; label: string }[] = [
   { id: 'orange_money', label: 'Orange Money' },
   { id: 'moov_money', label: 'Moov Money' },
   { id: 'wave', label: 'Wave' },
+  { id: 'carte_bancaire', label: 'Carte bancaire' },
 ];
 
 export const STATUTS_COMMANDE: { id: StatutCommande; label: string }[] = [
   { id: 'en_attente', label: 'En attente de validation' },
-  { id: 'confirmee', label: 'Confirmée' },
-  { id: 'preparee', label: 'Préparée' },
-  { id: 'en_route', label: 'En route' },
+  { id: 'confirmee', label: 'Validée par Koroboro' },
+  { id: 'preparee', label: 'En préparation' },
+  { id: 'assignee', label: 'Assignée au livreur' },
+  { id: 'acceptee', label: 'Acceptée par le livreur' },
+  { id: 'en_route', label: 'En livraison' },
   { id: 'livree', label: 'Livrée' },
+  { id: 'livree_partielle', label: 'Livrée (partiel)' },
+  { id: 'echec_livraison', label: 'Échec de livraison' },
   { id: 'refusee', label: 'Refusée' },
-  { id: 'receptionnee', label: 'Réceptionnée' },
+  { id: 'receptionnee', label: 'Réception confirmée' },
 ];
 
 export const ROLES: { id: Role; label: string; description: string }[] = [
@@ -673,3 +800,323 @@ export function normaliserTelephone(saisi: string): string {
   const chiffres = (saisi || '').replace(/\D/g, '');
   return chiffres.startsWith('223') ? chiffres.slice(3) : chiffres;
 }
+
+// --- Promotions (v0.9.0) -------------------------------------------------------
+// L'admin crée une promotion : un produit, une remise en % (1–90 %) ou en
+// montant fixe, une période de validité. Le serveur recalcule la remise à
+// la création de la commande (source de vérité) ; le mobile n'affiche
+// qu'un aperçu. Données EXEMPLE ci-dessous.
+
+export type TypePromotion = 'pourcentage' | 'montant_fixe';
+
+export interface Promotion {
+  id: string;
+  produitId: string;
+  type: TypePromotion;
+  /** % (1–90) ou montant fixe en FCFA. */
+  valeur: number;
+  /** Période de validité, « YYYY-MM-DD ». */
+  debut: string;
+  fin: string;
+  actif: boolean;
+  creeLe: string;
+  creePar: string;
+}
+
+export const PROMOTIONS_EXEMPLE: Promotion[] = [
+  { id: 'PR-01', produitId: 'P01', type: 'pourcentage', valeur: 10, debut: '2026-12-05', fin: '2026-12-12', actif: true, creeLe: '05 déc. 2026', creePar: 'Admin central' },
+  { id: 'PR-02', produitId: 'P14', type: 'montant_fixe', valeur: 500, debut: '2026-12-05', fin: '2026-12-12', actif: true, creeLe: '05 déc. 2026', creePar: 'Admin central' },
+];
+
+/** Remise en FCFA d'une promotion sur un prix unitaire. */
+export function remisePromotion(prix: number, promo: Promotion): number {
+  if (promo.type === 'pourcentage') return Math.round((prix * promo.valeur) / 100);
+  // Montant fixe : jamais plus que le prix moins 1 FCFA (le produit ne
+  // devient jamais gratuit).
+  return Math.min(promo.valeur, Math.max(0, prix - 1));
+}
+
+/** Prix final + remise d'un prix avec une promotion (null = pas de promotion). */
+export function prixAvecPromotion(prix: number, promo: Promotion | null): { prixFinal: number; remise: number } {
+  if (!promo) return { prixFinal: prix, remise: 0 };
+  const remise = remisePromotion(prix, promo);
+  return { prixFinal: Math.max(0, prix - remise), remise };
+}
+
+/** Promotion applicable à un produit à une date donnée : active, en
+ *  période, et — s'il y en a plusieurs — celle qui remet le plus. */
+export function promotionApplicable(
+  promotions: Promotion[],
+  produitId: string,
+  prix: number,
+  date = jourISO(),
+): Promotion | null {
+  const actives = promotions.filter(
+    (p) => p.actif && p.produitId === produitId && p.debut <= date && date <= p.fin,
+  );
+  if (actives.length === 0) return null;
+  let meilleure = actives[0];
+  let meilleureRemise = remisePromotion(prix, meilleure);
+  for (const p of actives.slice(1)) {
+    const r = remisePromotion(prix, p);
+    if (r > meilleureRemise) {
+      meilleure = p;
+      meilleureRemise = r;
+    }
+  }
+  return meilleure;
+}
+
+/** Libellé d'une promotion : « −10 % » ou « −500 FCFA ». */
+export function libellePromotion(promo: Promotion): string {
+  return promo.type === 'pourcentage' ? `−${promo.valeur} %` : `−${promo.valeur} FCFA`;
+}
+
+/** Validation d'une promotion à créer : renvoie le message d'erreur, ou
+ *  undefined si tout va bien. Le prix de vente sert à borner le montant
+ *  fixe (toujours inférieur au prix). */
+export function validerPromotion(
+  saisie: { produitId: string; type: TypePromotion; valeur: number; debut: string; fin: string },
+  prixVente: number,
+): string | undefined {
+  if (!saisie.produitId) return 'Choisissez un produit.';
+  if (saisie.type === 'pourcentage') {
+    if (!Number.isInteger(saisie.valeur) || saisie.valeur < 1 || saisie.valeur > 90) {
+      return 'La remise en % doit être un nombre entier entre 1 et 90.';
+    }
+  } else {
+    if (!Number.isInteger(saisie.valeur) || saisie.valeur < 100 || saisie.valeur >= prixVente) {
+      return `La remise fixe doit être d'au moins 100 FCFA et inférieure au prix (${prixVente} FCFA).`;
+    }
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(saisie.debut) || !/^\d{4}-\d{2}-\d{2}$/.test(saisie.fin)) {
+    return 'Choisissez une date de début et une date de fin (AAAA-MM-JJ).';
+  }
+  if (saisie.fin < saisie.debut) return 'La date de fin doit être après la date de début.';
+  return undefined;
+}
+
+// --- Moyens de paiement enregistrés (v0.9.0) -----------------------------------
+// RÈGLE ABSOLUE : seul l'affichage masqué est conservé — 2 derniers
+// chiffres pour un téléphone, 4 derniers pour une carte. Aucun numéro
+// complet, aucun PIN, aucun CVV n'est jamais stocké (ni ici, ni sur le
+// serveur, ni dans la file de synchro). La carte est « prête pour la
+// tokenisation » : en production, le numéro part directement vers le
+// prestataire qui renvoie un jeton ; seul le jeton est conservé.
+
+export type TypeMoyenEnregistre = 'orange_money' | 'moov_money' | 'wave' | 'carte_bancaire';
+
+export interface MoyenEnregistre {
+  id: string;
+  boutiqueId: string;
+  type: TypeMoyenEnregistre;
+  /** Libellé masqué affiché partout : « Orange Money ••• •• 01 » / « Carte •••• 1234 ». */
+  labelMasque: string;
+  /** 2 derniers chiffres (téléphone) ou 4 derniers chiffres (carte). Rien d'autre n'est conservé. */
+  derniersChiffres: string;
+  /** Réseau détecté pour une carte (Visa / Mastercard / Autre carte). */
+  reseau?: string;
+  titulaire?: string;
+  actif: boolean;
+  creeLe: string;
+}
+
+/** Moyens enregistrés EXEMPLE, par boutique (B104 : le boutiquier de test). */
+export const MOYENS_ENREGISTRES_EXEMPLE: Record<string, MoyenEnregistre[]> = {
+  B104: [
+    { id: 'ME-01', boutiqueId: 'B104', type: 'orange_money', labelMasque: 'Orange Money ••• •• 01', derniersChiffres: '01', actif: true, creeLe: '05 déc. 2026' },
+    { id: 'ME-02', boutiqueId: 'B104', type: 'wave', labelMasque: 'Wave ••• •• 04', derniersChiffres: '04', actif: true, creeLe: '05 déc. 2026' },
+  ],
+};
+
+/** Masque un numéro de téléphone malien : « +223 ••• •• 01 » (2 derniers chiffres). */
+export function masquerTelephone(numero: string): string {
+  const local = normaliserTelephone(numero);
+  const derniers = local.slice(-2);
+  return `+223 ••• •• ${derniers}`;
+}
+
+/** Masque un numéro de carte : « •••• 1234 » (4 derniers chiffres). */
+export function masquerCarte(numero: string): string {
+  const chiffres = (numero || '').replace(/\D/g, '');
+  return `•••• ${chiffres.slice(-4)}`;
+}
+
+/** Contrôle de Luhn (validité formelle d'un numéro de carte, 13–19 chiffres). */
+export function luhnValide(numero: string): boolean {
+  const chiffres = (numero || '').replace(/\D/g, '');
+  if (chiffres.length < 13 || chiffres.length > 19) return false;
+  let somme = 0;
+  let double = false;
+  for (let i = chiffres.length - 1; i >= 0; i -= 1) {
+    let d = Number(chiffres[i]);
+    if (double) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    somme += d;
+    double = !double;
+  }
+  return somme % 10 === 0;
+}
+
+/** Réseau détecté d'après les premiers chiffres (Visa 4, Mastercard 51–55 / 2221–2720). */
+export function detecterReseauCarte(numero: string): 'Visa' | 'Mastercard' | 'Autre carte' {
+  const c = (numero || '').replace(/\D/g, '');
+  if (c.startsWith('4')) return 'Visa';
+  if (/^5[1-5]/.test(c)) return 'Mastercard';
+  if (/^2[2-7]/.test(c)) {
+    const debut = Number(c.slice(0, 4));
+    if (debut >= 2221 && debut <= 2720) return 'Mastercard';
+  }
+  return 'Autre carte';
+}
+
+/** Libellé du type de moyen enregistré. */
+export function libelleTypeMoyenEnregistre(type: TypeMoyenEnregistre): string {
+  switch (type) {
+    case 'orange_money':
+      return 'Orange Money';
+    case 'moov_money':
+      return 'Moov Money';
+    case 'wave':
+      return 'Wave';
+    case 'carte_bancaire':
+      return 'Carte bancaire';
+  }
+}
+
+// --- Registre des transactions (v0.9.0) ---------------------------------------
+// Chaque opération d'argent y laisse une trace : référence unique,
+// montant, statut, horodatage, journal d'audit. L'admin le consulte
+// (masqué, sans nom de client — voir PAIEMENTS-ARCHITECTURE.md §5.3).
+// En démo, le registre est tenu localement sur le téléphone ; en
+// production, le serveur en est la seule source (table Transaction).
+
+export type TypeTransaction =
+  | 'paiement_commande'
+  | 'encaissement_livraison'
+  | 'remise_especes'
+  | 'remboursement_credit';
+
+export type StatutTransaction = 'EN_ATTENTE' | 'PAYE' | 'SIMULATION_PAYE' | 'ECHEC';
+
+export interface EvenementJournal {
+  date: string;
+  evenement: string;
+}
+
+export interface TransactionRegistre {
+  id: string;
+  /** Référence affichée partout (même valeur que id). */
+  reference: string;
+  type: TypeTransaction;
+  commandeId?: string;
+  /** Boutique concernée — absente pour la remise de caisse du livreur
+   *  (elle couvre plusieurs boutiques). */
+  boutiqueId?: string;
+  boutiqueNom?: string;
+  moyen: MoyenPaiement;
+  montant: number;
+  statut: StatutTransaction;
+  /** Vrai tant que ce n'est pas un vrai débit opérateur. */
+  simulation: boolean;
+  date: string;
+  /** Journal d'audit : chaque étape horodatée. */
+  journal: EvenementJournal[];
+}
+
+export function libelleTypeTransaction(type: TypeTransaction): string {
+  switch (type) {
+    case 'paiement_commande':
+      return 'Paiement de commande';
+    case 'encaissement_livraison':
+      return 'Encaissement à la livraison';
+    case 'remise_especes':
+      return 'Remise d’espèces à l’admin';
+    case 'remboursement_credit':
+      return 'Remboursement de crédit client';
+  }
+}
+
+export function libelleStatutTransaction(statut: StatutTransaction, simulation: boolean): string {
+  switch (statut) {
+    case 'PAYE':
+      return 'Payé';
+    case 'SIMULATION_PAYE':
+      return 'Payé (SIMULATION)';
+    case 'ECHEC':
+      return 'Échoué';
+    default:
+      return simulation ? 'En attente (simulation)' : 'En attente';
+  }
+}
+
+/** Transactions EXEMPLE du registre (cohérentes avec les commandes graine). */
+export const REGISTRE_TRANSACTIONS_EXEMPLE: TransactionRegistre[] = [
+  {
+    id: 'TRX-KB-2026-0146',
+    reference: 'TRX-KB-2026-0146',
+    type: 'paiement_commande',
+    commandeId: 'KB-2026-0146',
+    boutiqueId: 'B104',
+    boutiqueNom: 'Boutique Exemple #104',
+    moyen: 'orange_money',
+    montant: 29300,
+    statut: 'SIMULATION_PAYE',
+    simulation: true,
+    date: '28 nov. 2026, 10:40',
+    journal: [
+      { date: '28 nov. 2026, 10:40', evenement: 'Paiement initié — Orange Money (SIMULATION).' },
+      { date: '28 nov. 2026, 10:40', evenement: 'Paiement confirmé (SIMULATION) — référence OM-SIM-KB-2026-0146.' },
+    ],
+  },
+  {
+    id: 'TRX-KB-2026-0147',
+    reference: 'TRX-KB-2026-0147',
+    type: 'paiement_commande',
+    commandeId: 'KB-2026-0147',
+    boutiqueId: 'B104',
+    boutiqueNom: 'Boutique Exemple #104',
+    moyen: 'especes',
+    montant: 52000,
+    statut: 'EN_ATTENTE',
+    simulation: false,
+    date: '05 déc. 2026, 09:15',
+    journal: [
+      { date: '05 déc. 2026, 09:15', evenement: 'Commande créée — paiement en espèces à la livraison.' },
+    ],
+  },
+  {
+    id: 'TRX-KB-2026-0149',
+    reference: 'TRX-KB-2026-0149',
+    type: 'paiement_commande',
+    commandeId: 'KB-2026-0149',
+    boutiqueId: 'B104',
+    boutiqueNom: 'Boutique Exemple #104',
+    moyen: 'wave',
+    montant: 26600,
+    statut: 'SIMULATION_PAYE',
+    simulation: true,
+    date: '05 déc. 2026, 10:05',
+    journal: [
+      { date: '05 déc. 2026, 10:05', evenement: 'Paiement initié — Wave (SIMULATION).' },
+      { date: '05 déc. 2026, 10:05', evenement: 'Paiement confirmé (SIMULATION) — référence WAVE-SIM-KB-2026-0149.' },
+    ],
+  },
+  {
+    id: 'TRX-LIV-T-2026-12-05',
+    reference: 'TRX-LIV-T-2026-12-05',
+    type: 'encaissement_livraison',
+    boutiqueId: 'B104',
+    boutiqueNom: 'Boutique Exemple #104',
+    moyen: 'especes',
+    montant: 48500,
+    statut: 'PAYE',
+    simulation: false,
+    date: '05 déc. 2026, 12:30',
+    journal: [
+      { date: '05 déc. 2026, 12:30', evenement: 'Livraison confirmée — 48 500 FCFA encaissés en espèces par le livreur.' },
+    ],
+  },
+];
