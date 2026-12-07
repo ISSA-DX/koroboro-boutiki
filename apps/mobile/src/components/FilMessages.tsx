@@ -50,7 +50,11 @@ export function FilMessages({
 
   return (
     <div className="fil-messages">
-      <h3 style={{ marginTop: 0 }}>Messages — commande {commandeId}</h3>
+      <div className="ligne">
+        <h3 style={{ marginTop: 0 }}>Messages — commande {commandeId}</h3>
+        {/* v0.9.1 (visibilité, D40) : repère « Nouveau » sur la messagerie. */}
+        <span className="pastille pastille-nouveau">Nouveau</span>
+      </div>
       {messages.length === 0 ? (
         <p className="etiquette">Aucun message pour l’instant — écrivez le premier ci-dessous.</p>
       ) : (

@@ -60,11 +60,17 @@ export function CarteLivraison({
   positionLivreur,
   prochainCommandeId,
   enLigne,
+  compact = false,
 }: {
   arrets: ArretCarte[];
   positionLivreur: PositionExemple;
   prochainCommandeId: string | null;
   enLigne: boolean;
+  /** v0.9.1 (visibilité, D40) : aperçu compact pour l'écran « Ma tournée
+   *  du jour » — sans le titre interne ni la liste des arrêts (les arrêts
+   *  sont déjà listés comme cartes juste en dessous) ; la carte complète
+   *  (titre + liste) reste celle du détail d'un arrêt. */
+  compact?: boolean;
 }) {
   const conteneur = useRef<HTMLDivElement | null>(null);
   const carte = useRef<L.Map | null>(null);
@@ -119,7 +125,7 @@ export function CarteLivraison({
 
   return (
     <div className="carte-livraison">
-      <h2 style={{ marginTop: 0 }}>Carte de la tournée — Bamako</h2>
+      {!compact && <h2 style={{ marginTop: 0 }}>Carte de la tournée — Bamako</h2>}
       {enLigne ? (
         <>
           <div
@@ -155,11 +161,13 @@ export function CarteLivraison({
           et téléphone du boutiquier pour trouver la boutique.
         </div>
       )}
-      <h3>Arrêts de la tournée</h3>
-      {arrets.length === 0 ? (
-        <p className="etiquette">Aucun arrêt dans cette tournée.</p>
-      ) : (
-        arrets.map((a, i) => {
+      {!compact && (
+        <>
+          <h3>Arrêts de la tournée</h3>
+          {arrets.length === 0 ? (
+            <p className="etiquette">Aucun arrêt dans cette tournée.</p>
+          ) : (
+            arrets.map((a, i) => {
           const precedent = i === 0 ? positionLivreur : { lat: arrets[i - 1].lat, lng: arrets[i - 1].lng };
           const minutes = dureeTrajetMinutes(distanceKm(precedent.lat, precedent.lng, a.lat, a.lng));
           return (
@@ -190,7 +198,9 @@ export function CarteLivraison({
               </div>
             </div>
           );
-        })
+            })
+          )}
+        </>
       )}
     </div>
   );
