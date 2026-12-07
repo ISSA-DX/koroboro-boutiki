@@ -18,7 +18,8 @@ import {
   NotificationsBoutiquier,
   Reception,
 } from './screens/BoutiquierMetier';
-import { MonInventaire } from './screens/Inventaire';
+import { MoyensPaiementBoutiquier } from './screens/BoutiquierPaiements';
+import { MonInventaire, DetailProduitInventaire } from './screens/Inventaire';
 import {
   EcranConnexionAdmin,
   EcranConnexionBoutique,
@@ -35,7 +36,9 @@ import {
   FournisseursAdmin,
   MenuAdmin,
   NotificationsAdmin,
+  PaiementsAdmin,
   PrixAdmin,
+  PromotionsAdmin,
   TourneesAdmin,
 } from './screens/Admin';
 import { CaisseLivreur, FileLivreur, HistoriqueLivreur, TourneeLivreur } from './screens/Livreur';
@@ -199,7 +202,7 @@ export default function App() {
   const onglets = ONGLETS[role];
   // Sous-écrans admin accessibles depuis le menu (hors barre de navigation,
   // spec v2 : 5 destinations max + tiroir/menu).
-  const ongletsAdminCaches = ['finances', 'fournisseurs', 'notifications'];
+  const ongletsAdminCaches = ['finances', 'fournisseurs', 'notifications', 'promotions', 'paiements'];
   const idsAutorises =
     role === 'admin'
       ? [...onglets.map((o) => o.id), ...ongletsAdminCaches]
@@ -278,11 +281,17 @@ export default function App() {
       )}
       {role === 'boutiquier' && detail?.vue === 'stock' && <MonStock magasin={magasin} nav={nav} />}
       {role === 'boutiquier' && detail?.vue === 'inventaire' && <MonInventaire magasin={magasin} nav={nav} />}
+      {role === 'boutiquier' && detail?.vue === 'detail-produit' && (
+        <DetailProduitInventaire magasin={magasin} produitId={detail.produitId} nav={nav} />
+      )}
       {role === 'boutiquier' && detail?.vue === 'notifications' && (
         <NotificationsBoutiquier magasin={magasin} nav={nav} />
       )}
       {role === 'boutiquier' && detail?.vue === 'fiche-client' && (
         <FicheClient magasin={magasin} creditId={detail.creditId} nav={nav} />
+      )}
+      {role === 'boutiquier' && detail?.vue === 'moyens-paiement' && (
+        <MoyensPaiementBoutiquier magasin={magasin} nav={nav} />
       )}
 
       {(!detail || role !== 'boutiquier') && (
@@ -291,7 +300,7 @@ export default function App() {
           {role === 'boutiquier' && ongletActif === 'catalogue' && <CatalogueBoutiquier magasin={magasin} nav={nav} />}
           {role === 'boutiquier' && ongletActif === 'cahier' && <CahierBoutiquier magasin={magasin} nav={nav} />}
           {role === 'boutiquier' && ongletActif === 'commandes' && <CommandesBoutiquier magasin={magasin} nav={nav} />}
-          {role === 'boutiquier' && ongletActif === 'boutique' && <MaBoutique magasin={magasin} onRevoirGuide={revoirLeGuide} />}
+          {role === 'boutiquier' && ongletActif === 'boutique' && <MaBoutique magasin={magasin} nav={nav} onRevoirGuide={revoirLeGuide} />}
 
           {role === 'admin' && ongletActif === 'accueil' && (
             <AccueilAdmin
@@ -328,9 +337,11 @@ export default function App() {
               }}
             />
           )}
-          {role === 'admin' && ongletActif === 'finances' && <FinancesAdmin magasin={magasin} />}
+          {role === 'admin' && ongletActif === 'finances' && <FinancesAdmin magasin={magasin} onNaviguer={setOnglet} />}
           {role === 'admin' && ongletActif === 'fournisseurs' && <FournisseursAdmin magasin={magasin} />}
           {role === 'admin' && ongletActif === 'notifications' && <NotificationsAdmin magasin={magasin} />}
+          {role === 'admin' && ongletActif === 'promotions' && <PromotionsAdmin magasin={magasin} />}
+          {role === 'admin' && ongletActif === 'paiements' && <PaiementsAdmin magasin={magasin} />}
           {role === 'admin' && ongletActif === 'menu' && <MenuAdmin magasin={magasin} onNaviguer={setOnglet} onRevoirGuide={revoirLeGuide} />}
 
           {role === 'livreur' && ongletActif === 'tournee' && <TourneeLivreur magasin={magasin} />}
