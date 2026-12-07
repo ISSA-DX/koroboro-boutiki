@@ -105,11 +105,31 @@ export function Feuille(props: {
   );
 }
 
+/** Icônes + et − en SVG (v0.9.2, D45) : trait net d'épaisseur constante,
+ *  géométriquement centré dans le viewBox — le glyphe texte flottait
+ *  (le − remontait, le + paraissait petit). `aria-hidden`, le libellé
+ *  accessible reste sur le bouton. */
+function IconePlus() {
+  return (
+    <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" focusable="false">
+      <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" fill="none" />
+    </svg>
+  );
+}
+function IconeMoins() {
+  return (
+    <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" focusable="false">
+      <path d="M5 12h14" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" fill="none" />
+    </svg>
+  );
+}
+
 /** Compteur +/− réutilisable (design v2 « Comptoir », §6.1) : deux boutons
  *  carrés 56 dp + valeur 30 px au centre. Utilisé partout où l'on saisit
  *  une quantité — panier, vente, réception, comptage, ajustement, stock.
  *  `libelle` sert aux libellés accessibles (« Diminuer … / Augmenter … »).
- *  La logique (bornes, ce qui se passe à 0) reste celle de l'appelant. */
+ *  La logique (bornes, ce qui se passe à 0) reste celle de l'appelant.
+ *  `compact` (v0.9.2, D45) : variante pilule pour la carte produit. */
 export function Compteur(props: {
   valeur: number;
   min?: number;
@@ -117,10 +137,11 @@ export function Compteur(props: {
   onChanger: (valeur: number) => void;
   libelle: string;
   disabled?: boolean;
+  compact?: boolean;
 }) {
-  const { valeur, min = 0, max = 99, onChanger, libelle, disabled } = props;
+  const { valeur, min = 0, max = 99, onChanger, libelle, disabled, compact } = props;
   return (
-    <div className="compteur">
+    <div className={`compteur${compact ? ' compteur-compact' : ''}`}>
       <button
         type="button"
         className="compteur-btn"
@@ -128,7 +149,7 @@ export function Compteur(props: {
         onClick={() => onChanger(Math.max(min, valeur - 1))}
         aria-label={`Diminuer ${libelle}`}
       >
-        −
+        <IconeMoins />
       </button>
       <span className="compteur-valeur" aria-label={`Quantité : ${libelle}`} aria-live="polite">
         {valeur}
@@ -140,7 +161,7 @@ export function Compteur(props: {
         onClick={() => onChanger(Math.min(max, valeur + 1))}
         aria-label={`Augmenter ${libelle}`}
       >
-        +
+        <IconePlus />
       </button>
     </div>
   );
