@@ -533,6 +533,34 @@ test('synchro livraison : écart sans motif -> erreur 422, commande non livrée'
   assert.notEqual(commande?.statut, 'LIVREE');
 });
 
+test('synchro livraison partielle (v0.6.0) : montant livré < total + motif « Produit manquant » accepté', async () => {
+  const creation = await api('/api/commandes', {
+    methode: 'POST',
+    entetes: ENTETE_BOUTIQUIER,
+    corps: { id: 'KB-TEST-PARTIEL', boutiqueId: 'B104', lignes: [{ produitId: 'P01', quantite: 1 }], paiement: 'ESPECES' },
+  });
+  assert.equal(creation.statut, 201);
+  const avant = await prisma.commande.findUnique({ where: { id: 'KB-TEST-PARTIEL' } });
+  assert.ok(avant && avant.total > 1000);
+  // Une partie seulement est livrée : le montant encaissé est la valeur
+  // livrée, inférieur au total — le motif rend l'écart acceptable.
+  const r = await api('/api/sync', {
+    methode: 'POST',
+    entetes: ENTETE_LIVREUR,
+    corps: {
+      idempotenceKey: 'SYNC-LIVR-PARTIEL-1',
+      type: 'livraison',
+      payload: { commandeId: 'KB-TEST-PARTIEL', moyen: 'ESPECES', montantEncaisse: avant.total - 1000, motifEcart: 'Produit manquant' },
+    },
+  });
+  assert.equal(r.statut, 200);
+  assert.equal((r.json as Record<string, unknown>).statut, 'ok');
+  const commande = await prisma.commande.findUnique({ where: { id: 'KB-TEST-PARTIEL' } });
+  assert.equal(commande?.statut, 'LIVREE');
+  assert.equal(commande?.montantEncaisse, avant.total - 1000);
+  assert.equal(commande?.motifEcart, 'Produit manquant');
+});
+
 // --- v0.3.0 : allocations + connexion par e-mail -----------------------------
 
 test('allocation admin : créée par synchro, persistée, idempotente (même clé -> une seule ligne)', async () => {
