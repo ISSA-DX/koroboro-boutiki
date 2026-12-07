@@ -433,6 +433,22 @@ export async function assignerCommande(
 }
 
 /**
+ * Garde-fou d'isolation des livreurs (v0.9.1, D42) : quand le nom du
+ * livreur est connu des deux côtés, il doit correspondre à l'assignation
+ * — un livreur ne touche jamais aux commandes d'un collègue.
+ */
+function verifierLivreurAssigne(
+  commande: { livreur: string | null },
+  nom: string | null | undefined,
+  commandeId: string,
+): void {
+  const n = (nom ?? '').trim();
+  if (n && commande.livreur && n !== commande.livreur) {
+    throw erreurMetier(403, `Cette commande est assignée à ${commande.livreur}.`);
+  }
+}
+
+/**
  * Acceptation par le livreur (ASSIGNEE → ACCEPTEE). Quand le nom du
  * livreur est connu des deux côtés, il doit correspondre à l'assignation.
  */
@@ -442,10 +458,7 @@ export async function accepterCommande(
 ) {
   const commande = await commandeCircuit(prisma, donnees.commandeId);
   verifierTransition(commande.statut, 'ACCEPTEE', donnees.commandeId);
-  const nom = (donnees.livreur ?? '').trim();
-  if (nom && commande.livreur && nom !== commande.livreur) {
-    throw erreurMetier(403, `Cette commande est assignée à ${commande.livreur}.`);
-  }
+  verifierLivreurAssigne(commande, donnees.livreur, donnees.commandeId);
   const maj = await prisma.commande.update({
     where: { id: commande.id },
     data: { statut: 'ACCEPTEE' },
@@ -464,6 +477,7 @@ export async function refuserLivraison(
 ) {
   const commande = await commandeCircuit(prisma, donnees.commandeId);
   verifierTransition(commande.statut, 'CONFIRMEE', donnees.commandeId);
+  verifierLivreurAssigne(commande, donnees.livreur, donnees.commandeId);
   const motif = donnees.motif.trim();
   if (!motif) throw erreurMetier(400, 'Motif du refus requis.');
   const nom = (donnees.livreur ?? '').trim() || commande.livreur || 'Livreur';
@@ -496,6 +510,7 @@ export async function retirerCommande(
 ) {
   const commande = await commandeCircuit(prisma, donnees.commandeId);
   verifierTransition(commande.statut, 'EN_ROUTE', donnees.commandeId);
+  verifierLivreurAssigne(commande, donnees.livreur, donnees.commandeId);
   const maj = await prisma.commande.update({
     where: { id: commande.id },
     data: { statut: 'EN_ROUTE' },
@@ -514,6 +529,7 @@ export async function signalerEchecLivraison(
 ) {
   const commande = await commandeCircuit(prisma, donnees.commandeId);
   verifierTransition(commande.statut, 'ECHEC_LIVRAISON', donnees.commandeId);
+  verifierLivreurAssigne(commande, donnees.livreur, donnees.commandeId);
   const motif = donnees.motif.trim();
   if (!motif) throw erreurMetier(400, 'Motif de l’échec requis.');
   const nom = (donnees.livreur ?? '').trim() || commande.livreur || 'Livreur';
@@ -616,12 +632,19 @@ export async function creerMessageLivraison(
  */
 export async function listerMessages(
   prisma: PrismaClient,
-  donnees: { commandeId: string; role: string; boutiqueId?: string | null },
+  donnees: { commandeId: string; role: string; boutiqueId?: string | null; livreurNom?: string | null },
 ) {
   const commande = await prisma.commande.findUnique({ where: { id: donnees.commandeId } });
   if (!commande) throw erreurMetier(404, 'Commande introuvable.');
   if (donnees.role === 'BOUTIQUIER' && donnees.boutiqueId !== commande.boutiqueId) {
     throw erreurMetier(403, 'Ce fil appartient à une autre boutique.');
+  }
+  // v0.9.1 (D42) : un livreur ne lit que les fils de SES commandes.
+  if (donnees.role === 'LIVREUR') {
+    const nom = (donnees.livreurNom ?? '').trim();
+    if (!nom || commande.livreur !== nom) {
+      throw erreurMetier(403, 'Ce fil appartient à un autre livreur.');
+    }
   }
   return prisma.messageLivraison.findMany({
     where: { commandeId: donnees.commandeId },
