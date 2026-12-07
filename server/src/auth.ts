@@ -1,25 +1,74 @@
 // ---------------------------------------------------------------------------
-// Authentification — Koroboro Boutiki (phase 2)
+// Authentification — Koroboro Boutiki (phase 2, durci v0.9.0 — D37)
 // ---------------------------------------------------------------------------
 // Deux mécanismes, dans cet ordre de priorité :
 //   1. Session par token : le mobile se connecte par téléphone + code
 //      personnel à 4 chiffres (POST /api/auth/demander-code puis
 //      POST /api/auth/verifier-code) et reçoit un token signé HMAC
-//      (secret KOROBORO_SESSION_SECRET). Le token porte le rôle, la
-//      boutique et le quartier — c'est lui qui autorise les requêtes.
+//      (secret KOROBORO_SESSION_SECRET, 32 caractères au moins en
+//      production). Le token porte le rôle, la boutique et le quartier —
+//      c'est lui qui autorise les requêtes.
 //   2. En-têtes de développement X-Koroboro-* : DEV SEULEMENT, jamais en
 //      production (refusés si NODE_ENV=production).
 //
-// Codes : en développement, le code de test est 1234 pour tous les
-// comptes du seed. En production, le code doit être un code à usage
-// unique envoyé par SMS et haché en bcrypt/argon2 — le code 1234 ne
-// doit JAMAIS être accepté en production (voir docs/AUTH.md).
+// Codes (v0.9.0) : le code est haché en scrypt avec un sel aléatoire par
+// compte (`scrypt:<sel>:<dérivé>`). Les anciens hachés sha256 à sel fixe
+// (bases de développement) restent acceptés et sont migrés vers scrypt
+// à la première connexion réussie. Le code de démonstration 1234 ne
+// fonctionne JAMAIS en production (voir codeDevInterdit) : en production,
+// les codes doivent être des codes à usage unique émis par SMS — le
+// code 1234 ne doit jamais être un code réel (voir docs/AUTH.md).
 // ---------------------------------------------------------------------------
 
 import crypto from 'node:crypto';
 
+const PREFIXE_SCRYPT = 'scrypt:';
+
+/**
+ * Hache un code personnel (scrypt, sel aléatoire par compte).
+ * Format stocké : `scrypt:<sel hex 16 o>:<dérivé hex 32 o>`.
+ */
 export function hashCode(code: string): string {
-  return crypto.createHash('sha256').update(`koroboro-dev:${code}`).digest('hex');
+  const sel = crypto.randomBytes(16);
+  const derive = crypto.scryptSync(code, sel, 32);
+  return `${PREFIXE_SCRYPT}${sel.toString('hex')}:${derive.toString('hex')}`;
+}
+
+function verifierScrypt(code: string, hashStocke: string): boolean {
+  try {
+    const reste = hashStocke.slice(PREFIXE_SCRYPT.length);
+    const [selHex, deriveHex] = reste.split(':');
+    if (!selHex || !deriveHex) return false;
+    const sel = Buffer.from(selHex, 'hex');
+    const attendu = Buffer.from(deriveHex, 'hex');
+    const derive = crypto.scryptSync(code, sel, 32);
+    return derive.length === attendu.length && crypto.timingSafeEqual(derive, attendu);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Vérifie un code contre le haché stocké. Accepte le format scrypt
+ * actuel et l'ancien format sha256 à sel fixe (bases de développement).
+ * `ancienFormat` = vrai quand le haché doit être migré vers scrypt
+ * après une vérification réussie.
+ */
+export function verifierCodeStocke(
+  code: string,
+  hashStocke: string,
+): { ok: boolean; ancienFormat: boolean } {
+  if (hashStocke.startsWith(PREFIXE_SCRYPT)) {
+    return { ok: verifierScrypt(code, hashStocke), ancienFormat: false };
+  }
+  // Format historique : sha256('koroboro-dev:' + code), sans sel.
+  // Accepté pour les bases de développement existantes ; en production,
+  // un haché historique du code 1234 est bloqué par codeDevInterdit.
+  const historique = crypto.createHash('sha256').update(`koroboro-dev:${code}`).digest('hex');
+  const a = Buffer.from(hashStocke);
+  const b = Buffer.from(historique);
+  const ok = a.length === b.length && crypto.timingSafeEqual(a, b);
+  return { ok, ancienFormat: true };
 }
 
 export interface SessionPayload {
@@ -40,7 +89,12 @@ export const DUREE_SESSION_SECONDES = 7 * 24 * 3600;
 
 function secretSession(): string {
   const s = process.env.KOROBORO_SESSION_SECRET;
-  if (s) return s;
+  if (s) {
+    if (process.env.NODE_ENV === 'production' && s.length < 32) {
+      throw new Error('KOROBORO_SESSION_SECRET trop court en production (32 caractères au moins).');
+    }
+    return s;
+  }
   if (process.env.NODE_ENV === 'production') {
     throw new Error('KOROBORO_SESSION_SECRET manquant en production.');
   }
@@ -79,4 +133,13 @@ export function verifierSession(token: string): SessionPayload | null {
 /** Vrai si le code 1234 de développement est autorisé (jamais en production). */
 export function codeDevAutorise(): boolean {
   return process.env.NODE_ENV !== 'production';
+}
+
+/**
+ * Vrai si ce code est interdit en production : le code de démonstration
+ * 1234, documenté publiquement, ne doit jamais ouvrir une session
+ * réelle — même si une base de production a été remplie avec le seed.
+ */
+export function codeDevInterdit(code: string): boolean {
+  return process.env.NODE_ENV === 'production' && code === '1234';
 }
