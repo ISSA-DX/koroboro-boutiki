@@ -21,7 +21,7 @@
 // encaisser à la livraison.
 // ---------------------------------------------------------------------------
 
-export type MoyenPaiement = 'ESPECES' | 'ORANGE_MONEY' | 'MOOV_MONEY' | 'WAVE';
+export type MoyenPaiement = 'ESPECES' | 'ORANGE_MONEY' | 'MOOV_MONEY' | 'WAVE' | 'CARTE_BANCAIRE';
 
 export type StatutPaiement = 'EN_ATTENTE' | 'SIMULATION_PAYE' | 'PAYE' | 'ECHEC';
 
@@ -122,17 +122,22 @@ class AdaptateurEspeces implements FournisseurPaiement {
 export const adaptateurOrangeMoney = new AdaptateurSimulation('ORANGE_MONEY', 'Orange Money', 'OM');
 export const adaptateurMoovMoney = new AdaptateurSimulation('MOOV_MONEY', 'Moov Money', 'MOOV');
 export const adaptateurWave = new AdaptateurSimulation('WAVE', 'Wave', 'WAVE');
+/** Carte bancaire (v0.9.0) : simulation comme les mobile money — la
+ *  tokenisation réelle (CinetPay en premier, voir
+ *  PAIEMENTS-ARCHITECTURE.md §6) remplacera cet adaptateur. */
+export const adaptateurCarte = new AdaptateurSimulation('CARTE_BANCAIRE', 'Carte bancaire', 'CARTE');
 export const adaptateurEspeces = new AdaptateurEspeces();
 
 export const ADAPTATEURS: Record<MoyenPaiement, FournisseurPaiement> = {
   ORANGE_MONEY: adaptateurOrangeMoney,
   MOOV_MONEY: adaptateurMoovMoney,
   WAVE: adaptateurWave,
+  CARTE_BANCAIRE: adaptateurCarte,
   ESPECES: adaptateurEspeces,
 };
 
 /** Ordre d'affichage à l'écran : Orange Money d'abord (défaut Q1). */
-export const ORDRE_MOYENS: MoyenPaiement[] = ['ORANGE_MONEY', 'MOOV_MONEY', 'WAVE', 'ESPECES'];
+export const ORDRE_MOYENS: MoyenPaiement[] = ['ORANGE_MONEY', 'MOOV_MONEY', 'WAVE', 'CARTE_BANCAIRE', 'ESPECES'];
 
 export function adaptateurPour(moyen: MoyenPaiement): FournisseurPaiement {
   return ADAPTATEURS[moyen];

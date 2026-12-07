@@ -1,5 +1,29 @@
 # Paiements — Koroboro Boutiki (phase 2)
 
+## 0. Nouveautés 0.9.0 — voir `../PAIEMENTS-ARCHITECTURE.md`
+
+- **Carte bancaire, 5ᵉ moyen** : adaptateur `adaptateurCarte`
+  (simulation, préfixe `CARTE`), ajouté au tableau du §2 et à l'écran
+  mobile (5 moyens : Orange, Moov, Wave, Carte, Espèces).
+- **Registre des transactions** : `server/src/lib/transactions.ts`
+  (`enregistrerTransaction`, upsert par référence, journal d'audit qui
+  s'enrichit sans doublon) ; endpoints `GET /api/transactions` et
+  `GET /api/transactions/:reference` (admin seul) ; références
+  `TRX-<commandeId>`, `TRX-LIV-…`, `TRX-RC-…`, `TRX-RMB-…`.
+  Côté mobile : `registreTransactions` dans le magasin local,
+  écran admin « Paiements & registre ».
+- **Moyens enregistrés (masqués)** : `MoyenEnregistre` en base (label
+  masqué + derniers chiffres seulement — aucune colonne pour un numéro
+  complet, un PIN ou un CVV) ; endpoints `GET/POST/DELETE
+  /api/moyens-enregistres` ; toute donnée brute est refusée avec 422
+  (`server/src/lib/moyens.ts`).
+- **Promotions** : `server/src/lib/promotions.ts` (recalcul serveur à
+  la commande) ; endpoints `GET/POST/PATCH /api/promotions` ; le pull
+  de synchro renvoie les promotions.
+- L'architecture complète, la liste exacte de ce qu'Issa doit obtenir
+  par fournisseur et la recommandation (CinetPay en premier) sont dans
+  `../PAIEMENTS-ARCHITECTURE.md` (détail : `DECISIONS.md` D35).
+
 ## 1. État actuel : SIMULATION CLAIREMENT ÉTIQUETÉE
 
 **Aucun argent ne bouge.** Aucun identifiant marchand, aucune URL
@@ -34,7 +58,8 @@ interface FournisseurPaiement {
 | `adaptateurOrangeMoney` | Orange Money | **1er (défaut Q1)** | Simulation |
 | `adaptateurMoovMoney` | Moov Money | 2e | Simulation |
 | `adaptateurWave` | Wave | 3e | Simulation |
-| `adaptateurEspeces` | Espèces à la livraison | 4e | Réel (pas de simulation) |
+| `adaptateurCarte` | Carte bancaire | 4e (v0.9.0) | Simulation |
+| `adaptateurEspeces` | Espèces à la livraison | 5e | Réel (pas de simulation) |
 
 Pour brancher un opérateur réel, on remplace **un seul** adaptateur par
 une implémentation qui appelle la vraie API — l'interface, les

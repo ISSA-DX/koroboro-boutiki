@@ -23,17 +23,28 @@ import {
   LISTE_PRIX,
   PLAFOND_CREDIT_FCFA,
   PRODUITS,
+  PROMOTIONS_EXEMPLE,
+  REGISTRE_TRANSACTIONS_EXEMPLE,
   REGLES,
   SEUIL_REACHAT_J90,
   aEncaisserEspeces,
+  detecterReseauCarte,
   jourISO,
   joursDeStock,
+  libellePromotion,
   lignesNonLivrees,
+  luhnValide,
+  masquerCarte,
+  masquerTelephone,
   montantLivre,
   pastilleStock,
+  prixAvecPromotion,
+  promotionApplicable,
   quantiteSuggeree,
   resteARemettre,
+  validerPromotion,
 } from '../src/data/seed';
+import type { Promotion } from '../src/data/seed';
 import { prixPublie, useAdmin } from '../src/lib/adminStore';
 import { moyenVersServeur, useMagasin } from '../src/lib/store';
 import { commandeServeurVersMobile } from '../src/lib/sync';
@@ -43,7 +54,35 @@ import { CaisseLivreur, HistoriqueLivreur, TourneeLivreur } from '../src/screens
 import { VisitesAnimateur } from '../src/screens/Animateur';
 import { GuideRole } from '../src/screens/Guide';
 import { ChoixPaiement } from '../src/screens/Paiement';
-import { PrixAdmin, AccueilAdmin } from '../src/screens/Admin';
+import { MoyensPaiementBoutiquier, expirationValide } from '../src/screens/BoutiquierPaiements';
+import { PrixAdmin, AccueilAdmin, PromotionsAdmin, PaiementsAdmin, FinancesAdmin } from '../src/screens/Admin';
+import { CommandesAdmin } from '../src/screens/Admin';
+import { CommandesBoutiquier } from '../src/screens/Boutiquier';
+import { CarteLivraison } from '../src/components/CarteLivraison';
+import { FilMessages } from '../src/components/FilMessages';
+import type { Commande } from '../src/data/seed';
+import {
+  CENTRE_CARTE_BAMAKO,
+  MOTIFS_ECHEC_LIVRAISON,
+  POINT_RETRAIT_EXEMPLE,
+  POSITION_LIVREUR_EXEMPLE,
+} from '../src/data/seed';
+import { LIVREURS_INFO } from '../src/data/admin';
+import {
+  chargeParLivreur,
+  commandesRecuesLivreur,
+  distanceKm,
+  dureeTrajetMinutes,
+  heureArriveeEstimee,
+  libelleStatut,
+  lienNavigationExterne,
+  livreursEligibles,
+  messagesPourCommande,
+  resumePilotage,
+  tonStatut,
+  transitionValide,
+} from '../src/lib/circuit';
+import { fusionnerMessages } from '../src/lib/store';
 import { PRODUITS_RETIRES, ajouterProduit, chargerCatalogue, estVisible, produitsDeLaBoutique, verifierNouveauProduit } from '../src/lib/catalogue';
 import {
   classementBoutiques,
@@ -449,6 +488,7 @@ describe('livreur : confirmation de livraison avec charge de synchro', () => {
     expect(action?.charge).toEqual({
       commandeId: 'KB-2026-0147',
       moyen: 'ESPECES',
+      partielle: false,
       montantEncaisse: 52000,
     });
     const commande = magasinCourant!.etat.commandes.find((c) => c.id === 'KB-2026-0147');
@@ -611,10 +651,14 @@ describe('v0.6.0 : livraison partielle', () => {
     expect(action?.charge).toEqual({
       commandeId: 'KB-2026-0149',
       moyen: 'WAVE',
+      partielle: true,
       montantEncaisse: 20800,
       motifEcart: 'Produit manquant',
     });
-    expect(magasinCourant!.etat.commandes.find((c) => c.id === 'KB-2026-0149')?.statut).toBe('livree');
+    // v0.9.0 (circuit livreur, D39 — A5) : une livraison partielle ne ferme
+    // plus la commande comme « livrée » — le statut reste « livrée (partiel) »,
+    // visible par l'admin et le boutiquier (reste à livrer / reste à payer).
+    expect(magasinCourant!.etat.commandes.find((c) => c.id === 'KB-2026-0149')?.statut).toBe('livree_partielle');
   });
 });
 
@@ -827,8 +871,8 @@ function ouvrirFiche(index = 0) {
   fireEvent.click(screen.getAllByText('Voir la fiche boutique')[index]);
 }
 import { EcranConnexionAdmin, EcranConnexionBoutique, EcranEntree } from '../src/screens/Connexion';
-import { alertesRuptureParQuartier, estNouveauProduit, inventaireBoutique, pastilleStockBoutique, performanceBoutique, quantiteRecommandee } from '../src/data/admin';
-import { MonInventaire } from '../src/screens/Inventaire';
+import { alertesRuptureParQuartier, estNouveauProduit, inventaireBoutique, pastilleStockBoutique, performanceBoutique, quantiteRecommandee, tendanceHebdo, ventesHebdoPour } from '../src/data/admin';
+import { MonInventaire, DetailProduitInventaire } from '../src/screens/Inventaire';
 import { fusionnerAllocationsServeur } from '../src/lib/adminStore';
 import { tirerDonnees } from '../src/lib/sync';
 import { fcfa } from '../src/lib/format';
@@ -2121,6 +2165,15 @@ describe('v0.7.0 : design « Comptoir » — écrans boutiquier', () => {
   });
 
   test('panier collant : visible quand le panier est non vide, absent quand il est vide', () => {
+    // v0.9.0 : la promotion EXEMPLE sur le Riz Gambiaka (−10 %) s'applique
+    // au panier — 2 × 22 500 = 45 000, remise 4 500, total à payer 40 500.
+    // Fenêtre large pour que le test ne dépende pas de la date d'exécution.
+    localStorage.setItem(
+      CLE_ADMIN,
+      JSON.stringify({
+        promotions: [{ id: 'PR-T', produitId: 'P01', type: 'pourcentage', valeur: 10, debut: '2026-01-01', fin: '2030-12-31', actif: true, creeLe: '', creePar: 'Admin' }],
+      }),
+    );
     rendreEcran((m) => <CatalogueBoutiquier magasin={m} nav={navFictive} />);
     expect(document.querySelector('.panier-collant')).toBeNull();
     act(() => {
@@ -2129,7 +2182,7 @@ describe('v0.7.0 : design « Comptoir » — écrans boutiquier', () => {
     const barre = document.querySelector('.panier-collant')!;
     expect(barre).toBeTruthy();
     expect(barre.textContent).toMatch(/Mon panier · 2 article\(s\)/);
-    expect(barre.textContent).toContain(fcfa(2 * 22500));
+    expect(barre.textContent).toContain(fcfa(2 * 20250));
     act(() => {
       magasinCourant!.mettreAJour({ panier: {} });
     });
@@ -2341,5 +2394,868 @@ describe('v0.8.0 : tableau de bord réseau admin (D34)', () => {
     expect(screen.getByText('Nouveau produit')).toBeTruthy();
     // Règle dure : un seul bouton « Se déconnecter » dans toute l’app.
     expect(screen.getAllByText('Se déconnecter')).toHaveLength(1);
+  });
+});
+
+// --- v0.9.0 : promotions ---------------------------------------------------------
+
+describe('v0.9.0 : promotions (moteur, catalogue, panier)', () => {
+  const promoPct: Promotion = {
+    id: 'T1', produitId: 'P01', type: 'pourcentage', valeur: 10,
+    debut: '2026-01-01', fin: '2030-12-31', actif: true, creeLe: '', creePar: '',
+  };
+  const promoFixe: Promotion = { ...promoPct, id: 'T2', type: 'montant_fixe', valeur: 500 };
+
+  test('prixAvecPromotion : % arrondi, montant fixe borné au prix − 1 FCFA', () => {
+    expect(prixAvecPromotion(22500, promoPct)).toEqual({ prixFinal: 20250, remise: 2250 });
+    expect(prixAvecPromotion(5800, promoFixe)).toEqual({ prixFinal: 5300, remise: 500 });
+    expect(prixAvecPromotion(500, promoFixe)).toEqual({ prixFinal: 1, remise: 499 });
+    expect(prixAvecPromotion(22500, null)).toEqual({ prixFinal: 22500, remise: 0 });
+  });
+
+  test('promotionApplicable : active et en période seulement ; la plus grosse remise gagne', () => {
+    expect(promotionApplicable([promoPct], 'P01', 22500, '2027-06-15')?.id).toBe('T1');
+    expect(promotionApplicable([promoPct], 'P01', 22500, '2031-01-01')).toBeNull();
+    expect(promotionApplicable([{ ...promoPct, actif: false }], 'P01', 22500, '2027-06-15')).toBeNull();
+    expect(promotionApplicable([promoPct], 'P02', 22500, '2027-06-15')).toBeNull();
+    // 10 % de 22 500 = 2 250 < 5 000 fixe : la fixe gagne.
+    const plusGrosse = { ...promoPct, id: 'T2', type: 'montant_fixe' as const, valeur: 5000 };
+    expect(promotionApplicable([promoPct, plusGrosse], 'P01', 22500, '2027-06-15')?.id).toBe('T2');
+  });
+
+  test('validerPromotion : % 1–90, fixe ≥ 100 et < prix, fin après début', () => {
+    const base = { produitId: 'P01', debut: '2026-01-01', fin: '2026-01-31' };
+    expect(validerPromotion({ ...base, type: 'pourcentage', valeur: 0 }, 22500)).toMatch(/1 et 90/);
+    expect(validerPromotion({ ...base, type: 'pourcentage', valeur: 95 }, 22500)).toMatch(/1 et 90/);
+    expect(validerPromotion({ ...base, type: 'montant_fixe', valeur: 50 }, 22500)).toMatch(/100 FCFA/);
+    expect(validerPromotion({ ...base, type: 'montant_fixe', valeur: 22500 }, 22500)).toMatch(/inférieure au prix/);
+    expect(validerPromotion({ produitId: 'P01', type: 'pourcentage', valeur: 10, debut: '2026-02-01', fin: '2026-01-31' }, 22500)).toMatch(/après la date de début/);
+    expect(validerPromotion({ ...base, type: 'pourcentage', valeur: 10 }, 22500)).toBeUndefined();
+    expect(validerPromotion({ ...base, type: 'montant_fixe', valeur: 500 }, 22500)).toBeUndefined();
+  });
+
+  test('graine : 2 promotions EXEMPLE (Riz −10 %, Savon −500 FCFA)', () => {
+    expect(PROMOTIONS_EXEMPLE).toHaveLength(2);
+    expect(PROMOTIONS_EXEMPLE[0].produitId).toBe('P01');
+    expect(libellePromotion(PROMOTIONS_EXEMPLE[0])).toBe('−10 %');
+    expect(libellePromotion(PROMOTIONS_EXEMPLE[1])).toBe('−500 FCFA');
+  });
+
+  test('le catalogue affiche le prix remisé et le badge Promo', () => {
+    localStorage.setItem(
+      CLE_ADMIN,
+      JSON.stringify({
+        promotions: [{ ...promoPct, creeLe: '01 janv. 2026', creePar: 'Admin' }],
+      }),
+    );
+    rendreEcran((m) => <CatalogueBoutiquier magasin={m} nav={navFictive} />);
+    expect(screen.getByText('Riz Gambiaka 50 kg')).toBeTruthy();
+    expect(screen.getAllByText(/Promo −10 %/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/20\s?250/).length).toBeGreaterThan(0);
+  });
+
+  test('le panier montre le sous-total, la remise et le total à payer', () => {
+    localStorage.setItem(
+      CLE_ADMIN,
+      JSON.stringify({
+        promotions: [{ ...promoPct, creeLe: '01 janv. 2026', creePar: 'Admin' }],
+      }),
+    );
+    rendreEcran((m) => <CatalogueBoutiquier magasin={m} nav={navFictive} />);
+    fireEvent.click(screen.getByLabelText('Augmenter Riz Gambiaka 50 kg'));
+    expect(screen.getByText('Mon panier · 1 article(s)')).toBeTruthy();
+    expect(screen.getByText('Sous-total')).toBeTruthy();
+    expect(screen.getAllByText(/22\s?500/).length).toBeGreaterThan(0);
+    expect(screen.getByText('Remises promotions')).toBeTruthy();
+    expect(screen.getByText('Total à payer')).toBeTruthy();
+    expect(screen.getAllByText(/20\s?250/).length).toBeGreaterThan(0);
+  });
+
+  test('écran admin : création refusée si la remise est hors bornes', () => {
+    rendreEcran((m) => <PromotionsAdmin magasin={m} />);
+    fireEvent.change(screen.getByLabelText(/Remise en %/), { target: { value: '95' } });
+    fireEvent.click(screen.getByText('Créer la promotion'));
+    expect(screen.getByText(/1 et 90/)).toBeTruthy();
+    expect(screen.queryByText(/Promotion créée/)).toBeNull();
+  });
+
+  test('écran admin : création valide ajoute la promotion à la liste', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({}), { status: 404 })),
+    );
+    rendreEcran((m) => <PromotionsAdmin magasin={m} />);
+    act(() => {
+      magasinCourant!.mettreAJour({ role: 'admin', boutiqueId: 'B104' });
+    });
+    fireEvent.change(screen.getByLabelText(/Remise en %/), { target: { value: '10' } });
+    fireEvent.click(screen.getByText('Créer la promotion'));
+    expect(await screen.findByText(/Promotion créée/)).toBeTruthy();
+    // 2 promotions graine + la nouvelle = 3.
+    expect(screen.getByText(/Promotions \(3\)/)).toBeTruthy();
+  });
+});
+
+// --- v0.9.0 : moyens de paiement enregistrés (masquage) -------------------------
+
+describe('v0.9.0 : moyens de paiement enregistrés (masquage, jamais de numéro complet)', () => {
+  test('masquerTelephone : +223 ••• •• 01 (2 derniers chiffres)', () => {
+    expect(masquerTelephone('70000001')).toBe('+223 ••• •• 01');
+    expect(masquerTelephone('+22370000004')).toBe('+223 ••• •• 04');
+    expect(masquerTelephone('70 00 00 01')).toBe('+223 ••• •• 01');
+  });
+
+  test('masquerCarte : •••• 4242 (4 derniers chiffres)', () => {
+    expect(masquerCarte('4242424242424242')).toBe('•••• 4242');
+    expect(masquerCarte('4242 4242 4242 4242')).toBe('•••• 4242');
+  });
+
+  test('luhnValide : carte de test valide, faute de frappe refusée', () => {
+    expect(luhnValide('4242424242424242')).toBe(true);
+    expect(luhnValide('4242424242424241')).toBe(false);
+    expect(luhnValide('1234')).toBe(false);
+  });
+
+  test('detecterReseauCarte : Visa (4…), Mastercard (51–55…), autre sinon', () => {
+    expect(detecterReseauCarte('4242424242424242')).toBe('Visa');
+    expect(detecterReseauCarte('5555555555554444')).toBe('Mastercard');
+    expect(detecterReseauCarte('378282246310005')).toBe('Autre carte');
+  });
+
+  test('expirationValide : MM/AA dans le futur seulement', () => {
+    expect(expirationValide('12/99')).toBe(true);
+    expect(expirationValide('01/20')).toBe(false);
+    expect(expirationValide('13/28')).toBe(false);
+    expect(expirationValide('1228')).toBe(false);
+  });
+
+  test('enregistrerMoyen : seul le masqué est conservé, jamais le numéro complet', () => {
+    rendreEcran((m) => <MoyensPaiementBoutiquier magasin={m} nav={navFictive} />);
+    act(() => {
+      magasinCourant!.mettreAJour({ role: 'boutiquier', boutiqueId: 'B104' });
+    });
+    fireEvent.change(screen.getByLabelText(/Numéro Orange Money/), { target: { value: '70000001' } });
+    fireEvent.click(screen.getByText('Enregistrer ce compte'));
+    expect(screen.getByText(/Compte enregistré : Orange Money \+223 ••• •• 01/)).toBeTruthy();
+    const persistant = localStorage.getItem(CLE_MAGASIN) ?? '';
+    expect(persistant).not.toContain('70000001');
+    expect(persistant).toContain('••• •• 01');
+    // La charge de synchro ne porte que le masqué (file visible).
+    const action = magasinCourant!.etat.file.find((a) => a.type === 'moyen_paiement');
+    expect(action).toBeTruthy();
+    expect(JSON.stringify(action!.charge)).not.toContain('70000001');
+    expect(JSON.stringify(action!.charge)).toContain('••• •• 01');
+  });
+
+  test('enregistrerMoyen : numéro invalide refusé, rien n’est enregistré', () => {
+    rendreEcran((m) => <MoyensPaiementBoutiquier magasin={m} nav={navFictive} />);
+    act(() => {
+      magasinCourant!.mettreAJour({ role: 'boutiquier', boutiqueId: 'B104' });
+    });
+    const avant = magasinCourant!.etat.moyensEnregistres.B104.length;
+    fireEvent.change(screen.getByLabelText(/Numéro Orange Money/), { target: { value: '123' } });
+    fireEvent.click(screen.getByText('Enregistrer ce compte'));
+    expect(screen.getByText(/Écrivez un numéro malien/)).toBeTruthy();
+    expect(magasinCourant!.etat.moyensEnregistres.B104.length).toBe(avant);
+  });
+
+  test('carte bancaire : numéro invalide (Luhn) refusé ; valide → masqué •••• 4242', () => {
+    rendreEcran((m) => <MoyensPaiementBoutiquier magasin={m} nav={navFictive} />);
+    act(() => {
+      magasinCourant!.mettreAJour({ role: 'boutiquier', boutiqueId: 'B104' });
+    });
+    fireEvent.change(screen.getByLabelText(/Numéro de carte/), { target: { value: '4242424242424241' } });
+    fireEvent.change(screen.getByLabelText(/Date d’expiration/), { target: { value: '12/28' } });
+    fireEvent.click(screen.getByText('Enregistrer cette carte'));
+    expect(screen.getByText(/Numéro de carte invalide/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Numéro de carte/), { target: { value: '4242424242424242' } });
+    fireEvent.click(screen.getByText('Enregistrer cette carte'));
+    expect(screen.getByText(/Carte enregistrée : Carte •••• 4242/)).toBeTruthy();
+    const persistant = localStorage.getItem(CLE_MAGASIN) ?? '';
+    expect(persistant).not.toContain('4242424242424242');
+    expect(persistant).toContain('•••• 4242');
+  });
+
+  test('« Ma boutique » affiche les moyens enregistrés (masqués) et le bouton de gestion', () => {
+    rendreEcran((m) => <MaBoutique magasin={m} nav={navFictive} />);
+    expect(screen.getByText('Mes moyens de paiement')).toBeTruthy();
+    expect(screen.getByText(/Orange Money ••• •• 01/)).toBeTruthy();
+    expect(screen.getByText(/Wave ••• •• 04/)).toBeTruthy();
+    expect(screen.getByText('Gérer mes moyens de paiement')).toBeTruthy();
+  });
+});
+
+// --- v0.9.0 : registre des transactions ------------------------------------------
+
+describe('v0.9.0 : registre des transactions (traçabilité, journal d’audit)', () => {
+  test('graine : 4 transactions EXEMPLE, statuts et simulations cohérents', () => {
+    expect(REGISTRE_TRANSACTIONS_EXEMPLE).toHaveLength(4);
+    const payee = REGISTRE_TRANSACTIONS_EXEMPLE.find((t) => t.reference === 'TRX-KB-2026-0146')!;
+    expect(payee.statut).toBe('SIMULATION_PAYE');
+    expect(payee.simulation).toBe(true);
+    expect(payee.journal.length).toBeGreaterThanOrEqual(2);
+    const especes = REGISTRE_TRANSACTIONS_EXEMPLE.find((t) => t.reference === 'TRX-KB-2026-0147')!;
+    expect(especes.statut).toBe('EN_ATTENTE');
+    expect(especes.simulation).toBe(false);
+  });
+
+  test('ChoixPaiement réussi : la transaction entre dans le registre local', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (String(url).includes('/paiements/initier')) {
+          return new Response(
+            JSON.stringify({
+              id: 'PAY-9',
+              statut: 'SIMULATION_PAYE',
+              simulation: true,
+              libelle: 'Payé (SIMULATION — pas un vrai paiement)',
+              message: 'SIMULATION — Orange Money simulé.',
+              reference: 'OM-SIM-KB-2026-0150',
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({}), { status: 404 });
+      }),
+    );
+    rendreEcran((m) => (
+      <ChoixPaiement magasin={m} commandeId="KB-2026-0150" montant={22500} moyenInitial="ORANGE_MONEY" />
+    ));
+    act(() => {
+      magasinCourant!.mettreAJour({ role: 'boutiquier', boutiqueId: 'B104' });
+    });
+    fireEvent.click(screen.getByText(/Confirmer —/));
+    expect(await screen.findByText('Payé (SIMULATION — pas un vrai paiement)')).toBeTruthy();
+    const tx = magasinCourant!.etat.registreTransactions.find((t) => t.reference === 'TRX-KB-2026-0150');
+    expect(tx).toBeTruthy();
+    expect(tx!.montant).toBe(22500);
+    expect(tx!.statut).toBe('SIMULATION_PAYE');
+    expect(tx!.simulation).toBe(true);
+    expect(tx!.journal.length).toBeGreaterThanOrEqual(1);
+    expect(tx!.journal[0].evenement).toMatch(/OM-SIM-KB-2026-0150/);
+  });
+
+  test('écran admin : le registre affiche les transactions, les totaux et le journal', () => {
+    rendreEcran((m) => <PaiementsAdmin magasin={m} />);
+    expect(screen.getByText('Paiements & registre')).toBeTruthy();
+    expect(screen.getByText(/Orange Money ••• •• 01/)).toBeTruthy();
+    expect(screen.getByText(/Wave ••• •• 04/)).toBeTruthy();
+    expect(screen.getByText('TRX-KB-2026-0146')).toBeTruthy();
+    expect(screen.getByText('TRX-KB-2026-0147')).toBeTruthy();
+    fireEvent.click(screen.getAllByText('Voir le journal d’audit')[0]);
+    expect(screen.getByText(/Paiement initié — Orange Money \(SIMULATION\)/)).toBeTruthy();
+  });
+
+  test('écran admin : les recettes finances incluent la carte bancaire', () => {
+    rendreEcran((m) => <FinancesAdmin magasin={m} />);
+    expect(screen.getByText('Carte bancaire')).toBeTruthy();
+  });
+});
+
+// --- 0.9.0 : page détail produit (bug « Voir le détail » + graphique hebdo) ---
+describe('v0.9.0 : page détail produit boutiquier', () => {
+  afterEach(() => {
+    localStorage.clear();
+    chargerCatalogue();
+  });
+
+  test('helper hebdo : 8 semaines, les 2 dernières totalisent les ventes 14 j, tendance calculée', () => {
+    const huile = PRODUITS.find((p) => p.id === 'P02')!;
+    const hebdo = ventesHebdoPour('B104', huile);
+    expect(hebdo).toHaveLength(8);
+    expect(hebdo.map((s) => s.unites)).toEqual([6, 8, 5, 8, 7, 6, 6, 8]);
+    expect(hebdo[6].unites + hebdo[7].unites).toBe(14);
+    expect(hebdo[7].semaine).toBe('7 déc.');
+    expect(tendanceHebdo(hebdo)).toBe('hausse');
+    // Produit sans vente : graphique vide (que des 0), tendance stable.
+    const sansVente = ventesHebdoPour('B104', { ...huile, id: 'P99', ventes14j: 0 });
+    expect(sansVente).toHaveLength(8);
+    expect(sansVente.every((s) => s.unites === 0)).toBe(true);
+    expect(tendanceHebdo(sansVente)).toBe('stable');
+  });
+
+  test('« Voir le détail » navigue vers la page détail, plus de panneau en ligne', () => {
+    const nav = { aller: vi.fn(), allerOnglet: vi.fn() };
+    rendreEcran((m) => <MonInventaire magasin={m} nav={nav} />);
+    fireEvent.click(screen.getAllByText('Voir le détail')[0]);
+    expect(nav.aller).toHaveBeenCalledWith(
+      expect.objectContaining({ vue: 'detail-produit', produitId: expect.any(String) }),
+    );
+    // L'ancien panneau en ligne n'existe plus : aucun bouton « Fermer le détail ».
+    expect(screen.queryByText('Fermer le détail')).toBeNull();
+  });
+
+  test('page détail : ventes, graphique hebdomadaire et états vides achat/livraison (P02)', () => {
+    const nav = { aller: vi.fn(), allerOnglet: vi.fn() };
+    rendreEcran((m) => <DetailProduitInventaire magasin={m} produitId="P02" nav={nav} />);
+    expect(screen.getByText('Huile Dinor 20 L')).toBeTruthy();
+    expect(screen.getByText('Ventes par semaine (EXEMPLE)')).toBeTruthy();
+    // Ventes : 14 jours = 14 unités, stock restant = 2.
+    expect(screen.getByText('14 unités')).toBeTruthy();
+    // Graphique : 8 barres, trois valent 8 ; les 2 dernières semaines sont 30 nov. et 7 déc.
+    const graphique = screen.getByRole('img', { name: /Ventes par semaine : / });
+    expect(within(graphique as HTMLElement).getAllByText('8')).toHaveLength(3);
+    expect(within(graphique as HTMLElement).getByText('7 déc.')).toBeTruthy();
+    expect(within(graphique as HTMLElement).getByText('30 nov.')).toBeTruthy();
+    // Synthèse : semaine en cours 8, plus forte 7 déc., tendance en hausse.
+    expect(screen.getByText(/Semaine en cours \(7 déc\.\)/)).toBeTruthy();
+    expect(screen.getByText(/Semaine la plus forte/)).toBeTruthy();
+    expect(screen.getByText(/7 déc\. — 8 unités/)).toBeTruthy();
+    expect(screen.getByText(/En hausse/)).toBeTruthy();
+    // P02 n'a pas de commande pour B104 : états vides achat/livraison.
+    expect(screen.getByText(/Aucune commande enregistrée pour ce produit/)).toBeTruthy();
+    expect(screen.getByText(/Aucune livraison enregistrée pour ce produit/)).toBeTruthy();
+    // Retour : la navigation repart vers l'inventaire.
+    fireEvent.click(screen.getByText('← Retour à l\'inventaire'));
+    expect(nav.aller).toHaveBeenCalledWith({ vue: 'inventaire' });
+  });
+
+  test('page détail : achat et trace de livraison d’un produit commandé (P01)', () => {
+    const nav = { aller: vi.fn(), allerOnglet: vi.fn() };
+    rendreEcran((m) => <DetailProduitInventaire magasin={m} produitId="P01" nav={nav} />);
+    expect(screen.getByText('Riz Gambiaka 50 kg')).toBeTruthy();
+    // Dernière commande : KB-2026-0146, 28 nov. 2026, livrée, Orange Money.
+    expect(screen.getByText(/Commande KB-2026-0146/)).toBeTruthy();
+    expect(screen.getByText(/Statut : Livrée/)).toBeTruthy();
+    // « Livrée » apparaît aussi dans la trace de livraison.
+    expect(screen.getAllByText(/Livrée/)).toHaveLength(2);
+    expect(screen.getByText(/Orange Money/)).toBeTruthy();
+    // Trace : le livreur et la réception du 29 nov.
+    expect(screen.getByText(/Livreur Exemple/)).toBeTruthy();
+    expect(screen.getByText(/29 nov\./)).toBeTruthy();
+  });
+
+  test('produit ajouté par l’admin : page détail fonctionnelle, état vide propre', () => {
+    const cree = ajouterProduit({
+      nom: 'Thé Exemple Détail', categorie: 'Boissons', formatLivraison: 'Carton', formatVente: '',
+      prixVente: 2500, prixAchat: 2000, ventesSemaine: 0, boutiques: [],
+    });
+    const nav = { aller: vi.fn(), allerOnglet: vi.fn() };
+    rendreEcran((m) => <DetailProduitInventaire magasin={m} produitId={cree.id} nav={nav} />);
+    expect(screen.getByText('Thé Exemple Détail')).toBeTruthy();
+    // État vide : aucune vente, graphique à 0, stock 0, pastille Nouveau.
+    expect(screen.getAllByText(/Aucune vente enregistrée pour le moment/)).toHaveLength(2);
+    expect(screen.getByText(/Aucune commande enregistrée pour ce produit/)).toBeTruthy();
+    expect(screen.getByText(/Aucune livraison enregistrée pour ce produit/)).toBeTruthy();
+    expect(screen.getByText('Nouveau — pas encore en stock')).toBeTruthy();
+    const graphique = screen.getByRole('img', { name: /Ventes par semaine : / });
+    expect(within(graphique as HTMLElement).getAllByText('0')).toHaveLength(8);
+    expect(screen.getByText(/le graphique se remplira au fur et à mesure des ventes/)).toBeTruthy();
+    // Le retour fonctionne.
+    fireEvent.click(screen.getByText('← Retour à l\'inventaire'));
+    expect(nav.aller).toHaveBeenCalledWith({ vue: 'inventaire' });
+  });
+});
+
+// --- Circuit livreur 0.9.0 (D39) ---------------------------------------------
+// Boutiquier → Admin → Livreur : statuts partagés, transitions, file offline,
+// carte GPS du Mali, messagerie, écrans du circuit.
+
+function commandeCircuit(overrides: Partial<Commande> = {}): Commande {
+  return {
+    id: 'KB-2026-0150',
+    boutiqueId: 'B104',
+    boutiqueNom: 'Boutique Exemple #104',
+    quartier: 'Kalaban Coura',
+    lignes: [{ produitId: 'P01', nom: 'Riz Gambiaka 50 kg', quantite: 1, prix: 22500 }],
+    total: 22500,
+    paiement: 'especes' as const,
+    statut: 'en_attente' as const,
+    grossiste: 'Grossiste Exemple',
+    livreur: 'Livreur Exemple',
+    creeLe: '08 déc., 10:00',
+    ...overrides,
+  };
+}
+
+/** Hook du magasin en mode hors ligne forcé : les actions du circuit restent
+ *  en file (« en_attente »), aucune synchronisation n'est lancée. */
+function useMagasinHorsLigne() {
+  const hook = renderHook(() => useMagasin());
+  act(() => {
+    hook.result.current.mettreAJour({ horsLigneForce: true });
+  });
+  return hook;
+}
+
+describe('v0.9.0 : circuit livreur — statuts partagés et transitions', () => {
+  test('libellés partagés : le même mot pour les trois rôles', () => {
+    expect(libelleStatut('en_attente')).toBe('Envoyée — en attente');
+    expect(libelleStatut('confirmee')).toBe('Validée par Koroboro');
+    expect(libelleStatut('preparee')).toBe('En préparation');
+    expect(libelleStatut('assignee')).toBe('Assignée au livreur');
+    expect(libelleStatut('acceptee')).toBe('Acceptée par le livreur');
+    expect(libelleStatut('en_route')).toBe('En livraison');
+    expect(libelleStatut('livree')).toBe('Livrée');
+    expect(libelleStatut('livree_partielle')).toBe('Livrée (partiel)');
+    expect(libelleStatut('echec_livraison')).toBe('Échec de livraison');
+    expect(libelleStatut('receptionnee')).toBe('Réception confirmée');
+    expect(tonStatut('echec_livraison')).toBe('rouge');
+    expect(tonStatut('livree_partielle')).toBe('ambre');
+    expect(tonStatut('en_attente')).toBe('ambre');
+    expect(tonStatut('livree')).toBe('ok');
+  });
+
+  test('machine à états : transitions autorisées et interdites', () => {
+    expect(transitionValide('en_attente', 'confirmee')).toBe(true);
+    expect(transitionValide('confirmee', 'preparee')).toBe(true);
+    expect(transitionValide('confirmee', 'assignee')).toBe(true);
+    expect(transitionValide('preparee', 'assignee')).toBe(true);
+    expect(transitionValide('assignee', 'acceptee')).toBe(true);
+    expect(transitionValide('assignee', 'confirmee')).toBe(true);
+    expect(transitionValide('acceptee', 'en_route')).toBe(true);
+    expect(transitionValide('en_route', 'livree')).toBe(true);
+    expect(transitionValide('en_route', 'livree_partielle')).toBe(true);
+    expect(transitionValide('en_route', 'echec_livraison')).toBe(true);
+    expect(transitionValide('echec_livraison', 'confirmee')).toBe(true);
+    // Interdites : la validation ne passe jamais directement « En route »,
+    // une commande livrée ne repart pas en arrière.
+    expect(transitionValide('confirmee', 'en_route')).toBe(false);
+    expect(transitionValide('en_attente', 'assignee')).toBe(false);
+    expect(transitionValide('livree', 'confirmee')).toBe(false);
+    expect(transitionValide('livree_partielle', 'en_route')).toBe(false);
+    expect(transitionValide('receptionnee', 'livree')).toBe(false);
+  });
+
+  test('circuit nominal complet : en_attente → confirmee → preparee → assignee → acceptee → en_route', () => {
+    const { result } = useMagasinHorsLigne();
+    act(() => {
+      result.current.mettreAJour({ commandes: [commandeCircuit()] });
+    });
+    const statut = () => result.current.etat.commandes.find((c) => c.id === 'KB-2026-0150')!.statut;
+    let erreur: string | undefined;
+    act(() => { erreur = result.current.validerCommande('KB-2026-0150'); });
+    expect(erreur).toBeUndefined();
+    expect(statut()).toBe('confirmee');
+    act(() => { erreur = result.current.preparerCommande('KB-2026-0150'); });
+    expect(erreur).toBeUndefined();
+    expect(statut()).toBe('preparee');
+    act(() => { erreur = result.current.assignerCommande('KB-2026-0150', 'Livreur Exemple', 'Aujourd’hui'); });
+    expect(erreur).toBeUndefined();
+    expect(statut()).toBe('assignee');
+    expect(result.current.etat.commandes.find((c) => c.id === 'KB-2026-0150')!.livreur).toBe('Livreur Exemple');
+    act(() => { erreur = result.current.accepterCommande('KB-2026-0150'); });
+    expect(erreur).toBeUndefined();
+    expect(statut()).toBe('acceptee');
+    act(() => { erreur = result.current.retirerCommande('KB-2026-0150'); });
+    expect(erreur).toBeUndefined();
+    expect(statut()).toBe('en_route');
+    // Chaque transition a mis en file une action avec charge (offline).
+    const types = result.current.etat.file.map((a) => a.type);
+    for (const type of ['commande_validee', 'commande_preparee', 'commande_assignee', 'commande_acceptee', 'commande_retiree']) {
+      expect(types).toContain(type);
+    }
+    const assignee = result.current.etat.file.find((a) => a.type === 'commande_assignee');
+    expect(assignee?.charge).toEqual({ commandeId: 'KB-2026-0150', livreur: 'Livreur Exemple', jour: 'Aujourd’hui' });
+    expect(result.current.etat.file.filter((a) => a.statut === 'en_attente').length).toBeGreaterThanOrEqual(5);
+  });
+
+  test('transitions illégales : message d’erreur et statut inchangé', () => {
+    const { result } = useMagasinHorsLigne();
+    act(() => {
+      result.current.mettreAJour({ commandes: [commandeCircuit({ statut: 'confirmee' })] });
+    });
+    let erreur: string | undefined;
+    act(() => { erreur = result.current.validerCommande('KB-2026-0150'); });
+    expect(erreur).toMatch(/déjà traitée/);
+    act(() => { erreur = result.current.accepterCommande('KB-2026-0150'); });
+    expect(erreur).toMatch(/acceptation impossible/);
+    act(() => { erreur = result.current.retirerCommande('KB-2026-0150'); });
+    expect(erreur).toMatch(/retrait impossible/);
+    act(() => { erreur = result.current.assignerCommande('KB-2026-0150', '', 'Aujourd’hui'); });
+    expect(erreur).toMatch(/Choisissez un livreur/);
+    expect(result.current.etat.commandes[0].statut).toBe('confirmee');
+    act(() => { erreur = result.current.validerCommande('KB-2026-9999'); });
+    expect(erreur).toMatch(/introuvable/);
+  });
+
+  test('refus du livreur : retour à l’admin pour réassignation + signalement', () => {
+    const { result } = useMagasinHorsLigne();
+    act(() => {
+      result.current.mettreAJour({ commandes: [commandeCircuit({ statut: 'assignee' })] });
+    });
+    let erreur: string | undefined;
+    act(() => { erreur = result.current.refuserCommandeLivreur('KB-2026-0150', 'Tournée déjà pleine'); });
+    expect(erreur).toBeUndefined();
+    expect(result.current.etat.commandes[0].statut).toBe('confirmee');
+    expect(result.current.etat.file.some((a) => a.type === 'commande_refusee_livreur')).toBe(true);
+    expect(result.current.etat.signalements[0].commandeId).toBe('KB-2026-0150');
+    expect(result.current.etat.signalements[0].note).toMatch(/Tournée déjà pleine/);
+    act(() => { erreur = result.current.refuserCommandeLivreur('KB-2026-0150', ''); });
+    expect(erreur).toMatch(/refus impossible/);
+  });
+
+  test('échec de livraison puis replanification admin', () => {
+    const { result } = useMagasinHorsLigne();
+    act(() => {
+      result.current.mettreAJour({ commandes: [commandeCircuit({ statut: 'en_route' })] });
+    });
+    expect(MOTIFS_ECHEC_LIVRAISON).toContain('Client absent');
+    let erreur: string | undefined;
+    act(() => { erreur = result.current.signalerEchecLivraison('KB-2026-0150', 'Client absent', 'Le gérant revient à 15h'); });
+    expect(erreur).toBeUndefined();
+    const commande = result.current.etat.commandes[0];
+    expect(commande.statut).toBe('echec_livraison');
+    expect(commande.motifEchec).toBe('Client absent');
+    expect(result.current.etat.file.some((a) => a.type === 'echec_livraison')).toBe(true);
+    expect(result.current.etat.signalements[0].note).toMatch(/15h/);
+    act(() => { erreur = result.current.replanifierCommande('KB-2026-0150'); });
+    expect(erreur).toBeUndefined();
+    expect(result.current.etat.commandes[0].statut).toBe('confirmee');
+    expect(result.current.etat.file.some((a) => a.type === 'commande_replanifiee')).toBe(true);
+    act(() => { erreur = result.current.signalerEchecLivraison('KB-2026-0150', '', ''); });
+    expect(erreur).toMatch(/replanification impossible|échec impossible/);
+  });
+
+  test('règles d’assignation : disponible, quartier, charge de la tournée', () => {
+    const eligibles = livreursEligibles(LIVREURS_INFO, 'Kalaban Coura', {});
+    expect(eligibles.find((l) => l.nom === 'Livreur Exemple')?.eligible).toBe(true);
+    expect(eligibles.find((l) => l.nom === 'Livreur Exemple 2')?.eligible).toBe(true);
+    const troisieme = eligibles.find((l) => l.nom === 'Livreur Exemple 3')!;
+    expect(troisieme.eligible).toBe(false);
+    expect(troisieme.raison).toMatch(/Indisponible/);
+    // Tournée pleine : 8 arrêts déjà assignés au livreur 1.
+    const pleins = livreursEligibles(LIVREURS_INFO, 'Kalaban Coura', { 'Livreur Exemple': 8 });
+    expect(pleins.find((l) => l.nom === 'Livreur Exemple')?.eligible).toBe(false);
+    expect(pleins.find((l) => l.nom === 'Livreur Exemple')?.raison).toMatch(/Tournée pleine/);
+    expect(pleins.find((l) => l.nom === 'Livreur Exemple 2')?.eligible).toBe(true);
+    // Quartier hors zone pour les trois.
+    const aucun = livreursEligibles(LIVREURS_INFO, 'Quartier Inconnu', {});
+    expect(aucun.filter((l) => l.eligible)).toHaveLength(0);
+    // Charge par livreur : seules les commandes en cours comptent.
+    const charge = chargeParLivreur([
+      commandeCircuit({ id: 'KB-2026-0150', statut: 'assignee' }),
+      commandeCircuit({ id: 'KB-2026-0151', statut: 'en_route' }),
+      commandeCircuit({ id: 'KB-2026-0152', statut: 'livree' }),
+      commandeCircuit({ id: 'KB-2026-0153', statut: 'echec_livraison' }),
+    ]);
+    expect(charge['Livreur Exemple']).toBe(2);
+  });
+
+  test('file de réception : seules les commandes assignées au livreur', () => {
+    const commandes = [
+      commandeCircuit({ id: 'KB-2026-0150', statut: 'assignee', livreur: 'Livreur Exemple' }),
+      commandeCircuit({ id: 'KB-2026-0151', statut: 'assignee', livreur: 'Livreur Exemple 2' }),
+      commandeCircuit({ id: 'KB-2026-0152', statut: 'acceptee', livreur: 'Livreur Exemple' }),
+      commandeCircuit({ id: 'KB-2026-0153', statut: 'en_attente', livreur: 'Livreur Exemple' }),
+    ];
+    const recues = commandesRecuesLivreur(commandes, 'Livreur Exemple');
+    expect(recues.map((c) => c.id)).toEqual(['KB-2026-0150']);
+  });
+
+  test('pilotage admin : compteurs, espèces, relances et échecs', () => {
+    const commandes = [
+      commandeCircuit({ id: 'KB-2026-0150', statut: 'en_attente' }),
+      commandeCircuit({ id: 'KB-2026-0151', statut: 'assignee' }),
+      commandeCircuit({ id: 'KB-2026-0152', statut: 'en_route' }),
+      commandeCircuit({ id: 'KB-2026-0153', statut: 'echec_livraison' }),
+      commandeCircuit({ id: 'KB-2026-0154', statut: 'livree' }),
+    ];
+    const livraisons = [
+      { id: 'L1', commandeId: 'KB-2026-0154', boutiqueNom: 'Boutique Exemple #104', montantAttendu: 22500, montantEncaisse: 22500, moyen: 'especes' as const, ecart: 0, creeLe: '08 déc., 12:00', partielle: false, lignesNonLivrees: [] },
+    ];
+    const resume = resumePilotage(commandes, livraisons, [], 15000);
+    expect(resume.enAttente).toBe(1);
+    expect(resume.assignees).toBe(1);
+    expect(resume.enRoute).toBe(1);
+    expect(resume.echecs).toBe(1);
+    expect(resume.livrees).toBe(1);
+    expect(resume.enAttenteAcceptation.map((c) => c.id)).toEqual(['KB-2026-0151']);
+    expect(resume.echecsAReplanifier.map((c) => c.id)).toEqual(['KB-2026-0153']);
+    expect(resume.especesAttendu).toBe(22500);
+    expect(resume.especesEncaisse).toBe(22500);
+    expect(resume.especesRemis).toBe(15000);
+    expect(resume.especesARapprocher).toBe(7500);
+  });
+
+  test('statuts serveur → mobile : partielle et échec conservés (pas de « livrée » trompeuse)', () => {
+    const base = {
+      id: 'KB-2026-0150',
+      boutiqueId: 'B104',
+      boutiqueNom: 'Boutique Exemple #104',
+      quartier: 'Kalaban Coura',
+      lignes: [{ produitId: 'P01', nom: 'Riz Gambiaka 50 kg', quantite: 1, prix: 22500 }],
+      total: 22500,
+      paiement: 'ESPECES' as const,
+      creeLe: '2026-12-08T09:00:00Z',
+    };
+    expect(commandeServeurVersMobile({ ...base, statut: 'LIVREE_PARTIELLE' }).statut).toBe('livree_partielle');
+    expect(commandeServeurVersMobile({ ...base, statut: 'ECHEC_LIVRAISON' }).statut).toBe('echec_livraison');
+    expect(commandeServeurVersMobile({ ...base, statut: 'ASSIGNEE' }).statut).toBe('assignee');
+    expect(commandeServeurVersMobile({ ...base, statut: 'ACCEPTEE' }).statut).toBe('acceptee');
+  });
+});
+
+describe('v0.9.0 : messagerie du circuit livreur', () => {
+  test('envoyer un message : fil local + action en file, sans doublon au tirage', () => {
+    const { result } = useMagasinHorsLigne();
+    act(() => {
+      result.current.mettreAJour({ commandes: [commandeCircuit({ statut: 'en_route' })] });
+    });
+    let erreur: string | undefined;
+    act(() => { erreur = result.current.envoyerMessageLivraison('KB-2026-0150', 'livreur', 'Livreur Exemple', 'Je suis devant la boutique, le gérant est absent.'); });
+    expect(erreur).toBeUndefined();
+    const messages = result.current.etat.messagesLivraison.filter((m) => m.commandeId === 'KB-2026-0150');
+    expect(messages).toHaveLength(1);
+    expect(messages[0].envoye).toBe(false);
+    expect(messages[0].auteurRole).toBe('livreur');
+    const action = result.current.etat.file.find((a) => a.type === 'message_livraison');
+    expect(action?.charge).toEqual({
+      commandeId: 'KB-2026-0150',
+      texte: 'Je suis devant la boutique, le gérant est absent.',
+      messageId: messages[0].id,
+    });
+    // Fil par commande : un message d'une autre commande n'apparaît pas.
+    expect(messagesPourCommande(result.current.etat.messagesLivraison, 'KB-2026-9999')).toHaveLength(0);
+    // Fusion avec le tirage : le même message revenu du serveur (autre id)
+    // ne duplique pas le message local déjà envoyé.
+    const fusion = fusionnerMessages(
+      result.current.etat.messagesLivraison,
+      [{ ...messages[0], id: 'MSG-SERVEUR-1', envoye: true }],
+      new Set([messages[0].id]),
+    );
+    expect(fusion.filter((m) => m.commandeId === 'KB-2026-0150')).toHaveLength(1);
+    expect(fusion.find((m) => m.commandeId === 'KB-2026-0150')!.id).toBe('MSG-SERVEUR-1');
+    // Un message encore en file est conservé tel quel.
+    const fusion2 = fusionnerMessages(result.current.etat.messagesLivraison, [], new Set());
+    expect(fusion2.filter((m) => m.commandeId === 'KB-2026-0150')).toHaveLength(1);
+  });
+
+  test('message vide ou trop long : refusé', () => {
+    const { result } = useMagasinHorsLigne();
+    act(() => {
+      result.current.mettreAJour({ commandes: [commandeCircuit({ statut: 'en_route' })] });
+    });
+    let erreur: string | undefined;
+    act(() => { erreur = result.current.envoyerMessageLivraison('KB-2026-0150', 'livreur', 'Livreur Exemple', '   '); });
+    expect(erreur).toMatch(/Écrivez un message/);
+    act(() => { erreur = result.current.envoyerMessageLivraison('KB-2026-0150', 'livreur', 'Livreur Exemple', 'x'.repeat(501)); });
+    expect(erreur).toMatch(/trop long/);
+    act(() => { erreur = result.current.envoyerMessageLivraison('KB-2026-9999', 'livreur', 'Livreur Exemple', 'Bonjour'); });
+    expect(erreur).toMatch(/introuvable/);
+  });
+
+  test('relance admin : message dans le fil d’une commande assignée non acceptée', () => {
+    const { result } = useMagasinHorsLigne();
+    act(() => {
+      result.current.mettreAJour({ commandes: [commandeCircuit({ statut: 'assignee' })] });
+    });
+    let erreur: string | undefined;
+    act(() => { erreur = result.current.relancerCommande('KB-2026-0150'); });
+    expect(erreur).toBeUndefined();
+    const messages = messagesPourCommande(result.current.etat.messagesLivraison, 'KB-2026-0150');
+    expect(messages).toHaveLength(1);
+    expect(messages[0].auteurRole).toBe('admin');
+    expect(messages[0].texte).toMatch(/Relance/);
+    act(() => { erreur = result.current.relancerCommande('KB-2026-0150'); });
+    // Toujours assignée : une deuxième relance est possible.
+    expect(erreur).toBeUndefined();
+    expect(messagesPourCommande(result.current.etat.messagesLivraison, 'KB-2026-0150')).toHaveLength(2);
+  });
+});
+
+describe('v0.9.0 : carte GPS du Mali', () => {
+  const arrets = [
+    { commandeId: 'KB-2026-0147', boutiqueNom: 'Boutique Exemple #104', quartier: 'Kalaban Coura', adresse: 'à côté du marché', telephone: '70 00 00 01', lat: 12.63, lng: -8.01, statut: 'en_route', montant: 22500, livre: false, probleme: false },
+    { commandeId: 'KB-2026-0148', boutiqueNom: 'Boutique Exemple #109', quartier: 'Sébénikoro', adresse: 'derrière la mosquée', telephone: '70 00 00 02', lat: 12.65, lng: -8.02, statut: 'en_route', montant: 4800, livre: false, probleme: false },
+  ];
+
+  test('hors ligne : repli propre — liste des arrêts avec quartier, repère et Appeler', () => {
+    render(
+      <CarteLivraison arrets={arrets} positionLivreur={POSITION_LIVREUR_EXEMPLE} prochainCommandeId="KB-2026-0147" enLigne={false} />,
+    );
+    expect(screen.getByText(/Sans internet, la carte ne se charge pas/)).toBeTruthy();
+    expect(screen.getByText(/Kalaban Coura · à côté du marché/)).toBeTruthy();
+    expect(screen.getByText(/Sébénikoro · derrière la mosquée/)).toBeTruthy();
+    expect(screen.getByText('Appeler 70 00 00 01')).toBeTruthy();
+    expect(screen.getByText('Appeler 70 00 00 01').closest('a')?.getAttribute('href')).toMatch(/^tel:/);
+    // Pas de carte, pas de lien de navigation externe hors ligne.
+    expect(screen.queryByRole('application')).toBeNull();
+    expect(screen.queryByText(/Ouvrir la navigation/)).toBeNull();
+  });
+
+  test('en ligne : carte, itinéraire tracé, heure estimée et navigation externe', () => {
+    render(
+      <CarteLivraison arrets={arrets} positionLivreur={POSITION_LIVREUR_EXEMPLE} prochainCommandeId="KB-2026-0147" enLigne={true} />,
+    );
+    expect(screen.getByRole('application', { name: /Carte de la tournée à Bamako/ })).toBeTruthy();
+    expect(screen.getByText(/Prochain arrêt/)).toBeTruthy();
+    expect(screen.getByText(/Arrivée estimée/)).toBeTruthy();
+    const lien = screen.getByText(/Ouvrir la navigation vers Boutique Exemple #104/);
+    expect(lien.closest('a')?.getAttribute('href')).toMatch(/google\.com\/maps\/dir/);
+    expect(lien.closest('a')?.getAttribute('href')).toContain('12.63');
+    // Les arrêts restent listés sous la carte, avec le repère malien.
+    expect(screen.getByText(/à côté du marché/)).toBeTruthy();
+  });
+
+  test('helpers d’itinéraire : distance, durée, heure d’arrivée, lien', () => {
+    const km = distanceKm(CENTRE_CARTE_BAMAKO.lat, CENTRE_CARTE_BAMAKO.lng, 12.63, -8.01);
+    expect(km).toBeGreaterThan(0);
+    expect(km).toBeLessThan(5);
+    expect(dureeTrajetMinutes(0)).toBe(5);
+    expect(dureeTrajetMinutes(25)).toBe(60);
+    expect(heureArriveeEstimee(30, new Date('2026-12-08T10:00:00'))).toBe('10:30');
+    expect(lienNavigationExterne(12.63, -8.01)).toBe('https://www.google.com/maps/dir/?api=1&destination=12.63,-8.01');
+    // Le point de retrait EXEMPLE est à Bamako, pas ailleurs.
+    expect(POINT_RETRAIT_EXEMPLE.label).toMatch(/Stock central/);
+    expect(POINT_RETRAIT_EXEMPLE.lat).toBeGreaterThan(12);
+    expect(POINT_RETRAIT_EXEMPLE.lat).toBeLessThan(13);
+  });
+});
+
+describe('v0.9.0 : fil de discussion (FilMessages)', () => {
+  test('affiche les messages avec horodatage et envoie un message', () => {
+    const onEnvoyer = vi.fn(() => undefined);
+    const messages = [
+      { id: 'M1', commandeId: 'KB-2026-0150', auteurRole: 'admin' as const, auteurNom: 'Admin', texte: 'Commande assignée au livreur.', creeLe: '08 déc., 10:00', envoye: true },
+      { id: 'M2', commandeId: 'KB-2026-0150', auteurRole: 'livreur' as const, auteurNom: 'Livreur Exemple', texte: 'Je suis en route.', creeLe: '08 déc., 10:30', envoye: false },
+    ];
+    render(
+      <FilMessages messages={messages} commandeId="KB-2026-0150" auteurRole="livreur" auteurNom="Livreur Exemple" onEnvoyer={onEnvoyer} enLigne={true} />,
+    );
+    expect(screen.getByText(/Commande assignée au livreur/)).toBeTruthy();
+    expect(screen.getByText(/Je suis en route/)).toBeTruthy();
+    expect(screen.getByText(/En attente d’envoi/)).toBeTruthy();
+    expect(screen.getByText('Admin Koroboro — Admin')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Écrire un message/), { target: { value: 'Arrivé dans 10 minutes.' } });
+    fireEvent.click(screen.getByText('Envoyer le message'));
+    expect(onEnvoyer).toHaveBeenCalledWith('Arrivé dans 10 minutes.');
+  });
+
+  test('message vide : erreur affichée, rien n’est envoyé', () => {
+    const onEnvoyer = vi.fn(() => undefined);
+    render(
+      <FilMessages messages={[]} commandeId="KB-2026-0150" auteurRole="livreur" auteurNom="Livreur Exemple" onEnvoyer={onEnvoyer} enLigne={false} />,
+    );
+    expect(screen.getByText(/Sans internet, le message reste en file/)).toBeTruthy();
+    fireEvent.click(screen.getByText('Envoyer le message'));
+    expect(onEnvoyer).not.toHaveBeenCalled();
+    expect(screen.getByText(/Écrivez un message/)).toBeTruthy();
+  });
+});
+
+describe('v0.9.0 : écrans du circuit — admin et boutiquier', () => {
+  test('admin : pilotage du jour, validation puis préparation et assignation', () => {
+    rendreEcran((m) => <CommandesAdmin magasin={m} />);
+    act(() => {
+      magasinCourant!.mettreAJour({ commandes: [commandeCircuit()] });
+    });
+    expect(screen.getByText('Pilotage des livraisons du jour')).toBeTruthy();
+    expect(screen.getByText(/À rapprocher/)).toBeTruthy();
+    const carte = screen.getByText('KB-2026-0150').closest('.carte')!;
+    fireEvent.click(within(carte as HTMLElement).getByText('Valider et préparer la livraison'));
+    expect(screen.getByText(/Commande KB-2026-0150 validée/)).toBeTruthy();
+    expect(within(carte as HTMLElement).getByText('Validée par Koroboro')).toBeTruthy();
+    fireEvent.click(within(carte as HTMLElement).getByText('Préparer la commande'));
+    expect(within(carte as HTMLElement).getByText('En préparation')).toBeTruthy();
+    expect(within(carte as HTMLElement).getByText('Assigner au livreur')).toBeTruthy();
+    expect(within(carte as HTMLElement).getByText(/Livreur Exemple — Tournée : 0\/8 arrêts/)).toBeTruthy();
+    // Règle dure : pas de « Commandes du jour ».
+    expect(screen.queryByText('Commandes du jour')).toBeNull();
+  });
+
+  test('admin : échec à replanifier et relance d’une commande assignée', () => {
+    rendreEcran((m) => <CommandesAdmin magasin={m} />);
+    act(() => {
+      magasinCourant!.mettreAJour({
+        commandes: [
+          commandeCircuit({ id: 'KB-2026-0150', statut: 'echec_livraison', motifEchec: 'Client absent' }),
+          commandeCircuit({ id: 'KB-2026-0151', statut: 'assignee' }),
+        ],
+      });
+    });
+    expect(screen.getByText(/Échec de livraison — Client absent/)).toBeTruthy();
+    fireEvent.click(screen.getByText('Replanifier la livraison'));
+    expect(screen.getByText(/replanifiée/)).toBeTruthy();
+    fireEvent.click(screen.getByText('Relancer le livreur (pas encore acceptée)'));
+    expect(screen.getByText(/Relance envoyée/)).toBeTruthy();
+  });
+
+  test('boutiquier : livraison partielle et échec visibles, avec messages', () => {
+    rendreEcran((m) => <CommandesBoutiquier magasin={m} nav={navFictive} />);
+    act(() => {
+      magasinCourant!.mettreAJour({
+        commandes: [
+          commandeCircuit({ id: 'KB-2026-0150', statut: 'livree_partielle' }),
+          commandeCircuit({ id: 'KB-2026-0151', statut: 'echec_livraison', motifEchec: 'Client absent' }),
+        ],
+      });
+    });
+    expect(screen.getByText(/Livraison partielle — une partie de votre commande reste à livrer/)).toBeTruthy();
+    const carte0150 = screen.getByText('Livrée (partiel)').closest('.carte')!;
+    expect(within(carte0150 as HTMLElement).getByText('J’ai reçu ma livraison')).toBeTruthy();
+    expect(screen.getByText(/Livraison reportée — Client absent/)).toBeTruthy();
+    fireEvent.click(within(carte0150 as HTMLElement).getByText('Messages avec le livreur et l’admin'));
+    expect(screen.getByText(/Messages — commande KB-2026-0150/)).toBeTruthy();
+  });
+});
+
+describe('v0.9.0 : flux livreur Uber Eats — accepter → itinéraire → récupéré → livré', () => {
+  test('file de réception : accepter une commande assignée l’ajoute à la tournée', () => {
+    rendreEcran((m) => <TourneeLivreur magasin={m} />);
+    act(() => {
+      magasinCourant!.mettreAJour({
+        horsLigneForce: true,
+        commandes: [commandeCircuit({ statut: 'assignee' })],
+        tourneeDemarree: true,
+      });
+    });
+    expect(screen.getByText('Commandes reçues (1)')).toBeTruthy();
+    expect(screen.getByText(/Kalaban Coura · Près du marché de Kalaban Coura/)).toBeTruthy();
+    fireEvent.click(screen.getByText('Accepter la livraison'));
+    expect(screen.queryByText('Commandes reçues (1)')).toBeNull();
+    expect(screen.getByText(/Commande KB-2026-0150 acceptée/)).toBeTruthy();
+    // La commande acceptée apparaît comme arrêt de la tournée (statut
+    // partagé, visible dans la carte de l'arrêt).
+    expect(screen.getByText(/Statut : Acceptée par le livreur/)).toBeTruthy();
+    expect(screen.getAllByText(/Arrêt 4 — Boutique Exemple #104/).length).toBeGreaterThanOrEqual(1);
+  });
+
+  test('flux complet : accepter → itinéraire → colis récupéré → livré', () => {
+    rendreEcran((m) => <TourneeLivreur magasin={m} />);
+    act(() => {
+      magasinCourant!.mettreAJour({
+        commandes: [commandeCircuit({ statut: 'assignee' })],
+      });
+    });
+    fireEvent.click(screen.getByText('Télécharger la tournée'));
+    fireEvent.click(screen.getByText('Démarrer la tournée'));
+    fireEvent.click(screen.getByText('Accepter la livraison'));
+    // Dernier bouton « Ouvrir l’arrêt » = l'arrêt ajouté (les 3 premiers
+    // sont les arrêts graine).
+    const boutonsOuvrir = screen.getAllByText('Ouvrir l’arrêt');
+    fireEvent.click(boutonsOuvrir[boutonsOuvrir.length - 1]);
+    // Jambe 1 : retrait au stock central — la livraison est bloquée avant.
+    expect(screen.getByText('Mon trajet')).toBeTruthy();
+    expect(screen.getByText('Colis récupéré')).toBeTruthy();
+    expect((screen.getByText('Le boutiquier a reçu') as HTMLButtonElement).disabled).toBe(true);
+    // Adresse cliquable → itinéraire dans l’app + navigation externe.
+    fireEvent.click(screen.getByText('Voir l’itinéraire sur la carte'));
+    expect(screen.getByText(/Ouvrir la navigation vers Boutique Exemple #104/)).toBeTruthy();
+    // Jambe 1 terminée : les colis sont récupérés.
+    fireEvent.click(screen.getByText('Colis récupéré'));
+    expect(screen.getByText('Colis retirés')).toBeTruthy();
+    expect((screen.getByText('Le boutiquier a reçu') as HTMLButtonElement).disabled).toBe(true);
+    // Jambe 2 : vérification des produits puis confirmation.
+    fireEvent.click(screen.getByText('Tout livré'));
+    fireEvent.click(screen.getByText('Le boutiquier a reçu'));
+    fireEvent.click(screen.getByText('Encaissement confirmé'));
+    expect(screen.getByText(/Livraison KB-2026-0150 confirmée/)).toBeTruthy();
+    const commande = magasinCourant!.etat.commandes.find((c) => c.id === 'KB-2026-0150')!;
+    expect(commande.statut).toBe('livree');
+    expect(magasinCourant!.etat.livraisons[0].commandeId).toBe('KB-2026-0150');
+  });
+
+  test('carte de la tournée affichée au livreur, avec les arrêts', () => {
+    rendreEcran((m) => <TourneeLivreur magasin={m} />);
+    act(() => {
+      magasinCourant!.mettreAJour({ tourneeDemarree: true });
+    });
+    expect(screen.getByText('Carte de la tournée — Bamako')).toBeTruthy();
+    expect(screen.getByText(/Arrêts de la tournée/)).toBeTruthy();
+    // « Prochain arrêt » apparaît dans la carte (bandeau) et sur l'arrêt
+    // concerné de la liste — au moins une occurrence.
+    expect(screen.getAllByText(/Prochain arrêt/).length).toBeGreaterThanOrEqual(1);
   });
 });

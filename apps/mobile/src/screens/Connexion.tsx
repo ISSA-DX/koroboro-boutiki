@@ -24,6 +24,7 @@ import {
 import type { Role } from '../data/seed';
 import type { useMagasin } from '../lib/store';
 import { ErreurApi } from '../lib/api';
+import { demoAutorisee } from '../lib/demo';
 import {
   roleDeSession,
   verifierCode as verifierCodeServeur,
@@ -74,6 +75,12 @@ async function verifierCodePartage(opts: {
         return e instanceof Error ? e.message : 'Identifiant ou code incorrect.';
       }
     }
+  }
+  // v0.9.0 (D37) : quand un serveur est configuré, le repli démo locale
+  // (code 1234) est interdit — sinon n'importe qui ouvrirait n'importe
+  // quel rôle hors ligne avec le code public, serveur hébergé ou pas.
+  if (!demoAutorisee()) {
+    return 'Serveur injoignable — vérifiez votre connexion internet, puis réessayez.';
   }
   if (opts.code.trim() !== CODE_DEV) {
     return `Code incorrect. En démonstration, le code personnel est ${CODE_DEV} (EXEMPLE).`;
@@ -213,7 +220,7 @@ function CarteComptesTest({
   return (
     <div className="carte espacement-haut">
       <h3 style={{ marginTop: 0 }}>Comptes de test (démonstration)</h3>
-      <p className="etiquette">Code personnel pour tous les comptes : {CODE_DEV} (EXEMPLE).</p>
+      {demoAutorisee() && <p className="etiquette">Code personnel pour tous les comptes : {CODE_DEV} (EXEMPLE).</p>}
       <ul className="liste-simple">
         {comptes.map((c) => (
           <li key={c.telephoneLocal}>
@@ -265,7 +272,7 @@ function EtapeCode({
       <h1>Votre code personnel</h1>
       <p className="etiquette">
         {description} · Code à 4 chiffres. En ligne, le code est vérifié par le
-        serveur ; hors ligne, le code de démonstration est {CODE_DEV}.
+        serveur{demoAutorisee() ? ` ; hors ligne, le code de démonstration est ${CODE_DEV}` : ''}.
       </p>
       <ChampSaisie
         id="code"
@@ -357,7 +364,7 @@ function CodePersonnelCases({
       <h1>Votre code personnel</h1>
       <p className="etiquette">
         {description} · Code à 4 chiffres. En ligne, le code est vérifié par le
-        serveur ; hors ligne, le code de démonstration est {CODE_DEV}.
+        serveur{demoAutorisee() ? ` ; hors ligne, le code de démonstration est ${CODE_DEV}` : ''}.
       </p>
       <div className="code-cases" role="group" aria-label="Code à 4 chiffres">
         {chiffres.map((c, i) => (

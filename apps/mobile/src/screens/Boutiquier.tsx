@@ -5,22 +5,26 @@ import {
   PLAFOND_CREDIT_FCFA,
   REGLES,
   SEUIL_REACHAT_J90,
-  STATUTS_COMMANDE,
   aEncaisserEspeces,
   jourISO,
   joursDeStock,
   libellePaiement,
+  libellePromotion,
   normaliserRecherche,
   pastilleStock,
+  prixAvecPromotion,
+  promotionApplicable,
   quantiteSuggeree,
 } from '../data/seed';
-import type { Commande, MoyenPaiement, Produit } from '../data/seed';
+import type { Commande, MoyenEnregistre, MoyenPaiement, Produit, Promotion } from '../data/seed';
 import { estNouveauProduit } from '../data/admin';
 import { fcfa } from '../lib/format';
 import { prixPublie, useAdmin } from '../lib/adminStore';
 import type { useMagasin } from '../lib/store';
 import { BandeauExemple, BarreSynchro, Compteur, initiales } from '../components/ui';
 import { SuiviCommande } from '../components/parcours';
+import { FilMessages } from '../components/FilMessages';
+import { libelleStatut, messagesPourCommande } from '../lib/circuit';
 
 type Magasin = ReturnType<typeof useMagasin>;
 
@@ -31,7 +35,9 @@ export type VueBoutiquier =
   | { vue: 'stock' }
   | { vue: 'inventaire' }
   | { vue: 'notifications' }
-  | { vue: 'fiche-client'; creditId: string };
+  | { vue: 'fiche-client'; creditId: string }
+  | { vue: 'moyens-paiement' }
+  | { vue: 'detail-produit'; produitId: string };
 
 export interface NavigationBoutiquier {
   aller: (vue: VueBoutiquier) => void;
@@ -73,8 +79,10 @@ function Synchro({ magasin }: { magasin: Magasin }) {
   );
 }
 
+/** Libellé de statut d'une commande — v0.9.0 (D39) : libellé PARTAGÉ entre
+ *  les trois rôles (même mot partout), via lib/circuit.ts. */
 export function statutLabel(id: string): string {
-  return STATUTS_COMMANDE.find((s) => s.id === id)?.label ?? id;
+  return libelleStatut(id as Commande['statut']);
 }
 
 /** Pastille de paiement : seuls les espèces sont « à encaisser » (prototype corrigé). */
@@ -409,14 +417,25 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
 
   const panier = magasin.etat.panier;
 
-  /** Prix applicable à une référence : serveur d'abord, sinon prix publié
-   *  par l'admin, sinon prix graine EXEMPLE (prixPublie retombe sur la
-   *  graine tant que rien n'a été publié). */
-  const prixDe = (p: Produit): number => {
+  /** Promotions en vigueur (v0.9.0) : celles du serveur quand elles sont
+   *  tirées, sinon celles créées par l'admin sur ce téléphone. */
+  const promotions = magasin.etat.donneesServeur?.promotions && magasin.etat.donneesServeur.promotions.length > 0
+    ? magasin.etat.donneesServeur.promotions
+    : admin.etat.promotions;
+
+  /** Prix brut (liste en vigueur) d'une référence, sans promotion. */
+  const prixBrutDe = (p: Produit): number => {
     const duServeur = magasin.etat.donneesServeur?.prix.find((x) => x.id === p.id);
     if (duServeur) return duServeur.prixVente;
     return prixPublie(p.id, admin.etat).vente;
   };
+  /** Promotion applicable à une référence (v0.9.0), ou null. */
+  const promotionDe = (p: Produit): Promotion | null => promotionApplicable(promotions, p.id, prixBrutDe(p));
+  /** Prix applicable à une référence : prix brut moins la promotion. */
+  const prixDe = (p: Produit): number => prixAvecPromotion(prixBrutDe(p), promotionDe(p)).prixFinal;
+  /** Moyen de paiement enregistré (masqué) pour un moyen donné (v0.9.0). */
+  const moyenEnregistrePour = (moyen: MoyenPaiement): MoyenEnregistre | undefined =>
+    (magasin.etat.moyensEnregistres[magasin.etat.boutiqueId] ?? []).find((x) => x.type === moyen && x.actif);
   /** Libellé de la liste de prix en vigueur (serveur > admin > graine). */
   const listeEnVigueur = magasin.etat.donneesServeur?.listePrix
     ? {
@@ -451,6 +470,12 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
     const p = magasin.produits.find((x) => x.id === id);
     return s + (p ? prixDe(p) * q : 0);
   }, 0);
+  /** Total avant remises (v0.9.0) : la remise est la différence. */
+  const sousTotal = Object.entries(panier).reduce((s, [id, q]) => {
+    const p = magasin.produits.find((x) => x.id === id);
+    return s + (p ? prixBrutDe(p) * q : 0);
+  }, 0);
+  const remiseTotale = sousTotal - total;
   const nombreArticles = Object.values(panier).reduce((s, q) => s + q, 0);
 
   function fixerQuantite(p: Produit, q: number) {
@@ -500,9 +525,25 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
     const lignes = Object.entries(panier).map(([id, q]) => {
       const p = magasin.produits.find((x) => x.id === id)!;
       // Prix figé au moment de la commande, depuis la liste en vigueur
-      // (serveur > prix publié par l'admin > graine — voir prixDe ci-dessus).
-      return { produitId: id, nom: p.nom, quantite: q, prix: prixDe(p) };
+      // (serveur > prix publié par l'admin > graine — voir prixDe ci-dessus),
+      // moins la promotion applicable (v0.9.0, tracée ligne par ligne).
+      const promo = promotionDe(p);
+      const { prixFinal } = prixAvecPromotion(prixBrutDe(p), promo);
+      return {
+        produitId: id,
+        nom: p.nom,
+        quantite: q,
+        prix: prixFinal,
+        ...(promo ? { prixAvantPromotion: prixBrutDe(p), promotionId: promo.id } : {}),
+      };
     });
+    const promotionsAppliquees = lignes
+      .filter((l) => l.promotionId && l.prixAvantPromotion !== undefined)
+      .map((l) => ({
+        promotionId: l.promotionId!,
+        produitId: l.produitId,
+        remise: (l.prixAvantPromotion! - l.prix) * l.quantite,
+      }));
     const numero = 'KB-2026-' + String(magasin.etat.nextOrderSeq).padStart(4, '0');
     const boutique = magasin.boutiques.find((b) => b.id === magasin.etat.boutiqueId);
     const commande: Commande = {
@@ -512,6 +553,7 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
       quartier: boutique?.quartier ?? 'Quartier Exemple',
       lignes,
       total,
+      ...(remiseTotale > 0 ? { sousTotal, remise: remiseTotale, promotionsAppliquees } : {}),
       paiement,
       // v0.5.0 : envoyée, en attente que l'admin en prenne acte.
       statut: 'en_attente',
@@ -564,6 +606,7 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
           const jours = joursDeStock(p, stock);
           const nouveau = estNouveauProduit(p, stock);
           const suggeree = quantiteSuggeree(p, stock);
+          const promo = promotionDe(p);
           return (
             <div key={p.id} className={`tuile ${q > 0 ? 'tuile-choisie' : ''}`}>
               <img src={p.image} alt={p.nom} loading="lazy" />
@@ -571,7 +614,18 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
               <div className="corps">
                 <div className="nom">{p.nom}</div>
                 <div className="prix">
-                  {fcfa(prixDe(p))} <small style={{ fontWeight: 400 }}>l’unité (EXEMPLE)</small>
+                  {promo ? (
+                    <>
+                      {fcfa(prixDe(p))}{' '}
+                      <s style={{ fontWeight: 400, color: '#6b7280' }}>{fcfa(prixBrutDe(p))}</s>{' '}
+                      <span className="pastille pastille-ok">Promo {libellePromotion(promo)}</span>{' '}
+                      <small style={{ fontWeight: 400 }}>l’unité (EXEMPLE)</small>
+                    </>
+                  ) : (
+                    <>
+                      {fcfa(prixDe(p))} <small style={{ fontWeight: 400 }}>l’unité (EXEMPLE)</small>
+                    </>
+                  )}
                 </div>
                 <div className="stock-ligne">
                   {nouveau
@@ -645,40 +699,61 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
           <ul className="liste-simple">
             {Object.entries(panier).map(([id, q]) => {
               const p = magasin.produits.find((x) => x.id === id)!;
+              const promoLigne = promotionDe(p);
+              const remiseLigne = promoLigne ? prixAvecPromotion(prixBrutDe(p), promoLigne).remise * q : 0;
               return (
                 <li key={id}>
                   <div className="ligne">
                     <span>{q} × {p.nom}</span>
                     <span>{fcfa(prixDe(p) * q)}</span>
                   </div>
+                  {promoLigne && (
+                    <div className="etiquette">
+                      Promo {libellePromotion(promoLigne)} : −{fcfa(remiseLigne)} ({fcfa(prixBrutDe(p))} → {fcfa(prixDe(p))} l’unité)
+                    </div>
+                  )}
                 </li>
               );
             })}
           </ul>
-          <div className="ligne"><span>Total</span><span className="total">{fcfa(total)}</span></div>
+          {remiseTotale > 0 && (
+            <>
+              <div className="ligne"><span>Sous-total</span><span>{fcfa(sousTotal)}</span></div>
+              <div className="ligne"><span>Remises promotions</span><span>−{fcfa(remiseTotale)}</span></div>
+            </>
+          )}
+          <div className="ligne"><span>Total à payer</span><span className="total">{fcfa(total)}</span></div>
           <p className="etiquette">
             Fenêtre : jusqu’à {REGLES.fermetureCommandeJour} {REGLES.fermetureCommandeHeure} · Livraison {REGLES.jourLivraison} ·
             Minimum {fcfa(REGLES.commandeMinimaleFcfa)} (EXEMPLE)
           </p>
           <fieldset style={{ border: 'none', padding: 0, margin: '0 0 12px' }}>
-            <legend style={{ fontWeight: 700, marginBottom: 8 }}>Paiement à la livraison</legend>
-            {MOYENS_PAIEMENT.map((m) => (
-              <label key={m.id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '8px 0' }}>
-                <input
-                  type="radio"
-                  name="paiement-catalogue"
-                  checked={paiement === m.id}
-                  onChange={() => setPaiement(m.id)}
-                  style={{ minHeight: 24, width: 24 }}
-                />
-                <span>
-                  <strong>{libellePaiement(m.id)}</strong>
-                  {paiement === m.id && (
-                    <span style={{ color: '#14532d', fontWeight: 700 }}> · ✓ Choisi</span>
-                  )}
-                </span>
-              </label>
-            ))}
+            <legend style={{ fontWeight: 700, marginBottom: 8 }}>Paiement</legend>
+            {MOYENS_PAIEMENT.map((m) => {
+              const enregistre = moyenEnregistrePour(m.id);
+              return (
+                <label key={m.id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '8px 0' }}>
+                  <input
+                    type="radio"
+                    name="paiement-catalogue"
+                    checked={paiement === m.id}
+                    onChange={() => setPaiement(m.id)}
+                    style={{ minHeight: 24, width: 24 }}
+                  />
+                  <span>
+                    <strong>{libellePaiement(m.id)}</strong>
+                    {enregistre && (
+                      <span className="etiquette" style={{ display: 'block' }}>
+                        Compte enregistré : {enregistre.labelMasque}
+                      </span>
+                    )}
+                    {paiement === m.id && (
+                      <span style={{ color: '#14532d', fontWeight: 700 }}> · ✓ Choisi</span>
+                    )}
+                  </span>
+                </label>
+              );
+            })}
           </fieldset>
           <button type="button" className="btn btn-primaire" onClick={envoyerCommande}>
             Envoyer la commande
@@ -819,6 +894,8 @@ export function CahierBoutiquier({ magasin, nav }: { magasin: Magasin; nav: Navi
 export function CommandesBoutiquier({ magasin, nav }: { magasin: Magasin; nav: NavigationBoutiquier }) {
   const [message, setMessage] = useState('');
   const [filtre, setFiltre] = useState<'toutes' | 'en_cours' | 'terminees'>('toutes');
+  // v0.9.0 (circuit livreur, D39) : fil de discussion de la livraison.
+  const [filOuvert, setFilOuvert] = useState<string | null>(null);
   // Historique : la plus récente d'abord (tri par numéro décroissant —
   // même raison que la commande en cours sur l'accueil, phase finale).
   const commandes = magasin.etat.commandes
@@ -906,15 +983,53 @@ export function CommandesBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
           <div style={{ marginTop: 6, marginBottom: 8 }}>
             <PastillePaiement paiement={c.paiement} />
           </div>
-          {c.statut === 'livree' && (
+          {/* v0.9.0 (circuit livreur, D39) : suivi en direct — livraison
+              partielle et échec visibles, avec le même libellé que l'admin
+              et le livreur. */}
+          {c.statut === 'livree_partielle' && (
+            <p className="bandeau-info">
+              Livraison partielle — une partie de votre commande reste à livrer. Le reste arrive avec la
+              prochaine tournée.
+            </p>
+          )}
+          {c.statut === 'echec_livraison' && (
+            <p className="bandeau-erreur">
+              Livraison reportée{c.motifEchec ? ` — ${c.motifEchec}` : ''}. L’équipe Koroboro replanifie
+              votre livraison et vous tient au courant.
+            </p>
+          )}
+          {(c.statut === 'livree' || c.statut === 'livree_partielle') && (
             <button type="button" className="btn btn-primaire" onClick={() => nav.aller({ vue: 'reception', commandeId: c.id })}>
               J’ai reçu ma livraison
             </button>
           )}
-          {(c.statut === 'livree' || c.statut === 'receptionnee') && (
+          {(c.statut === 'livree' || c.statut === 'livree_partielle' || c.statut === 'receptionnee') && (
             <button type="button" className="btn btn-secondaire espacement-haut" onClick={() => recommander(c)}>
               Recommander
             </button>
+          )}
+          {['assignee', 'acceptee', 'en_route', 'livree', 'livree_partielle', 'echec_livraison'].includes(c.statut) && (
+            <div style={{ marginTop: 8 }}>
+              <button
+                type="button"
+                className="btn btn-secondaire"
+                onClick={() => setFilOuvert(filOuvert === c.id ? null : c.id)}
+              >
+                {filOuvert === c.id ? 'Masquer les messages' : 'Messages avec le livreur et l’admin'}
+              </button>
+              {filOuvert === c.id && (
+                <div style={{ marginTop: 8 }}>
+                  <FilMessages
+                    messages={messagesPourCommande(magasin.etat.messagesLivraison, c.id)}
+                    commandeId={c.id}
+                    auteurRole="boutiquier"
+                    auteurNom={c.boutiqueNom}
+                    onEnvoyer={(texte) => magasin.envoyerMessageLivraison(c.id, 'boutiquier', c.boutiqueNom, texte)}
+                    enLigne={magasin.enLigne}
+                  />
+                </div>
+              )}
+            </div>
           )}
         </div>
       ))}
@@ -935,9 +1050,11 @@ export function grosCaracteresActifs(): boolean {
   }
 }
 
-export function MaBoutique({ magasin, onRevoirGuide }: { magasin: Magasin; onRevoirGuide?: () => void }) {
+export function MaBoutique({ magasin, nav, onRevoirGuide }: { magasin: Magasin; nav?: NavigationBoutiquier; onRevoirGuide?: () => void }) {
   const boutique = magasin.boutiques.find((b) => b.id === magasin.etat.boutiqueId)!;
   const [grosCaracteres, setGrosCaracteres] = useState(grosCaracteresActifs);
+  /** Moyens de paiement enregistrés de cette boutique (v0.9.0, masqués). */
+  const moyens = (magasin.etat.moyensEnregistres[magasin.etat.boutiqueId] ?? []).filter((m) => m.actif);
 
   /** Interrupteur « Gros caractères » (design v2, accessibilité) : écrit
    *  localStorage 'koroboro-gros-caracteres' = '1'/'0' et bascule la classe
@@ -966,6 +1083,32 @@ export function MaBoutique({ magasin, onRevoirGuide }: { magasin: Magasin; onRev
         <div className="ligne"><span>RCCM / NINA</span><strong>{boutique.rccm}</strong></div>
         <div className="ligne"><span>Statut</span><strong>{boutique.statut === 'active' ? 'Active' : 'En attente'}</strong></div>
         <div className="ligne"><span>Capacité</span><strong>{boutique.capacite}</strong></div>
+      </div>
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Mes moyens de paiement</h3>
+        <p className="etiquette">
+          Comptes Orange Money, Moov Money, Wave et carte bancaire enregistrés pour payer vos commandes.
+          Seul l’affichage masqué est conservé — aucun numéro complet n’est stocké.
+        </p>
+        {moyens.length === 0 ? (
+          <p>Aucun moyen de paiement enregistré pour le moment.</p>
+        ) : (
+          <ul className="liste-simple">
+            {moyens.map((m) => (
+              <li key={m.id}>
+                <div className="ligne">
+                  <span>{m.labelMasque}{m.reseau ? ` · ${m.reseau}` : ''}</span>
+                  <span className="pastille pastille-ok">Actif</span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {nav && (
+          <button type="button" className="btn btn-primaire" onClick={() => nav.aller({ vue: 'moyens-paiement' })}>
+            Gérer mes moyens de paiement
+          </button>
+        )}
       </div>
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Mon quartier</h3>

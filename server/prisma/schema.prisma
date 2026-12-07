@@ -36,8 +36,16 @@ enum StatutCommande {
   EN_ATTENTE
   CONFIRMEE
   PREPAREE
+  /// v0.9.0 (circuit livreur, D39) : assignée à un livreur + tournée.
+  ASSIGNEE
+  /// v0.9.0 : acceptée par le livreur (il prend la commande en charge).
+  ACCEPTEE
   EN_ROUTE
   LIVREE
+  /// v0.9.0 : livrée partiellement (une partie manquante/abîmée, signalée).
+  LIVREE_PARTIELLE
+  /// v0.9.0 : échec de livraison (absent, adresse introuvable, refus…) — à replanifier.
+  ECHEC_LIVRAISON
 }
 
 enum MoyenPaiement {
@@ -45,6 +53,7 @@ enum MoyenPaiement {
   ORANGE_MONEY
   MOOV_MONEY
   WAVE
+  CARTE_BANCAIRE
 }
 
 enum StatutLivraison {
@@ -102,6 +111,23 @@ model Paiement {
   idempotenceKey  String?        @unique
   creeLe          DateTime       @default(now())
   majLe           DateTime       @updatedAt
+}
+
+/// v0.9.0 (circuit livreur, D39) : message lié à une livraison — fil de
+/// discussion par commande entre le livreur, l'admin et le boutiquier de la
+/// commande. Les messages suivent la file offline (idempotenceKey) et sont
+/// visibles par les trois rôles concernés uniquement (filtrage dans le pull).
+model MessageLivraison {
+  id             String   @id @default(cuid())
+  commandeId     String
+  commande       Commande @relation(fields: [commandeId], references: [id])
+  auteurRole     String
+  auteurNom      String
+  texte          String
+  /// Clé d'idempotence fournie par le mobile (synchro hors ligne) : un
+  /// second envoi avec la même clé renvoie le message existant.
+  idempotenceKey String?  @unique
+  creeLe         DateTime @default(now())
 }
 
 /// Reçu d'une action synchronisée depuis le mobile (idempotence côté
@@ -202,6 +228,8 @@ model Boutique {
   allocations Allocation[]
   ventesJour  VenteJour[]
   comptages   Comptage[]
+  moyensEnregistres MoyenEnregistre[]
+  transactions Transaction[]
 }
 
 model Produit {
@@ -222,6 +250,7 @@ model Produit {
   lignes           LigneCommande[]
   mouvements       MouvementStock[]
   ventesJour       VenteJour[]
+  promotions       Promotion[]
 }
 
 /// Liste de prix hebdomadaire datée, publiée par l'admin (CDC §5, règle n° 6).
@@ -256,6 +285,12 @@ model Commande {
   boutique    Boutique       @relation(fields: [boutiqueId], references: [id])
   quartier    String
   total       Int
+  /// Total avant remises (v0.9.0) — égal à `total` sans promotion.
+  sousTotal   Int?
+  /// Remise totale des promotions (v0.9.0) — 0 sans promotion.
+  remise      Int            @default(0)
+  /// Promotions appliquées (v0.9.0) — JSON : [{promotionId, produitId, remise}].
+  promotionsAppliquees String?
   paiement    MoyenPaiement
   statut      StatutCommande @default(EN_ATTENTE)
   grossiste   String?
@@ -266,6 +301,10 @@ model Commande {
   /// Motif de l'écart attendu − encaissé (Remise accordée / Produit
   /// manquant / Autre) — signalé à l'admin, jamais bloquant.
   motifEcart  String?
+  /// v0.9.0 (circuit livreur, D39) : motif structuré d'un échec de
+  /// livraison (Client absent / Adresse introuvable / Refus de réception /
+  /// Boutique fermée / Autre) — la commande repart en replanification.
+  motifEchec  String?
   /// Clé d'idempotence fournie par le mobile (synchro hors ligne) :
   /// un second envoi avec la même clé renvoie la commande existante.
   idempotenceKey String?    @unique
@@ -273,6 +312,8 @@ model Commande {
   creeLe      DateTime       @default(now())
   lignes      LigneCommande[]
   livraison   Livraison?
+  /// v0.9.0 (circuit livreur, D39) : fil de discussion de la livraison.
+  messages    MessageLivraison[]
 }
 
 model LigneCommande {
@@ -284,6 +325,10 @@ model LigneCommande {
   quantite   Int
   /// Prix unitaire figé au moment de la commande (liste datée en vigueur).
   prix       Int
+  /// Prix unitaire avant promotion (v0.9.0) — null sans promotion.
+  prixAvantPromotion Int?
+  /// Promotion appliquée à cette ligne (v0.9.0).
+  promotionId String?
 }
 
 model Livraison {
@@ -297,6 +342,9 @@ model Livraison {
   moyenEncaissement MoyenPaiement?
   probleme    String?
   livreeLe    DateTime?
+  /** Date de confirmation de réception par le boutiquier (v0.9.0) :
+   *  distingue « livrée, pas encore reçue » de « déjà réceptionnée ». */
+  receptionneeLe DateTime?
 }
 
 model Tournee {
@@ -394,4 +442,67 @@ model VisiteAnimateur {
   compteRendu String?
   creeLe     DateTime    @default(now())
   faiteLe    DateTime?
+}
+
+/// Promotion créée par l'admin (v0.9.0) : un produit, une remise en %
+/// ou en montant fixe, une période de validité. Le serveur recalcule la
+/// remise à la création de la commande (source de vérité).
+model Promotion {
+  id        String   @id @default(cuid())
+  produitId String
+  produit   Produit  @relation(fields: [produitId], references: [id])
+  /// POURCENTAGE (valeur 1–90) ou MONTANT_FIXE (FCFA, < prix de vente).
+  type      String
+  valeur    Int
+  debut     DateTime
+  fin       DateTime
+  actif     Boolean  @default(true)
+  creePar   String?
+  creeLe    DateTime @default(now())
+  majLe     DateTime @updatedAt
+}
+
+/// Moyen de paiement enregistré par un boutiquier (v0.9.0).
+/// SÉCURITÉ : seul l'affichage masqué est stocké — `labelMasque`
+/// (« Orange Money ••• •• 01 », « Carte •••• 1234 ») et
+/// `derniersChiffres` (2 pour un téléphone, 4 pour une carte). Il n'y a
+/// AUCUNE colonne pour un numéro complet, un PIN ou un CVV : le schéma
+/// lui-même rend le stockage impossible.
+model MoyenEnregistre {
+  id               String        @id @default(cuid())
+  boutiqueId       String
+  boutique         Boutique      @relation(fields: [boutiqueId], references: [id])
+  type             MoyenPaiement
+  labelMasque      String
+  derniersChiffres String
+  reseau           String?
+  titulaire        String?
+  actif            Boolean       @default(true)
+  creeLe           DateTime      @default(now())
+  majLe            DateTime      @updatedAt
+}
+
+/// Ligne du registre des transactions (v0.9.0) : chaque opération
+/// d'argent y laisse une trace (référence unique, montant, statut,
+/// journal d'audit horodaté). Jamais de nom de client (APDP).
+model Transaction {
+  id         String   @id @default(cuid())
+  /// Référence unique affichée partout : TRX-<commandeId>,
+  /// TRX-LIV-<commandeId>, TRX-RMB-<id>.
+  reference  String   @unique
+  /// paiement_commande | encaissement_livraison | remise_especes | remboursement_credit
+  type       String
+  commandeId String?
+  boutiqueId String?
+  boutique   Boutique? @relation(fields: [boutiqueId], references: [id])
+  moyen      MoyenPaiement
+  montant    Int
+  /// EN_ATTENTE | PAYE | SIMULATION_PAYE | ECHEC
+  statut     String   @default("EN_ATTENTE")
+  /// Vrai tant que ce n'est pas un vrai débit opérateur.
+  simulation Boolean  @default(true)
+  /// Journal d'audit — JSON : [{date, evenement}].
+  journal    String   @default("[]")
+  creeLe     DateTime @default(now())
+  majLe      DateTime @updatedAt
 }

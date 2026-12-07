@@ -187,6 +187,17 @@ header {
 /* --- Graphiques (barres + anneau, CSS/SVG seulement) ----------------------- */
 .barre-vente { height: 14px; background: #e5e7eb; border-radius: 7px; overflow: hidden; }
 .remplissage-vente { height: 100%; background: linear-gradient(90deg, var(--vert-profond), var(--vert-moyen)); border-radius: 7px; transition: width 0.5s ease; }
+
+/* --- Graphique « Ventes par semaine » (0.9.0, D36) : barres verticales,
+   même langage que les graphiques admin (CSS seul, pas de librairie).
+   8 colonnes sur téléphone : largeurs flexibles, étiquettes courtes. --- */
+.graphique-semaines { display: flex; align-items: stretch; gap: 6px; }
+.colonne-semaine { flex: 1; display: flex; flex-direction: column; align-items: center; min-width: 0; }
+.valeur-semaine { font-size: 13px; font-weight: 800; line-height: 1.2; }
+.zone-barre { height: 110px; width: 100%; display: flex; align-items: flex-end; justify-content: center; }
+.barre-semaine { width: 100%; max-width: 28px; min-height: 4px; background: linear-gradient(180deg, var(--vert-moyen), var(--vert-profond)); border-radius: 6px 6px 0 0; }
+.barre-semaine.semaine-courante { background: linear-gradient(180deg, var(--ambre), #d97706); }
+.etiquette-semaine { font-size: 11px; color: #57534e; margin-top: 4px; white-space: nowrap; }
 .donut-legende { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; font-size: 14px; font-weight: 700; }
 
 /* --- Barre de synchronisation / hors ligne -------------------------------- */

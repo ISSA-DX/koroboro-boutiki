@@ -2,6 +2,7 @@
   "dependencies": {
     "@capacitor/core": "^7.4.0",
     "@capacitor/splash-screen": "^7.0.5",
+    "leaflet": "^1.9.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
@@ -12,6 +13,7 @@
     "@capacitor/ios": "^7.4.0",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
+    "@types/leaflet": "^1.9.23",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.0",
@@ -30,5 +32,5 @@
     "test": "vitest run"
   },
   "type": "module",
-  "version": "0.8.0"
+  "version": "0.9.0"
 }

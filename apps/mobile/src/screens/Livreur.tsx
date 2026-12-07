@@ -33,15 +33,20 @@
 import { useState } from 'react';
 import {
   BOUTIQUES,
+  CENTRE_CARTE_BAMAKO,
   MOTIFS_ECART,
+  MOTIFS_ECHEC_LIVRAISON,
   MOTIFS_SIGNALEMENT,
+  POINT_RETRAIT_EXEMPLE,
+  POSITION_LIVREUR_EXEMPLE,
+  POSITIONS_BOUTIQUES_EXEMPLE,
   TOURNEE,
   especesEncaisseesTotal,
   lignesNonLivrees,
   montantLivre,
   resteARemettre,
 } from '../data/seed';
-import type { EtatLigneLivraison, MotifEcart, MotifSignalement, MoyenPaiement, TourneePassee } from '../data/seed';
+import type { EtatLigneLivraison, MotifEcart, MotifEchecLivraison, MotifSignalement, MoyenPaiement, TourneePassee } from '../data/seed';
 import { MOYENS_PAIEMENT } from '../data/seed';
 import { fcfa } from '../lib/format';
 import type { useMagasin } from '../lib/store';
@@ -50,6 +55,10 @@ import { useAdmin } from '../lib/adminStore';
 import { ALLOCATION_STATUT_LABEL } from '../data/admin';
 import type { Allocation } from '../data/admin';
 import { BarreSynchro, FileActions } from '../components/ui';
+import { CarteLivraison } from '../components/CarteLivraison';
+import type { ArretCarte } from '../components/CarteLivraison';
+import { FilMessages } from '../components/FilMessages';
+import { commandesRecuesLivreur, libelleStatut, lienNavigationExterne, messagesPourCommande } from '../lib/circuit';
 
 type Magasin = ReturnType<typeof useMagasin>;
 
@@ -148,6 +157,27 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
   const [motifSignalement, setMotifSignalement] = useState<MotifSignalement>('Boutique fermée');
   const [noteSignalement, setNoteSignalement] = useState('');
   const [message, setMessage] = useState('');
+  // v0.9.0 (circuit livreur, D39) : file de réception des commandes
+  // assignées, échec de livraison structuré, itinéraire dans l'app.
+  const commandesRecues = commandesRecuesLivreur(magasin.etat.commandes, TOURNEE.livreur);
+  const [motifRefus, setMotifRefus] = useState('Tournée déjà pleine');
+  const [echecOuvert, setEchecOuvert] = useState<string | null>(null);
+  const [motifEchec, setMotifEchec] = useState<MotifEchecLivraison>('Client absent');
+  const [noteEchec, setNoteEchec] = useState('');
+  const [itineraireOuvert, setItineraireOuvert] = useState<string | null>(null);
+
+  // v0.9.0 : la tournée = les arrêts graine + les commandes acceptées ou en
+  // route assignées au livreur et absentes de la tournée graine.
+  const arretsTournee: ArretTournee[] = [...TOURNEE.arrets];
+  for (const c of magasin.etat.commandes) {
+    if (
+      (c.statut === 'acceptee' || c.statut === 'en_route') &&
+      c.livreur === TOURNEE.livreur &&
+      !arretsTournee.some((a) => a.commandeId === c.id)
+    ) {
+      arretsTournee.push({ commandeId: c.id, boutiqueNom: c.boutiqueNom, quartier: c.quartier, montant: c.total });
+    }
+  }
 
   const livraisons = magasin.etat.livraisons;
   const signalements = magasin.etat.signalements;
@@ -155,21 +185,47 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
   const livraisonPour = (commandeId: string) => livraisons.find((l) => l.commandeId === commandeId);
   const signalementPour = (commandeId: string) => signalements.find((s) => s.commandeId === commandeId);
 
-  const nbLivres = TOURNEE.arrets.filter((a) => livraisonPour(a.commandeId)).length;
-  const nbProblemes = TOURNEE.arrets.filter((a) => !livraisonPour(a.commandeId) && signalementPour(a.commandeId)).length;
-  const toutResolu = nbLivres + nbProblemes === TOURNEE.arrets.length;
+  // Arrêts pour la carte GPS (positions EXEMPLE, Bamako).
+  const arretsCarte: ArretCarte[] = arretsTournee.map((a) => {
+    const commande = magasin.etat.commandes.find((c) => c.id === a.commandeId);
+    const boutique = commande ? BOUTIQUES.find((b) => b.id === commande.boutiqueId) : undefined;
+    const position = POSITIONS_BOUTIQUES_EXEMPLE[commande?.boutiqueId ?? ''] ?? {
+      lat: CENTRE_CARTE_BAMAKO.lat,
+      lng: CENTRE_CARTE_BAMAKO.lng,
+      label: a.quartier,
+    };
+    const livraison = livraisonPour(a.commandeId);
+    const signalement = signalementPour(a.commandeId);
+    return {
+      commandeId: a.commandeId,
+      boutiqueNom: a.boutiqueNom,
+      quartier: a.quartier,
+      adresse: boutique?.adresse ?? a.quartier,
+      telephone: boutique?.telephone ?? '00 00 00 00',
+      lat: position.lat,
+      lng: position.lng,
+      statut: commande?.statut ?? 'en_route',
+      montant: a.montant,
+      livre: Boolean(livraison),
+      probleme: Boolean(signalement) && !livraison,
+    };
+  });
+
+  const nbLivres = arretsTournee.filter((a) => livraisonPour(a.commandeId)).length;
+  const nbProblemes = arretsTournee.filter((a) => !livraisonPour(a.commandeId) && signalementPour(a.commandeId)).length;
+  const toutResolu = nbLivres + nbProblemes === arretsTournee.length;
   // v0.6.0 : premier arrêt non résolu = prochain arrêt sur la route.
-  const prochainArret = TOURNEE.arrets.find((a) => !livraisonPour(a.commandeId) && !signalementPour(a.commandeId));
+  const prochainArret = arretsTournee.find((a) => !livraisonPour(a.commandeId) && !signalementPour(a.commandeId));
 
   // Espèces seulement : les commandes payées par mobile money ne sont JAMAIS
   // comptées dans les montants à encaisser (règle d'or du prototype).
-  const arretsEspeces = TOURNEE.arrets.filter((a) => {
+  const arretsEspeces = arretsTournee.filter((a) => {
     const c = magasin.etat.commandes.find((x) => x.id === a.commandeId);
     return c && estEspeces(c.paiement) && !livraisonPour(a.commandeId) && !signalementPour(a.commandeId);
   });
   const totalEspecesAEncaisser = arretsEspeces.reduce((s, a) => s + a.montant, 0);
   const totalEspecesEncaissees = especesEncaisseesTotal(livraisons);
-  const totalMobileMoney = TOURNEE.arrets
+  const totalMobileMoney = arretsTournee
     .filter((a) => {
       const c = magasin.etat.commandes.find((x) => x.id === a.commandeId);
       return c && !estEspeces(c.paiement);
@@ -268,9 +324,38 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
         ...magasin.etat.livraisons,
       ],
       commandes: magasin.etat.commandes.map((c) =>
-        c.id === a.commandeId ? { ...c, statut: 'livree' as const } : c,
+        // v0.9.0 (circuit livreur, D39) : une livraison partielle ne ferme
+        // pas la commande — le statut reste visible par l'admin et le
+        // boutiquier (reste à livrer / reste à payer), au lieu d'une
+        // « livrée » trompeuse.
+        c.id === a.commandeId ? { ...c, statut: partielle ? ('livree_partielle' as const) : ('livree' as const) } : c,
       ),
     });
+    // v0.9.0 : l'encaissement d'espèces entre dans le registre des
+    // transactions — rien à enregistrer si la commande est déjà payée
+    // en mobile money (montant encaissé = 0 dans ce cas).
+    if (estEspeces(moyen) && (montantEncaisse ?? 0) > 0) {
+      const referenceLiv = 'TRX-LIV-' + a.commandeId;
+      magasin.ajouterTransaction({
+        id: referenceLiv,
+        reference: referenceLiv,
+        type: 'encaissement_livraison',
+        commandeId: a.commandeId,
+        boutiqueId: commande.boutiqueId,
+        boutiqueNom: a.boutiqueNom,
+        moyen: 'especes',
+        montant: montantEncaisse ?? 0,
+        statut: 'PAYE',
+        simulation: false,
+        date: formaterDate(new Date()),
+        journal: [
+          {
+            date: formaterDate(new Date()),
+            evenement: `Livraison confirmée — ${fcfa(montantEncaisse ?? 0)} encaissés en espèces${ecart !== 0 ? ` — écart de ${fcfa(ecart)} (${motif}).` : '.'}${partielle ? ' Livraison partielle.' : ''}`,
+          },
+        ],
+      });
+    }
     // Charge POST /api/sync (phase finale, docs/SYNC.md §3) : le serveur
     // marque la commande LIVREE, conserve le montant réellement encaissé
     // et le motif d'écart (écart sans motif -> 422 côté serveur) ; pour
@@ -293,6 +378,10 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
       {
         commandeId: a.commandeId,
         moyen: moyenVersServeur(moyen),
+        // v0.9.0 (D39) : le flag `partielle` dit au serveur si des produits
+        // manquent — un écart d'encaissement seul (remise) ne fait pas une
+        // livraison partielle (A11).
+        partielle,
         ...(estEspeces(moyen) || partielle
           ? {
               montantEncaisse: partielle
@@ -354,11 +443,11 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
       jour: TOURNEE.jour,
       quartier: TOURNEE.quartier,
       arretsLivres: nbLivres,
-      arretsTotal: TOURNEE.arrets.length,
+      arretsTotal: arretsTournee.length,
       especesEncaissees: totalEspecesEncaissees,
       mobileMoney: totalMobileMoney,
       problemes: magasin.etat.signalements.map((s) => `${s.motif} — ${s.commandeId}`),
-      arrets: TOURNEE.arrets.map((arret) => {
+      arrets: arretsTournee.map((arret) => {
         const livraison = livraisonPour(arret.commandeId);
         return {
           boutiqueNom: arret.boutiqueNom,
@@ -379,10 +468,10 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
   }
 
   /* --- Détail d'un arrêt (v0.6.0) -------------------------------------------- */
-  const arretActif = arretOuvert ? TOURNEE.arrets.find((a) => a.commandeId === arretOuvert) : undefined;
+  const arretActif = arretOuvert ? arretsTournee.find((a) => a.commandeId === arretOuvert) : undefined;
   if (arretActif) {
     const a = arretActif;
-    const indexArret = TOURNEE.arrets.indexOf(a);
+    const indexArret = arretsTournee.indexOf(a);
     const commande = magasin.etat.commandes.find((c) => c.id === a.commandeId);
     const livraison = livraisonPour(a.commandeId);
     const signalement = signalementPour(a.commandeId);
@@ -421,6 +510,91 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
           </span>
         </div>
 
+        {/* v0.9.0 : le trajet en deux jambes — retrait au stock central, puis
+            livraison à la boutique. L'adresse est cliquable : elle ouvre
+            l'itinéraire dans l'app (carte + navigation externe). */}
+        <div className="carte">
+          <h2 style={{ marginTop: 0 }}>Mon trajet</h2>
+          <p>
+            <strong>1 · Retrait au stock central</strong>{' '}
+            <span className="pastille pastille-ambre">
+              {commande && (commande.statut === 'en_route' || commande.statut === 'livree' || commande.statut === 'livree_partielle' || commande.statut === 'receptionnee')
+                ? 'Colis retirés'
+                : 'À retirer'}
+            </span>
+          </p>
+          <p className="etiquette">
+            {POINT_RETRAIT_EXEMPLE.label} — {POINT_RETRAIT_EXEMPLE.adresse} (EXEMPLE)
+          </p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <a
+              className="btn btn-secondaire"
+              href={lienNavigationExterne(POINT_RETRAIT_EXEMPLE.lat, POINT_RETRAIT_EXEMPLE.lng)}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Itinéraire vers le stock central
+            </a>
+            {commande && commande.statut === 'acceptee' && (
+              <button
+                type="button"
+                className="btn btn-primaire"
+                onClick={() => {
+                  const erreur = magasin.retirerCommande(a.commandeId);
+                  setMessage(erreur ?? 'Colis récupérés au stock central — en route vers la boutique.');
+                }}
+              >
+                Colis récupéré
+              </button>
+            )}
+          </div>
+          <p style={{ marginTop: 16 }}>
+            <strong>2 · Livraison à la boutique</strong>{' '}
+            <span className="pastille pastille-ambre">{libelleStatut(commande?.statut ?? 'en_route')}</span>
+          </p>
+          <p className="etiquette">
+            {a.quartier} · {boutique?.adresse ?? ''} · Tél. {boutique?.telephone ?? ''}
+          </p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-secondaire"
+              onClick={() => setItineraireOuvert(itineraireOuvert === a.commandeId ? null : a.commandeId)}
+            >
+              Voir l’itinéraire sur la carte
+            </button>
+            {boutique && (
+              <a
+                className="btn btn-secondaire"
+                href={lienNavigationExterne(
+                  arretsCarte.find((x) => x.commandeId === a.commandeId)?.lat ?? CENTRE_CARTE_BAMAKO.lat,
+                  arretsCarte.find((x) => x.commandeId === a.commandeId)?.lng ?? CENTRE_CARTE_BAMAKO.lng,
+                )}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Ouvrir la navigation vers la boutique
+              </a>
+            )}
+          </div>
+          {itineraireOuvert === a.commandeId && (
+            <div style={{ marginTop: 12 }}>
+              <CarteLivraison
+                arrets={arretsCarte.filter((x) => x.commandeId === a.commandeId)}
+                positionLivreur={POSITION_LIVREUR_EXEMPLE}
+                prochainCommandeId={a.commandeId}
+                enLigne={magasin.enLigne}
+              />
+            </div>
+          )}
+          {commande && commande.statut === 'acceptee' && (
+            <p className="etiquette">
+              Retirez d’abord les colis au stock central (jambe 1 ci-dessus) — la livraison à la boutique
+              commence après le retrait.
+            </p>
+          )}
+        </div>
+
         <h2>Quantités à livrer</h2>
         {lignes.length === 0 && <p className="etiquette">Aucun produit sur cette commande.</p>}
         {lignes.map((l, idx) => (
@@ -435,7 +609,7 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
                   type="button"
                   className="btn btn-secondaire"
                   aria-pressed={etats[idx] === etat}
-                  disabled={Boolean(livraison || signalement)}
+                  disabled={Boolean(livraison || signalement) || commande?.statut === 'acceptee'}
                   style={etats[idx] === etat ? { background: '#14532d', color: '#fff', borderColor: '#14532d' } : undefined}
                   onClick={() => marquerLigne(a.commandeId, idx, etat)}
                 >
@@ -495,7 +669,7 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
               <button
                 type="button"
                 className="btn btn-primaire"
-                disabled={!toutVerifie}
+                disabled={!toutVerifie || commande?.statut === 'acceptee'}
                 onClick={() => setRecu((anc) => ({ ...anc, [a.commandeId]: true }))}
               >
                 Le boutiquier a reçu
@@ -564,7 +738,59 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
               >
                 Signaler un problème
               </button>
+              {/* v0.9.0 : échec de livraison structuré (motif) — la commande
+                  retourne à l'admin pour être replanifiée. */}
+              <button
+                type="button"
+                className="btn btn-secondaire"
+                onClick={() => setEchecOuvert(echecOuvert === a.commandeId ? null : a.commandeId)}
+              >
+                Signaler un échec de livraison
+              </button>
             </div>
+            {echecOuvert === a.commandeId && (
+              <div className="carte" style={{ marginTop: 12, background: 'var(--fond-doux)' }}>
+                <h3 style={{ marginTop: 0 }}>Échec de livraison</h3>
+                <p className="etiquette">
+                  La commande retourne à l’admin pour être replanifiée. L’admin et le boutiquier voient le
+                  motif.
+                </p>
+                <label htmlFor={`motif-echec-${a.commandeId}`}>Motif</label>
+                <select
+                  id={`motif-echec-${a.commandeId}`}
+                  value={motifEchec}
+                  onChange={(e) => setMotifEchec(e.target.value as MotifEchecLivraison)}
+                >
+                  {MOTIFS_ECHEC_LIVRAISON.map((m) => (
+                    <option key={m} value={m}>{m}</option>
+                  ))}
+                </select>
+                <label htmlFor={`note-echec-${a.commandeId}`}>Précision</label>
+                <textarea
+                  id={`note-echec-${a.commandeId}`}
+                  rows={2}
+                  placeholder="Ex. Le gérant revient à 15h"
+                  value={noteEchec}
+                  onChange={(e) => setNoteEchec(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn btn-primaire"
+                  onClick={() => {
+                    const erreur = magasin.signalerEchecLivraison(a.commandeId, motifEchec, noteEchec);
+                    if (erreur) {
+                      setMessage(erreur);
+                    } else {
+                      setEchecOuvert(null);
+                      setNoteEchec('');
+                      setMessage(`Échec de livraison ${a.commandeId} signalé — ${motifEchec} — l’admin replanifie la livraison.`);
+                    }
+                  }}
+                >
+                  Envoyer l’échec de livraison
+                </button>
+              </div>
+            )}
             {signalementOuvert === a.commandeId && (
               <div className="carte" style={{ marginTop: 12, background: 'var(--fond-doux)' }}>
                 <h3 style={{ marginTop: 0 }}>Signaler un problème (L03)</h3>
@@ -602,6 +828,16 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
             )}
           </>
         )}
+        {/* v0.9.0 : fil de discussion de la livraison — livreur, admin et
+            boutiquier de la commande. Suit la file offline. */}
+        <FilMessages
+          messages={messagesPourCommande(magasin.etat.messagesLivraison, a.commandeId)}
+          commandeId={a.commandeId}
+          auteurRole="livreur"
+          auteurNom={TOURNEE.livreur}
+          onEnvoyer={(texte) => magasin.envoyerMessageLivraison(a.commandeId, 'livreur', TOURNEE.livreur, texte)}
+          enLigne={magasin.enLigne}
+        />
         {message && <div className="bandeau-info">{message}</div>}
       </div>
     );
@@ -648,10 +884,78 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
         )}
       </div>
 
+      {/* v0.9.0 (circuit livreur, D39) : file de réception — les commandes
+          que l'admin vient d'assigner au livreur. Une seule action
+          principale à la fois : accepter (la commande rejoint la tournée)
+          ou refuser avec un motif (retour à l'admin). */}
+      {commandesRecues.length > 0 && (
+        <div className="carte carte-verte">
+          <h2 style={{ marginTop: 0 }}>Commandes reçues ({commandesRecues.length})</h2>
+          <p className="etiquette">
+            L’admin vous a assigné ces commandes — acceptez pour les ajouter à votre tournée, ou refusez
+            avec un motif.
+          </p>
+          {commandesRecues.map((c) => {
+            const boutique = BOUTIQUES.find((b) => b.id === c.boutiqueId);
+            return (
+              <div className="carte" key={c.id}>
+                <div className="ligne">
+                  <strong>{c.boutiqueNom}</strong>
+                  <span className="pastille pastille-ambre">{libelleStatut(c.statut)}</span>
+                </div>
+                <p className="etiquette">
+                  {c.quartier} · {boutique?.adresse ?? ''} · {boutique?.telephone ?? ''}
+                </p>
+                <p>{c.lignes.map((l) => `${l.quantite} × ${l.nom}`).join(', ')}</p>
+                <div className="ligne">
+                  <span>{estEspeces(c.paiement) ? 'À encaisser (espèces)' : 'Payé par mobile money'}</span>
+                  <strong>{fcfa(c.total)}</strong>
+                </div>
+                <p className="etiquette">Commande {c.id}</p>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primaire"
+                    onClick={() => {
+                      const erreur = magasin.accepterCommande(c.id);
+                      setMessage(erreur ?? `Commande ${c.id} acceptée — elle rejoint votre tournée.`);
+                    }}
+                  >
+                    Accepter la livraison
+                  </button>
+                  {boutique && (
+                    <a className="btn btn-secondaire" href={lienAppel(boutique.telephone)}>
+                      Appeler
+                    </a>
+                  )}
+                </div>
+                <label htmlFor={`refus-${c.id}`}>Motif du refus</label>
+                <select id={`refus-${c.id}`} value={motifRefus} onChange={(e) => setMotifRefus(e.target.value)}>
+                  <option value="Tournée déjà pleine">Tournée déjà pleine</option>
+                  <option value="Quartier hors de ma zone">Quartier hors de ma zone</option>
+                  <option value="Moto en panne">Moto en panne</option>
+                  <option value="Indisponible aujourd’hui">Indisponible aujourd’hui</option>
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-secondaire"
+                  onClick={() => {
+                    const erreur = magasin.refuserCommandeLivreur(c.id, motifRefus);
+                    setMessage(erreur ?? `Commande ${c.id} refusée — retour à l’admin pour réassignation.`);
+                  }}
+                >
+                  Refuser
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {!magasin.etat.tourneeDemarree ? (
         <div className="carte">
           <p>
-            <strong>{TOURNEE.arrets.length} arrêts</strong> · {TOURNEE.grossiste} · Livreur : {TOURNEE.livreur}
+            <strong>{arretsTournee.length} arrêts</strong> · {TOURNEE.grossiste} · Livreur : {TOURNEE.livreur}
           </p>
           {!telechargee ? (
             <button type="button" className="btn btn-primaire" onClick={() => setTelechargee(true)}>
@@ -675,19 +979,31 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
         </div>
       ) : (
         <div className="carte carte-verte">
-          <div className="ligne"><span>Progression</span><strong>{nbLivres} arrêt(s) sur {TOURNEE.arrets.length} livré(s){nbProblemes > 0 ? ` · ${nbProblemes} problème(s)` : ''}</strong></div>
-          <div className="barre-vente" role="progressbar" aria-valuenow={nbLivres} aria-valuemin={0} aria-valuemax={TOURNEE.arrets.length} aria-label="Progression de la tournée">
-            <div className="remplissage-vente" style={{ width: `${(nbLivres / TOURNEE.arrets.length) * 100}%` }} />
+          <div className="ligne"><span>Progression</span><strong>{nbLivres} arrêt(s) sur {arretsTournee.length} livré(s){nbProblemes > 0 ? ` · ${nbProblemes} problème(s)` : ''}</strong></div>
+          <div className="barre-vente" role="progressbar" aria-valuenow={nbLivres} aria-valuemin={0} aria-valuemax={arretsTournee.length} aria-label="Progression de la tournée">
+            <div className="remplissage-vente" style={{ width: `${(nbLivres / arretsTournee.length) * 100}%` }} />
           </div>
           <div className="ligne"><span>Espèces à encaisser</span><strong>{fcfa(totalEspecesAEncaisser)}</strong></div>
           <div className="ligne"><span>Espèces déjà encaissées</span><strong>{fcfa(totalEspecesEncaissees)}</strong></div>
           <div className="ligne"><span>Déjà payé par mobile money (rien à encaisser)</span><strong>{fcfa(totalMobileMoney)}</strong></div>
           <div className="ligne"><span>Total de la tournée</span><span className="total">{fcfa(totalEspecesAEncaisser + totalEspecesEncaissees + totalMobileMoney)}</span></div>
+          <div className="ligne"><span>Mes gains du jour</span><strong>{nbLivres} livraison(s) · {fcfa(totalEspecesEncaissees)} en espèces · {fcfa(totalMobileMoney)} par mobile money</strong></div>
         </div>
       )}
 
+      {/* v0.9.0 : carte GPS de la tournée (Bamako, EXEMPLE) avec itinéraire
+          et heure estimée ; hors ligne, la liste des arrêts suffit. */}
+      {magasin.etat.tourneeDemarree && (
+        <CarteLivraison
+          arrets={arretsCarte}
+          positionLivreur={POSITION_LIVREUR_EXEMPLE}
+          prochainCommandeId={prochainArret?.commandeId ?? null}
+          enLigne={magasin.enLigne}
+        />
+      )}
+
       {magasin.etat.tourneeDemarree &&
-        TOURNEE.arrets.map((a, i) => {
+        arretsTournee.map((a, i) => {
           const commande = magasin.etat.commandes.find((c) => c.id === a.commandeId);
           const livraison = livraisonPour(a.commandeId);
           const signalement = signalementPour(a.commandeId);
@@ -705,6 +1021,12 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
                 </span>
               </div>
               <p className="etiquette">{boutique?.adresse ?? a.quartier} · {a.quartier} · Commande {a.commandeId}</p>
+              {commande && (
+                <>
+                  <p>{commande.lignes.map((l) => `${l.quantite} × ${l.nom}`).join(', ')}</p>
+                  <p className="etiquette">Statut : {libelleStatut(commande.statut)}{commande.livreur ? ` · Livreur : ${commande.livreur}` : ''}</p>
+                </>
+              )}
               <div className="ligne">
                 <span>{commande && estEspeces(commande.paiement) ? 'À encaisser (espèces)' : 'Payé par mobile money'}</span>
                 <strong>{fcfa(a.montant)}</strong>

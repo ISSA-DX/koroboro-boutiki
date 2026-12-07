@@ -10,6 +10,10 @@
 // données sont EXEMPLE et étiquetées. L'admin travaille en ligne uniquement :
 // sans internet, les actions admin sont bloquées (pas de file hors ligne
 // côté admin) — les brouillons restent modifiables localement.
+// EXCEPTION v0.9.0 (circuit livreur, D39) : les actions du circuit
+// (validation, préparation, assignation, replanification, messages) suivent
+// la file offline du magasin — faites hors ligne, elles partent dès le
+// retour du réseau, sans doublon.
 // Règle de confidentialité (prototype, D8) : l'admin ne voit JAMAIS le prix
 // de vente au détail du boutiquier, ni sa marge de revente, ni son cahier
 // de crédit. Cette règle est affichée à l'écran.
@@ -17,9 +21,21 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { LISTE_PRIX, PRODUITS, REGLES, TOURNEE, pastilleStock } from '../data/seed';
-import type { Boutique, Produit, StatutCommande, Visite } from '../data/seed';
+import {
+  LISTE_PRIX,
+  PRODUITS,
+  REGLES,
+  TOURNEE,
+  jourISO,
+  libellePromotion,
+  libelleStatutTransaction,
+  libelleTypeTransaction,
+  pastilleStock,
+  validerPromotion,
+} from '../data/seed';
+import type { Boutique, Produit, Promotion, StatutCommande, TransactionRegistre, TypePromotion, Visite } from '../data/seed';
 import { fcfa } from '../lib/format';
+import { appelApi } from '../lib/api';
 import type { useMagasin } from '../lib/store';
 import { formaterDate } from '../lib/store';
 import { fusionnerCommandes, useAdmin } from '../lib/adminStore';
@@ -32,6 +48,7 @@ import {
   GROSSISTES_EXEMPLE,
   JOURS_LIVRAISON_EXEMPLE,
   LIVREURS_EXEMPLE,
+  LIVREURS_INFO,
   LITIGE_STATUT_LABEL,
   LITIGE_TYPE_LABEL,
   PRELEVEMENT_ETAT_TAUX,
@@ -53,6 +70,8 @@ import {
 } from '../data/admin';
 import type { Litige, StatutLitige } from '../data/admin';
 import { BandeauExemple, BarreSynchro } from '../components/ui';
+import { FilMessages } from '../components/FilMessages';
+import { chargeParLivreur, livreursEligibles, messagesPourCommande, resumePilotage } from '../lib/circuit';
 import { GraphiquesAdmin } from '../components/GraphiquesAdmin';
 import { CartesPilotageAdmin, VueReseauAdmin } from '../components/VueReseauAdmin';
 import { resumeCredit } from '../lib/tableau-bord-admin';
@@ -946,6 +965,20 @@ export function CommandesAdmin({ magasin }: { magasin: Magasin }) {
   commandes.forEach((c) => parQuartier.set(c.quartier, (parQuartier.get(c.quartier) ?? 0) + 1));
   const quartiers = [...new Set(commandes.map((c) => c.quartier))];
 
+  // v0.9.0 (circuit livreur, D39) : pilotage des livraisons du jour —
+  // retards, incidents, espèces à rapprocher ; assignation au livreur.
+  const pilotage = resumePilotage(
+    commandes,
+    magasin.etat.livraisons,
+    magasin.etat.signalements,
+    magasin.etat.remisesCaisse.reduce((s, r) => s + r.montant, 0),
+  );
+  const totalCircuit =
+    pilotage.enAttente + pilotage.validees + pilotage.assignees + pilotage.acceptees + pilotage.enRoute + pilotage.livrees + pilotage.partielles + pilotage.echecs;
+  const [livreurChoisi, setLivreurChoisi] = useState<Record<string, string>>({});
+  const [jourAssignation, setJourAssignation] = useState('Aujourd’hui');
+  const [filOuvert, setFilOuvert] = useState<string | null>(null);
+
   // Bon de préparation consolidé : commandes à préparer (en attente + confirmées).
   const aPreparer = commandes.filter((c) => c.statut === 'en_attente' || c.statut === 'confirmee');
   const bonParReference = new Map<string, { nom: string; quantite: number; quartiers: string[] }>();
@@ -973,10 +1006,11 @@ export function CommandesAdmin({ magasin }: { magasin: Magasin }) {
   }
 
   function validerSelection() {
-    if (!magasin.enLigne) {
-      setMessage('Connexion internet requise — la validation admin ne se fait pas hors ligne.');
-      return;
-    }
+    // v0.9.0 (circuit livreur, D39) : la validation part dans le circuit —
+    // statut « Confirmée » + action en file (commande_validee) — au lieu
+    // de passer la commande directement « En route » en local seulement
+    // (A2). Hors ligne, la validation est mise en file et part au retour
+    // du réseau ; le livreur n'est plus assigné ici (voir « Assigner »).
     const cibles = selection.filter((id) => {
       const c = commandes.find((x) => x.id === id);
       return c && c.statut === 'en_attente';
@@ -985,18 +1019,13 @@ export function CommandesAdmin({ magasin }: { magasin: Magasin }) {
       setMessage('Aucune commande cochée — cochez au moins une commande en attente avant de valider.');
       return;
     }
-    const statuts = { ...admin.etat.statuts };
-    const livreurCommande = { ...admin.etat.livreurCommande };
-    const grossisteCommande = { ...admin.etat.grossisteCommande };
-    cibles.forEach((id) => {
-      statuts[id] = 'en_route';
-      livreurCommande[id] = livreurCommande[id] ?? LIVREURS_EXEMPLE[0];
-      grossisteCommande[id] = grossisteCommande[id] ?? GROSSISTES_EXEMPLE[0];
-    });
-    admin.mettreAJour({ statuts, livreurCommande, grossisteCommande });
+    const erreurs = cibles.map((id) => magasin.validerCommande(id)).filter(Boolean);
     setSelection((s) => s.filter((id) => !cibles.includes(id)));
-    setMessage(`${cibles.length} commande(s) validée(s) ensemble : ${cibles.join(', ')} — livreur ${LIVREURS_EXEMPLE[0]}, grossiste ${GROSSISTES_EXEMPLE[0]}.`);
-    magasin.enregistrerAction('Validation en masse', `${cibles.length} commande(s) validée(s) : ${cibles.join(', ')}`);
+    setMessage(
+      erreurs.length > 0
+        ? erreurs[0] ?? 'Validation impossible.'
+        : `${cibles.length} commande(s) validée(s) ensemble : ${cibles.join(', ')} — statut « Confirmée », à préparer puis à assigner à un livreur.`,
+    );
   }
 
   function refuserSelection() {
@@ -1025,17 +1054,10 @@ export function CommandesAdmin({ magasin }: { magasin: Magasin }) {
   }
 
   function validerUne(id: string) {
-    if (!magasin.enLigne) {
-      setMessage('Connexion internet requise — la validation admin ne se fait pas hors ligne.');
-      return;
-    }
-    admin.mettreAJour({
-      statuts: { ...admin.etat.statuts, [id]: 'en_route' },
-      livreurCommande: { ...admin.etat.livreurCommande, [id]: LIVREURS_EXEMPLE[0] },
-      grossisteCommande: { ...admin.etat.grossisteCommande, [id]: GROSSISTES_EXEMPLE[0] },
-    });
-    setMessage(`Commande ${id} validée — livreur ${LIVREURS_EXEMPLE[0]}, grossiste ${GROSSISTES_EXEMPLE[0]}.`);
-    magasin.enregistrerAction('Validation commande', `Commande ${id} validée`);
+    // v0.9.0 (circuit livreur, D39) : même circuit que la validation en
+    // masse — « Confirmée » + action en file, pas « En route » en local.
+    const erreur = magasin.validerCommande(id);
+    setMessage(erreur ?? `Commande ${id} validée — statut « Confirmée », à préparer puis à assigner à un livreur.`);
   }
 
   function preparerTexteBon() {
@@ -1058,6 +1080,21 @@ export function CommandesAdmin({ magasin }: { magasin: Magasin }) {
       <Synchro magasin={magasin} />
       <h1>Commandes</h1>
       <p className="etiquette">Validation en masse et regroupement par quartier — données EXEMPLE.</p>
+
+      {/* v0.9.0 (circuit livreur, D39) : tableau de pilotage des livraisons
+          du jour — l'admin voit d'un coup d'œil ce qui est en cours, en
+          retard, en échec et ce qu'il reste à rapprocher en espèces. */}
+      <div className="carte carte-verte">
+        <h3 style={{ marginTop: 0 }}>Pilotage des livraisons du jour</h3>
+        <div className="ligne"><span>Commandes dans le circuit</span><strong>{totalCircuit} · {pilotage.enAttente} en attente · {pilotage.validees} validées · {pilotage.assignees} assignées · {pilotage.enRoute} en route · {pilotage.livrees} livrées · {pilotage.partielles} partielles · {pilotage.echecs} en échec</strong></div>
+        <div className="ligne"><span>En attente d’acceptation du livreur</span><strong>{pilotage.enAttenteAcceptation.length}</strong></div>
+        <div className="ligne"><span>Échecs à replanifier</span><strong>{pilotage.echecsAReplanifier.length}</strong></div>
+        <div className="ligne"><span>Incidents (signalements livreur)</span><strong>{pilotage.incidents}</strong></div>
+        <div className="ligne"><span>Espèces attendues (livraisons en espèces)</span><strong>{fcfa(pilotage.especesAttendu)}</strong></div>
+        <div className="ligne"><span>Espèces encaissées</span><strong>{fcfa(pilotage.especesEncaisse)}</strong></div>
+        <div className="ligne"><span>Espèces remises à l’admin</span><strong>{fcfa(pilotage.especesRemis)}</strong></div>
+        <div className="ligne"><span>À rapprocher</span><strong>{fcfa(pilotage.especesARapprocher)}</strong></div>
+      </div>
 
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Regroupement par quartier</h3>
@@ -1123,7 +1160,7 @@ export function CommandesAdmin({ magasin }: { magasin: Magasin }) {
           Statut
           <select value={filtreStatut} onChange={(e) => setFiltreStatut(e.target.value as StatutCommande | '')}>
             <option value="">Tous les statuts</option>
-            {(['en_attente', 'confirmee', 'preparee', 'en_route', 'livree', 'refusee'] as StatutCommande[]).map((s) => (
+            {(['en_attente', 'confirmee', 'preparee', 'assignee', 'acceptee', 'en_route', 'livree', 'livree_partielle', 'echec_livraison', 'receptionnee', 'refusee'] as StatutCommande[]).map((s) => (
               <option key={s} value={s}>{statutCommandeLabel(s)}</option>
             ))}
           </select>
@@ -1201,9 +1238,108 @@ export function CommandesAdmin({ magasin }: { magasin: Magasin }) {
             <p className="etiquette">Motif du refus : {admin.etat.motifRefus[c.id]}</p>
           )}
           {c.statut === 'en_attente' && (
-            <button type="button" className="btn btn-primaire" disabled={!magasin.enLigne} onClick={() => validerUne(c.id)}>
+            <button type="button" className="btn btn-primaire" onClick={() => validerUne(c.id)}>
               Valider et préparer la livraison
             </button>
+          )}
+          {/* v0.9.0 (circuit livreur, D39) : préparation des colis, puis
+              assignation au livreur — règles d'assignation (disponible,
+              quartier, charge de la tournée) via livreursEligibles. */}
+          {c.statut === 'confirmee' && (
+            <button
+              type="button"
+              className="btn btn-secondaire"
+              onClick={() => {
+                const erreur = magasin.preparerCommande(c.id);
+                setMessage(erreur ?? `Commande ${c.id} préparée — colis prêts au stock central, à assigner à un livreur.`);
+              }}
+            >
+              Préparer la commande
+            </button>
+          )}
+          {(c.statut === 'confirmee' || c.statut === 'preparee') && (
+            <div style={{ marginTop: 8 }}>
+              <label htmlFor={`jour-${c.id}`}>Jour de la tournée</label>
+              <input
+                id={`jour-${c.id}`}
+                type="text"
+                value={jourAssignation}
+                onChange={(e) => setJourAssignation(e.target.value)}
+              />
+              <label htmlFor={`livreur-${c.id}`}>Assigner à un livreur (tournée {jourAssignation})</label>
+              <select
+                id={`livreur-${c.id}`}
+                value={livreurChoisi[c.id] ?? livreursEligibles(LIVREURS_INFO, c.quartier, chargeParLivreur(commandes)).find((l) => l.eligible)?.nom ?? ''}
+                onChange={(e) => setLivreurChoisi((anc) => ({ ...anc, [c.id]: e.target.value }))}
+              >
+                {livreursEligibles(LIVREURS_INFO, c.quartier, chargeParLivreur(commandes)).map((l) => (
+                  <option key={l.nom} value={l.nom} disabled={!l.eligible}>
+                    {l.nom} — {l.eligible ? l.raison : `non éligible : ${l.raison}`}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn btn-primaire"
+                onClick={() => {
+                  const livreur = livreurChoisi[c.id] ?? livreursEligibles(LIVREURS_INFO, c.quartier, chargeParLivreur(commandes)).find((l) => l.eligible)?.nom ?? '';
+                  const erreur = magasin.assignerCommande(c.id, livreur, jourAssignation);
+                  setMessage(erreur ?? `Commande ${c.id} assignée à ${livreur} — tournée ${jourAssignation}. Le livreur la reçoit dans sa file.`);
+                }}
+              >
+                Assigner au livreur
+              </button>
+            </div>
+          )}
+          {c.statut === 'assignee' && (
+            <button
+              type="button"
+              className="btn btn-secondaire"
+              onClick={() => {
+                const erreur = magasin.relancerCommande(c.id);
+                setMessage(erreur ?? `Relance envoyée au livreur pour la commande ${c.id} — message dans le fil de la livraison.`);
+              }}
+            >
+              Relancer le livreur (pas encore acceptée)
+            </button>
+          )}
+          {c.statut === 'echec_livraison' && (
+            <>
+              <p className="etiquette">Échec de livraison{c.motifEchec ? ` — ${c.motifEchec}` : ''} — à replanifier.</p>
+              <button
+                type="button"
+                className="btn btn-primaire"
+                onClick={() => {
+                  const erreur = magasin.replanifierCommande(c.id);
+                  setMessage(erreur ?? `Commande ${c.id} replanifiée — retour en validation, à assigner de nouveau.`);
+                }}
+              >
+                Replanifier la livraison
+              </button>
+            </>
+          )}
+          {(c.statut === 'assignee' || c.statut === 'acceptee' || c.statut === 'en_route' || c.statut === 'livree_partielle' || c.statut === 'echec_livraison') && (
+            <div style={{ marginTop: 8 }}>
+              <button
+                type="button"
+                className="btn btn-secondaire"
+                onClick={() => setFilOuvert(filOuvert === c.id ? null : c.id)}
+              >
+                {filOuvert === c.id ? 'Masquer les messages' : 'Messages avec le livreur et le boutiquier'}
+              </button>
+              {filOuvert === c.id && (
+                <div style={{ marginTop: 8 }}>
+                  <FilMessages
+                    messages={messagesPourCommande(magasin.etat.messagesLivraison, c.id)}
+                    commandeId={c.id}
+                    auteurRole="admin"
+                    auteurNom="Admin"
+                    onEnvoyer={(texte) => magasin.envoyerMessageLivraison(c.id, 'admin', 'Admin', texte)}
+                    enLigne={magasin.enLigne}
+                  />
+                </div>
+              )}
+            </div>
           )}
         </div>
       ))}
@@ -2050,7 +2186,7 @@ export function BoutiquesAdmin({
 }
 
 /* --- Finances admin (A11) : marge, recettes, rapprochement, J+90 --------- */
-export function FinancesAdmin({ magasin }: { magasin: Magasin }) {
+export function FinancesAdmin({ magasin, onNaviguer }: { magasin: Magasin; onNaviguer?: (onglet: string) => void }) {
   const admin = useAdmin();
   const commandes = fusionnerCommandes(magasin.etat.commandes, admin.etat);
   const [coutLabel, setCoutLabel] = useState('');
@@ -2061,7 +2197,7 @@ export function FinancesAdmin({ magasin }: { magasin: Magasin }) {
   const venteTot = livrees.reduce((s, c) => s + c.total, 0);
   const achatTot = livrees.reduce((s, c) => s + achatCommande(c), 0);
   const margeBrute = venteTot - achatTot;
-  const recettes = { especes: 0, orange_money: 0, moov_money: 0, wave: 0 };
+  const recettes = { especes: 0, orange_money: 0, moov_money: 0, wave: 0, carte_bancaire: 0 };
   livrees.forEach((c) => {
     recettes[c.paiement] = (recettes[c.paiement] ?? 0) + c.total;
   });
@@ -2134,6 +2270,12 @@ export function FinancesAdmin({ magasin }: { magasin: Magasin }) {
         <div className="ligne"><span>Orange Money</span><strong>{fcfa(recettes.orange_money)}</strong></div>
         <div className="ligne"><span>Moov Money</span><strong>{fcfa(recettes.moov_money)}</strong></div>
         <div className="ligne"><span>Wave</span><strong>{fcfa(recettes.wave)}</strong></div>
+        <div className="ligne"><span>Carte bancaire</span><strong>{fcfa(recettes.carte_bancaire)}</strong></div>
+        {onNaviguer && (
+          <button type="button" className="btn btn-secondaire espacement-haut" onClick={() => onNaviguer('paiements')}>
+            Voir les paiements &amp; le registre
+          </button>
+        )}
       </div>
 
       <div className="carte">
@@ -2392,6 +2534,20 @@ export function MenuAdmin({
         </button>
       </div>
       <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Promotions</h3>
+        <p className="etiquette">Remises en % ou en montant fixe, par produit et par période — appliquées dans le catalogue, le panier et la confirmation du boutiquier.</p>
+        <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('promotions')}>
+          Ouvrir les promotions ({admin.etat.promotions.filter((p) => p.actif).length} active(s))
+        </button>
+      </div>
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Paiements &amp; registre</h3>
+        <p className="etiquette">Moyens de paiement enregistrés (masqués), règlements reçus sur le compte entreprise, registre des transactions avec journal d’audit.</p>
+        <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('paiements')}>
+          Ouvrir les paiements
+        </button>
+      </div>
+      <div className="carte">
         <h3 style={{ marginTop: 0 }}>Fournisseurs &amp; litiges</h3>
         <p className="etiquette">Grossistes du pilote et registre des litiges (colis abîmé ou manquant) issus des réceptions.</p>
         <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('fournisseurs')}>
@@ -2424,6 +2580,375 @@ export function MenuAdmin({
           Revoir le guide
         </button>
       )}
+    </div>
+  );
+}
+
+/* --- Promotions (v0.9.0, A14) -------------------------------------------------
+   L'admin crée une promotion : un produit, une remise en % (1–90 %) ou en
+   montant fixe, une période de validité. Elle s'applique dans le catalogue,
+   le panier et la confirmation du boutiquier, et le serveur la recalcule
+   à la création de la commande (source de vérité).
+   Comme les prix (publier), la création est locale d'abord (la démo
+   fonctionne sans serveur) ; quand on est en ligne, la promotion part
+   aussi au serveur (POST /api/promotions, meilleur effort — un échec
+   serveur n'empêche pas la création locale, il est signalé). */
+export function PromotionsAdmin({ magasin }: { magasin: Magasin }) {
+  const admin = useAdmin();
+  const [produitId, setProduitId] = useState(PRODUITS[0]?.id ?? '');
+  const [type, setType] = useState<TypePromotion>('pourcentage');
+  const [valeur, setValeur] = useState('10');
+  const [debut, setDebut] = useState(jourISO());
+  const [fin, setFin] = useState('2026-12-12');
+  const [message, setMessage] = useState('');
+  const [erreur, setErreur] = useState('');
+
+  const produit = PRODUITS.find((p) => p.id === produitId) ?? null;
+  const promotions = admin.etat.promotions;
+
+  /** Contexte d'appel API : session si connectée, en-têtes dev sinon. */
+  function ctxApi() {
+    const session = magasin.etat.session;
+    return session ? { session } : { roleDev: magasin.etat.role ?? ('admin' as const) };
+  }
+
+  async function creerPromotion() {
+    const v = parseInt(valeur, 10);
+    const erreurValidation = validerPromotion({ produitId, type, valeur: v, debut, fin }, produit?.prixVente ?? 0);
+    if (erreurValidation) {
+      setErreur(erreurValidation);
+      setMessage('');
+      return;
+    }
+    const locale: Promotion = {
+      id: 'PR-' + Date.now().toString(36).toUpperCase(),
+      produitId,
+      type,
+      valeur: v,
+      debut,
+      fin,
+      actif: true,
+      creeLe: formaterDate(new Date()),
+      creePar: 'Admin central',
+    };
+    admin.mettreAJour({ promotions: [locale, ...promotions] });
+    setErreur('');
+    setMessage(`Promotion créée : ${produit?.nom} — ${libellePromotion(locale)} (du ${debut} au ${fin}).`);
+    // Meilleur effort serveur : la promotion locale reste valable si le
+    // serveur ne répond pas (démo sans serveur).
+    if (magasin.enLigne) {
+      try {
+        const creee = await appelApi<{ id: string; produitId: string; type: TypePromotion; valeur: number; debut: string; fin: string; actif: boolean; creeLe: string; creePar?: string | null }>('/promotions', {
+          methode: 'POST',
+          corps: { produitId, type, valeur: v, debut, fin },
+          ctx: ctxApi(),
+        });
+        const serveur: Promotion = {
+          id: creee.id,
+          produitId: creee.produitId,
+          type: creee.type,
+          valeur: creee.valeur,
+          debut: String(creee.debut).slice(0, 10),
+          fin: String(creee.fin).slice(0, 10),
+          actif: creee.actif,
+          creeLe: formaterDate(new Date(creee.creeLe)),
+          creePar: creee.creePar ?? 'Admin central',
+        };
+        admin.mettreAJour({
+          promotions: [serveur, ...admin.etat.promotions.filter((p) => p.id !== locale.id)],
+        });
+      } catch {
+        setMessage((m) => `${m} Enregistrée sur ce téléphone seulement — le serveur n’a pas répondu.`);
+      }
+    }
+  }
+
+  async function basculerPromotion(promo: Promotion) {
+    const suivante = { ...promo, actif: !promo.actif };
+    admin.mettreAJour({
+      promotions: promotions.map((p) => (p.id === promo.id ? suivante : p)),
+    });
+    if (magasin.enLigne) {
+      try {
+        await appelApi(`/promotions/${promo.id}`, {
+          methode: 'PATCH',
+          corps: { actif: suivante.actif },
+          ctx: ctxApi(),
+        });
+      } catch {
+        // La bascule locale reste ; le serveur sera réaligné au prochain tirage.
+      }
+    }
+  }
+
+  return (
+    <div className="page espace-admin">
+      <Synchro magasin={magasin} />
+      <h1>Promotions</h1>
+      <p className="etiquette">
+        Remises par produit, en % ou en montant fixe, sur une période. Elles s’appliquent dans le
+        catalogue, le panier et la confirmation du boutiquier — et restent visibles et traçables
+        sur chaque commande. Données EXEMPLE.
+      </p>
+      <RegleConfidentialite />
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Créer une promotion</h3>
+        <label htmlFor="promo-produit">Produit</label>
+        <select id="promo-produit" value={produitId} onChange={(e) => setProduitId(e.target.value)}>
+          {PRODUITS.map((p) => (
+            <option key={p.id} value={p.id}>{p.nom} — {fcfa(p.prixVente)}</option>
+          ))}
+        </select>
+        <div className="chips" role="tablist" aria-label="Type de remise">
+          {(
+            [
+              ['pourcentage', 'Remise en %'],
+              ['montant_fixe', 'Montant fixe (FCFA)'],
+            ] as const
+          ).map(([id, label]) => (
+            <button key={id} type="button" className={`chip ${type === id ? 'actif' : ''}`} onClick={() => setType(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <label htmlFor="promo-valeur">{type === 'pourcentage' ? 'Remise en % (1–90)' : 'Remise fixe en FCFA (au moins 100, inférieure au prix)'}</label>
+        <input
+          id="promo-valeur"
+          type="number"
+          inputMode="numeric"
+          value={valeur}
+          onChange={(e) => setValeur(e.target.value)}
+          placeholder={type === 'pourcentage' ? 'Ex. 10' : 'Ex. 500'}
+        />
+        <label htmlFor="promo-debut">Début (AAAA-MM-JJ)</label>
+        <input id="promo-debut" type="text" value={debut} onChange={(e) => setDebut(e.target.value)} placeholder="Ex. 2026-12-05" />
+        <label htmlFor="promo-fin">Fin (AAAA-MM-JJ)</label>
+        <input id="promo-fin" type="text" value={fin} onChange={(e) => setFin(e.target.value)} placeholder="Ex. 2026-12-12" />
+        {produit && (
+          <p className="etiquette">
+            Prix actuel : {fcfa(produit.prixVente)} → prix remisé :{' '}
+            {type === 'pourcentage'
+              ? fcfa(Math.round((produit.prixVente * (100 - (parseInt(valeur, 10) || 0))) / 100))
+              : fcfa(Math.max(0, produit.prixVente - (parseInt(valeur, 10) || 0)))}
+          </p>
+        )}
+        {erreur && (
+          <div className="bandeau-exemple" role="alert">{erreur}</div>
+        )}
+        {message && <div className="bandeau-info">{message}</div>}
+        <button type="button" className="btn btn-primaire" onClick={() => void creerPromotion()}>
+          Créer la promotion
+        </button>
+      </div>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Promotions ({promotions.length})</h3>
+        {promotions.length === 0 && <p>Aucune promotion pour le moment.</p>}
+        {promotions.map((p) => {
+          const prod = PRODUITS.find((x) => x.id === p.produitId);
+          return (
+            <div key={p.id} style={{ padding: '8px 0', borderBottom: '1px solid #d9d9d9' }}>
+              <div className="ligne">
+                <span><strong>{prod?.nom ?? p.produitId}</strong> — {libellePromotion(p)}</span>
+                <span className={`pastille ${p.actif ? 'pastille-ok' : 'pastille-ambre'}`}>{p.actif ? 'Active' : 'Désactivée'}</span>
+              </div>
+              <p className="etiquette">
+                Du {p.debut} au {p.fin} · Créée le {p.creeLe} par {p.creePar}
+              </p>
+              <button type="button" className="btn btn-secondaire btn-petit" onClick={() => void basculerPromotion(p)}>
+                {p.actif ? 'Désactiver' : 'Réactiver'}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* --- Paiements & registre (v0.9.0, A15) ---------------------------------------
+   Trois vues en un écran : (1) les moyens de paiement enregistrés par les
+   boutiquiers — AFFICHÉS MASQUÉS UNIQUEMENT, il n'existe aucun numéro
+   complet à voir ; (2) les règlements reçus sur le compte entreprise
+   (totaux par moyen et par boutique) ; (3) le registre des transactions
+   (référence, montant, statut, journal d'audit horodaté). Le bouton
+   « Actualiser (serveur) » rapatrie le registre serveur quand on est en
+   ligne (fusion par référence, sans doublon). */
+export function PaiementsAdmin({ magasin }: { magasin: Magasin }) {
+  const [detailReference, setDetailReference] = useState<string | null>(null);
+  const [message, setMessage] = useState('');
+  const [erreur, setErreur] = useState('');
+
+  const moyensParBoutique = magasin.etat.moyensEnregistres;
+  const registre = magasin.etat.registreTransactions;
+  const recus = registre.filter((t) => t.statut === 'PAYE' || t.statut === 'SIMULATION_PAYE');
+  const totalRecu = recus.reduce((s, t) => s + t.montant, 0);
+  const recusParMoyen: Record<string, number> = {};
+  recus.forEach((t) => {
+    recusParMoyen[t.moyen] = (recusParMoyen[t.moyen] ?? 0) + t.montant;
+  });
+  const recusParBoutique: Record<string, { nom: string; montant: number }> = {};
+  recus.forEach((t) => {
+    const cle = t.boutiqueId ?? 'sans-boutique';
+    const precedent = recusParBoutique[cle] ?? { nom: t.boutiqueNom ?? 'Caisse du livreur', montant: 0 };
+    recusParBoutique[cle] = { nom: precedent.nom, montant: precedent.montant + t.montant };
+  });
+
+  /** Moyen serveur -> moyen mobile (registre tiré du serveur). */
+  function moyenServeurVersMobile(moyen: string): TransactionRegistre['moyen'] {
+    switch (moyen) {
+      case 'ORANGE_MONEY':
+        return 'orange_money';
+      case 'MOOV_MONEY':
+        return 'moov_money';
+      case 'WAVE':
+        return 'wave';
+      case 'CARTE_BANCAIRE':
+        return 'carte_bancaire';
+      default:
+        return 'especes';
+    }
+  }
+
+  async function actualiserServeur() {
+    if (!magasin.enLigne) {
+      setErreur('Connexion internet requise pour actualiser depuis le serveur.');
+      setMessage('');
+      return;
+    }
+    try {
+      const session = magasin.etat.session;
+      const lignes = await appelApi<Record<string, unknown>[]>('/transactions', {
+        ctx: session ? { session } : { roleDev: magasin.etat.role ?? ('admin' as const) },
+      });
+      const serveur: TransactionRegistre[] = lignes.map((l) => {
+        let journal: { date: string; evenement: string }[] = [];
+        try {
+          const brut = l.journal;
+          journal = Array.isArray(brut) ? (brut as { date: string; evenement: string }[]) : JSON.parse(String(brut ?? '[]')) as { date: string; evenement: string }[];
+        } catch {
+          journal = [];
+        }
+        return {
+          id: String(l.reference ?? l.id ?? ''),
+          reference: String(l.reference ?? l.id ?? ''),
+          type: (l.type as TransactionRegistre['type']) ?? 'paiement_commande',
+          commandeId: (l.commandeId as string | undefined) ?? undefined,
+          boutiqueId: (l.boutiqueId as string | undefined) ?? undefined,
+          boutiqueNom: (l.boutiqueNom as string | undefined) ?? undefined,
+          moyen: moyenServeurVersMobile(String(l.moyen ?? 'ESPECES')),
+          montant: Number(l.montant ?? 0),
+          statut: (l.statut as TransactionRegistre['statut']) ?? 'EN_ATTENTE',
+          simulation: Boolean(l.simulation),
+          date: formaterDate(new Date(String(l.creeLe ?? l.date ?? ''))),
+          journal,
+        };
+      });
+      magasin.fusionnerTransactionsServeur(serveur);
+      setErreur('');
+      setMessage(`${serveur.length} transaction(s) rapatriée(s) du serveur — registre à jour.`);
+    } catch {
+      setErreur('Le serveur n’a pas répondu — le registre local reste affiché.');
+      setMessage('');
+    }
+  }
+
+  return (
+    <div className="page espace-admin">
+      <Synchro magasin={magasin} />
+      <h1>Paiements &amp; registre</h1>
+      <p className="etiquette">
+        Moyens de paiement enregistrés (masqués), règlements reçus sur le compte entreprise,
+        registre des transactions avec journal d’audit. Données EXEMPLE.
+      </p>
+      <RegleConfidentialite />
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Moyens de paiement enregistrés, par boutique</h3>
+        <p className="etiquette">
+          Seul l’affichage masqué est conservé (+223 ••• •• 01, •••• 1234) — aucun numéro
+          complet, aucun PIN, aucun CVV n’est stocké, il n’y a donc rien à « démasquer ».
+        </p>
+        {Object.keys(moyensParBoutique).length === 0 && <p>Aucun moyen enregistré pour le moment.</p>}
+        {Object.entries(moyensParBoutique).map(([boutiqueId, moyens]) => {
+          const boutique = magasin.boutiques.find((b) => b.id === boutiqueId);
+          const actifs = moyens.filter((m) => m.actif);
+          if (actifs.length === 0) return null;
+          return (
+            <div key={boutiqueId} style={{ padding: '8px 0', borderBottom: '1px solid #d9d9d9' }}>
+              <p style={{ margin: '0 0 6px' }}><strong>{boutique?.nom ?? boutiqueId}</strong></p>
+              {actifs.map((m) => (
+                <div className="ligne" key={m.id}>
+                  <span>{m.labelMasque}{m.reseau ? ` · ${m.reseau}` : ''}{m.titulaire ? ` · ${m.titulaire}` : ''}</span>
+                  <span className="etiquette">Enregistré le {m.creeLe}</span>
+                </div>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Règlements reçus sur le compte entreprise</h3>
+        <div className="ligne"><span>Total reçu (payé + simulation)</span><strong>{fcfa(totalRecu)}</strong></div>
+        {Object.entries(recusParMoyen).map(([moyen, montant]) => (
+          <div className="ligne" key={moyen}>
+            <span>{moyen === 'especes' ? 'Espèces' : moyen === 'orange_money' ? 'Orange Money' : moyen === 'moov_money' ? 'Moov Money' : moyen === 'wave' ? 'Wave' : 'Carte bancaire'}</span>
+            <strong>{fcfa(montant)}</strong>
+          </div>
+        ))}
+        <h3 style={{ marginTop: 16 }}>Par boutique</h3>
+        {Object.entries(recusParBoutique).map(([id, v]) => (
+          <div className="ligne" key={id}><span>{v.nom}</span><strong>{fcfa(v.montant)}</strong></div>
+        ))}
+        <p className="etiquette">
+          Les paiements en espèces « En attente » ne sont pas dans ce total : ils n’arrivent
+          sur le compte qu’une fois encaissés par le livreur et remis à l’admin.
+        </p>
+      </div>
+
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Registre des transactions ({registre.length})</h3>
+        <button type="button" className="btn btn-secondaire" disabled={!magasin.enLigne} onClick={() => void actualiserServeur()}>
+          Actualiser (serveur)
+        </button>
+        {erreur && (
+          <div className="bandeau-exemple espacement-haut" role="alert">{erreur}</div>
+        )}
+        {message && <div className="bandeau-info espacement-haut">{message}</div>}
+        {registre.length === 0 && <p>Aucune transaction pour le moment.</p>}
+        {registre.map((t) => (
+          <div key={t.reference} style={{ padding: '8px 0', borderBottom: '1px solid #d9d9d9' }}>
+            <div className="ligne">
+              <span><strong>{t.reference}</strong> · {libelleTypeTransaction(t.type)}</span>
+              <strong>{fcfa(t.montant)}</strong>
+            </div>
+            <p className="etiquette">
+              {t.boutiqueNom ?? 'Caisse du livreur'} · {t.moyen === 'especes' ? 'Espèces' : t.moyen === 'orange_money' ? 'Orange Money' : t.moyen === 'moov_money' ? 'Moov Money' : t.moyen === 'wave' ? 'Wave' : 'Carte bancaire'} · {libelleStatutTransaction(t.statut, t.simulation)}
+              {t.simulation ? ' · SIMULATION' : ''} · {t.date}
+            </p>
+            <button
+              type="button"
+              className="btn btn-secondaire btn-petit"
+              onClick={() => setDetailReference(detailReference === t.reference ? null : t.reference)}
+              aria-expanded={detailReference === t.reference}
+            >
+              {detailReference === t.reference ? 'Masquer le journal' : 'Voir le journal d’audit'}
+            </button>
+            {detailReference === t.reference && (
+              <ul className="liste-simple" style={{ marginTop: 8 }}>
+                {t.journal.map((e, i) => (
+                  <li key={i}>
+                    <div className="ligne"><span>{e.evenement}</span><span className="etiquette">{e.date}</span></div>
+                  </li>
+                ))}
+                {t.journal.length === 0 && <li>Aucun événement journalisé.</li>}
+              </ul>
+            )}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

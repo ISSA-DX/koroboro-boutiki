@@ -21,7 +21,7 @@ import {
 } from '../data/seed';
 import type { MotifMouvement, MoyenPaiement, Produit, TypeMouvement } from '../data/seed';
 import { estNouveauProduit } from '../data/admin';
-import { fcfa } from '../lib/format';
+import { fcfa, formaterDate } from '../lib/format';
 import type { useMagasin } from '../lib/store';
 import { BandeauExemple, BarreSynchro, Compteur, JaugeStock, PastilleStock } from '../components/ui';
 import type { NavigationBoutiquier } from './Boutiquier';
@@ -109,6 +109,13 @@ export function ConfirmationCommande({
           </div>
         )}
         <p style={{ fontSize: 20, fontWeight: 800 }}>{fcfa(commande.total)}</p>
+        {/* v0.9.0 : remise des promotions, visible et traçable. */}
+        {commande.remise !== undefined && commande.remise > 0 && (
+          <p style={{ fontSize: 16 }}>
+            Sous-total {fcfa(commande.sousTotal ?? commande.total + commande.remise)} · Remise
+            promotion −{fcfa(commande.remise)} · Total à payer {fcfa(commande.total)}
+          </p>
+        )}
         <p>
           Livraison : {REGLES.jourLivraison} · Paiement : {libellePaiement(commande.paiement)}
         </p>
@@ -117,7 +124,7 @@ export function ConfirmationCommande({
           l’avancement sur l’accueil, à l’étape 3.
         </p>
         <p className="etiquette" style={{ color: '#bbf7d0' }}>
-          {commande.lignes.map((l) => `${l.quantite} × ${l.nom}`).join(', ')}
+          {commande.lignes.map((l) => `${l.quantite} × ${l.nom}${l.prixAvantPromotion !== undefined ? ` (promo : ${fcfa(l.prixAvantPromotion)} → ${fcfa(l.prix)})` : ''}`).join(', ')}
         </p>
         <p className="etiquette" style={{ color: '#bbf7d0' }}>
           Prix figés de la liste du {commande.creeLe} (EXEMPLE — liste valable du 05 au 12 déc. 2026).
@@ -144,7 +151,7 @@ export function ConfirmationCommande({
           {commande.paiement !== 'especes' && (
             <div className="bandeau-simulation" style={{ marginTop: 16 }}>
               SIMULATION — pas un vrai paiement. Aucun argent ne bouge tant que l’intégration
-              Orange Money / Moov Money / Wave n’est pas branchée.
+              Orange Money / Moov Money / Wave / carte bancaire n’est pas branchée.
             </div>
           )}
           {enAttenteInternet ? (
@@ -161,7 +168,7 @@ export function ConfirmationCommande({
               commandeId={commande.id}
               montant={commande.total}
               moyenInitial={
-                ({ especes: 'ESPECES', orange_money: 'ORANGE_MONEY', moov_money: 'MOOV_MONEY', wave: 'WAVE' } as Record<
+                ({ especes: 'ESPECES', orange_money: 'ORANGE_MONEY', moov_money: 'MOOV_MONEY', wave: 'WAVE', carte_bancaire: 'CARTE_BANCAIRE' } as Record<
                   MoyenPaiement,
                   MoyenPaiementMobile
                 >)[commande.paiement]
@@ -938,6 +945,29 @@ export function FicheClient({
         ? `Dette de ${credit.client} soldée (${fcfa(montant)})`
         : `Remboursement de ${credit.client} : ${fcfa(montant)} — reste ${fcfa(reste)}`,
     );
+    // v0.9.0 : le remboursement entre dans le registre des transactions —
+    // SANS le nom du client (confidentialité APDP : le registre ne porte
+    // que la boutique et le montant ; le nom reste dans le journal du
+    // cahier, sur ce téléphone uniquement).
+    const referenceRmb = 'TRX-RMB-' + Date.now().toString(36).toUpperCase();
+    magasin.ajouterTransaction({
+      id: referenceRmb,
+      reference: referenceRmb,
+      type: 'remboursement_credit',
+      boutiqueId: magasin.etat.boutiqueId,
+      boutiqueNom: magasin.boutiques.find((b) => b.id === magasin.etat.boutiqueId)?.nom ?? 'Ma boutique',
+      moyen: 'especes',
+      montant,
+      statut: 'PAYE',
+      simulation: false,
+      date: formaterDate(new Date()),
+      journal: [
+        {
+          date: formaterDate(new Date()),
+          evenement: `Remboursement de crédit client : ${fcfa(montant)}${estSolde ? ' — dette soldée.' : '.'}`,
+        },
+      ],
+    });
     setRemboursement('');
     setDemandeSolde(false);
     setMessage(
