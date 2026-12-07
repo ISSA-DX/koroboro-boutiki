@@ -698,3 +698,390 @@ label.radio input { width: 20px; height: 20px; margin: 0; flex: 0 0 auto; }
 .remplissage-stock-ok { height: 100%; background: var(--vert-moyen); border-radius: 7px; transition: width 0.5s ease; }
 .remplissage-stock-ambre { height: 100%; background: var(--ambre); border-radius: 7px; transition: width 0.5s ease; }
 .remplissage-stock-rouge { height: 100%; background: var(--rouge); border-radius: 7px; transition: width 0.5s ease; }
+
+/* --- v0.7.0 : design v2 « Comptoir » — thème + coque app (PARTIE A) --------
+   Porté depuis le prototype v2 (`prototype-v2.html`, bloc <style>) :
+   DESIGN-SYSTEM.md §3 (palette), §5 (espacements), §12 (addendum v2),
+   ANALYSE-ET-PROPOSITION.md §8.
+   Tout est scopé sous `.espace-boutiquier` (racine App quand
+   role === 'boutiquier') : l'admin D30 et les autres rôles gardent la
+   police système et leurs styles. Aucune classe existante renommée.
+   Écarts prototype → app (voir D33) : la barre de statut simulée du
+   prototype (48 px en flux normal) n'existe pas ici — l'app s'appuie
+   sur l'inset natif (`env(safe-area-inset-top)`, `viewport-fit=cover`
+   déjà dans index.html) ; le fond Mali passe en `position: fixed`
+   (fenêtre, pas de cadre téléphone) ; les noms de classes du contrat
+   sont des classes autonomes (le prototype les avait souvent imbriquées
+   : `.tiroir .montant`, `.tuile.choisie`…) — les deux formes sont
+   stylées quand elles existent dans le prototype. ---------------------- */
+@font-face {
+  font-family: 'Plus Jakarta Sans';
+  src: url('/fonts/plus-jakarta-sans.woff2') format('woff2');
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+.espace-boutiquier {
+  --papier: #fbf8f1;
+  --or: #d97706;
+  --vert-doux: #f0fdf4;
+  --ombre: 0 1px 2px rgba(20, 83, 45, 0.06), 0 4px 14px rgba(20, 83, 45, 0.06);
+  --ombre-md: 0 4px 10px rgba(20, 83, 45, 0.10), 0 10px 24px rgba(20, 83, 45, 0.10);
+  --ombre-forte: 0 10px 28px rgba(20, 83, 45, 0.16);
+  --ombre-flottante: 0 12px 32px rgba(0, 0, 0, 0.30);
+  --r-lg: 26px;
+  --r-sm: 12px;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  background: var(--papier);
+  min-height: 100vh;
+}
+/* Le contenu passe au-dessus du fond Mali fixe ; les cartes restent
+   blanches et opaques (lisibilité, §8.2). */
+.espace-boutiquier .page, .espace-boutiquier .pied-app { position: relative; z-index: 1; }
+.espace-boutiquier .carte { border-color: #e7e2d6; border-radius: 22px; box-shadow: var(--ombre); }
+.espace-boutiquier .btn { border-radius: 18px; }
+/* Chiffres tabulaires sur montants et quantités (le total ne « danse »
+   plus quand il change). */
+.espace-boutiquier .montant, .espace-boutiquier .grand-chiffre,
+.espace-boutiquier .total, .espace-boutiquier .prix,
+.espace-boutiquier .valeur, .espace-boutiquier .produit-prix,
+.espace-boutiquier .tiroir-montant, .espace-boutiquier .compteur-valeur,
+.espace-boutiquier .code-case {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+/* --- Zone sûre (v2, bug corrigé — ANALYSE §8.1) ---------------------------
+   Pas de fausse barre de statut : on s'appuie sur l'inset natif du
+   téléphone. Sur un appareil sans encoche l'inset vaut 0 et le 10 px
+   de respiration reste. */
+.entete-app { padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
+/* En-tête cliquable (logo + nom → accueil du rôle). */
+.entete-accueil {
+  background: none; border: none; padding: 0; margin: 0;
+  color: inherit; font: inherit; text-align: left; cursor: pointer;
+  display: flex; align-items: center; gap: 8px;
+}
+.entete-accueil:active { opacity: 0.85; }
+.entete-accueil:focus-visible { outline: 3px solid var(--ambre); outline-offset: 2px; }
+
+/* --- Tiroir-caisse (ventes du jour) --------------------------------------- */
+.tiroir {
+  background: linear-gradient(160deg, #14532d, #1e6b3c);
+  color: #fff; border-radius: 22px; padding: 18px; margin-bottom: 12px;
+  box-shadow: var(--ombre-forte);
+}
+.tiroir .libelle { font-size: 12px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: #fbbf24; }
+.tiroir-montant, .tiroir .montant { font-size: 40px; font-weight: 800; line-height: 1.05; }
+.tiroir .sous { color: #bbf7d0; font-size: 13px; }
+
+/* --- Cartes « matin » (accueil : 3 choses à faire) ------------------------- */
+.carte-matin {
+  display: flex; gap: 12px; align-items: flex-start; text-align: left; width: 100%;
+  background: #fff; border: 1.5px solid #e7e2d6; border-radius: 22px;
+  padding: 14px; box-shadow: var(--ombre); margin-bottom: 10px;
+}
+.carte-matin:active { transform: scale(0.99); }
+.carte-matin-numero, .carte-matin .numero {
+  width: 34px; height: 34px; border-radius: 50%; background: var(--ambre);
+  color: #1c1917; font-weight: 800; font-size: 17px;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.carte-matin-numero.vert, .carte-matin .numero.vert { background: var(--vert-profond); color: #fff; }
+.carte-matin .titre { font-weight: 800; font-size: 16px; }
+.carte-matin .detail { font-size: 13.5px; color: var(--texte-secondaire); }
+.carte-matin .fleche { margin-left: auto; font-size: 20px; color: var(--vert-profond); font-weight: 800; flex-shrink: 0; }
+
+/* --- Jauge de stock : le sac qui se vide ----------------------------------- */
+.jauge { margin-top: 8px; }
+.jauge .piste { height: 14px; background: #eee9db; border-radius: 99px; overflow: hidden; }
+.jauge-remplissage, .jauge .remplissage { height: 100%; border-radius: 99px; transition: width 0.5s ease; }
+.jauge-ok, .remplissage-ok { background: linear-gradient(90deg, var(--vert-profond), #16a34a); }
+.jauge-ambre, .remplissage-ambre { background: var(--ambre); }
+.jauge-rouge, .remplissage-rouge { background: var(--rouge); }
+.jauge .legende { display: flex; justify-content: space-between; font-size: 12px; font-weight: 700; margin-top: 4px; }
+
+/* --- Tuiles produit (photo d'abord) ---------------------------------------- */
+.grille-tuiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.tuile {
+  background: #fff; border: 1.5px solid #e7e2d6; border-radius: 18px;
+  overflow: hidden; padding: 0; text-align: left; box-shadow: var(--ombre);
+  position: relative;
+}
+.tuile img { width: 100%; height: 104px; object-fit: cover; }
+.tuile .corps { padding: 10px 10px 12px; }
+.tuile .nom { font-weight: 800; font-size: 14px; line-height: 1.25; }
+.tuile .prix { font-size: 16px; font-weight: 800; color: var(--vert-profond); margin-top: 2px; }
+.tuile .stock-ligne { font-size: 12px; color: var(--texte-secondaire); margin-top: 2px; }
+.tuile-choisie, .tuile.choisie { border-color: var(--vert-profond); box-shadow: 0 0 0 3px rgba(20, 83, 45, 0.2); }
+.tuile::after {
+  content: ''; position: absolute; inset: 0; border-radius: 18px;
+  background: linear-gradient(180deg, transparent 62%, rgba(20, 83, 45, 0.05));
+  pointer-events: none;
+}
+.tuile .badge-coin { position: absolute; top: 8px; left: 8px; }
+
+/* --- Compteurs + / − géants ------------------------------------------------- */
+.compteur { display: flex; gap: 10px; align-items: center; }
+.compteur-btn, .compteur button {
+  width: 56px; height: 56px; min-height: 56px; border-radius: 16px;
+  border: 1.5px solid var(--bordure); background: #fff; font-size: 28px;
+  font-weight: 800; color: var(--vert-profond); flex-shrink: 0; box-shadow: var(--ombre);
+}
+.compteur-btn:active, .compteur button:active { transform: scale(0.93); background: var(--vert-clair); }
+.compteur-btn:disabled, .compteur button:disabled { opacity: 0.4; }
+.compteur-valeur, .compteur .valeur { font-size: 30px; font-weight: 800; min-width: 56px; text-align: center; }
+
+/* --- Actions rapides (style Wave / Orange Money) ---------------------------- */
+.actions-rapides { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+.action-rapide, .actions-rapides button {
+  border: 1.5px solid #e7e2d6; background: #fff; border-radius: 18px;
+  padding: 12px 4px 10px; display: flex; flex-direction: column;
+  align-items: center; gap: 6px; font-size: 12px; font-weight: 800;
+  color: var(--texte); box-shadow: var(--ombre);
+}
+.action-rapide .qa-icone, .actions-rapides .qa-icone {
+  width: 52px; height: 52px; border-radius: 50%; display: flex;
+  align-items: center; justify-content: center; background: var(--vert-doux);
+  color: var(--vert-profond); position: relative;
+}
+.action-rapide .qa-icone.ambre, .actions-rapides .qa-icone.ambre { background: var(--ambre-clair); color: #92400e; }
+.action-rapide .qa-badge, .actions-rapides .qa-badge {
+  position: absolute; top: -4px; right: -4px; background: var(--rouge); color: #fff;
+  font-size: 10px; font-weight: 800; border-radius: 99px; min-width: 19px; height: 19px;
+  display: flex; align-items: center; justify-content: center; padding: 0 4px;
+}
+
+/* --- Bottom sheet : voile + feuille + poignée ------------------------------- */
+.voile {
+  position: fixed; inset: 0; background: rgba(28, 25, 23, 0.45);
+  z-index: 80;
+}
+.feuille {
+  position: fixed; left: 0; right: 0; bottom: 0; background: #fff;
+  border-radius: 26px 26px 0 0;
+  padding: 8px 20px calc(20px + env(safe-area-inset-bottom, 0px));
+  z-index: 90; box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.28);
+  max-height: 78%; overflow-y: auto;
+  animation: feuille-montee 0.3s cubic-bezier(0.32, 0.72, 0.35, 1);
+}
+@keyframes feuille-montee { from { transform: translateY(105%); } to { transform: translateY(0); } }
+.feuille-poignee, .feuille .poignee {
+  width: 44px; height: 5px; border-radius: 99px; background: #d6d0c0; margin: 2px auto 12px;
+}
+
+/* --- États vides dessinés --------------------------------------------------- */
+.etat-vide { text-align: center; padding: 26px 14px; }
+.etat-vide .ev-icone {
+  width: 84px; height: 84px; border-radius: 50%; background: var(--vert-doux);
+  display: flex; align-items: center; justify-content: center; margin: 0 auto 12px;
+  color: var(--vert-profond);
+}
+.etat-vide h3 { margin: 0 0 4px; font-size: 17px; }
+.etat-vide p { margin: 0 0 14px; }
+
+/* --- Toast v2 (icône ✓, action, ombre flottante) ---------------------------- */
+.toast {
+  position: fixed; left: 16px; right: 16px; bottom: 96px;
+  background: #1c1917; color: #fff; border-radius: 16px;
+  padding: 13px 14px; font-weight: 700; font-size: 14px; line-height: 1.4;
+  z-index: 60; box-shadow: var(--ombre-flottante);
+  animation: apparition 0.25s ease; display: flex; gap: 10px; align-items: flex-start;
+}
+
+/* --- Pastille « Nouveau » (bordure pointillée or) --------------------------- */
+.pastille-nouveau {
+  background: var(--ambre); color: #1c1917;
+  border: 1px dashed var(--or, #d97706);
+}
+
+/* --- Bandeau « SIMULATION » (noir / or) -------------------------------------- */
+.bandeau-simulation {
+  background: #1c1917; color: #fbbf24; border-radius: 12px;
+  padding: 10px 12px; font-size: 13px; font-weight: 800; letter-spacing: 0.02em;
+  margin-bottom: 12px; text-align: center;
+}
+
+/* --- Code OTP : cases à auto-avance ------------------------------------------ */
+.code-cases, .code-chiffres { display: flex; gap: 10px; justify-content: center; margin: 18px 0; }
+.code-case, .code-chiffres input {
+  width: 58px; height: 64px; min-height: 64px; text-align: center;
+  font-size: 30px; font-weight: 800; margin: 0; padding: 0;
+}
+
+/* --- Cahier de crédit : carte client ----------------------------------------- */
+.carte-client {
+  display: flex; gap: 12px; align-items: center; background: #fff;
+  border: 1.5px solid #e7e2d6; border-radius: 22px; padding: 14px;
+  box-shadow: var(--ombre); margin-bottom: 10px; width: 100%; text-align: left;
+}
+.carte-client:active { transform: scale(0.99); }
+.avatar-client {
+  width: 48px; height: 48px; border-radius: 50%; background: var(--vert-profond);
+  color: #fff; display: flex; align-items: center; justify-content: center;
+  font-weight: 800; font-size: 17px; flex-shrink: 0;
+}
+.avatar-client.ambre { background: var(--ambre); color: #1c1917; }
+.carte-client .nom { font-weight: 800; font-size: 16px; }
+.carte-client .sous { font-size: 13px; color: var(--texte-secondaire); }
+
+/* --- Panier collant (nouveau — pas dans le prototype : le prototype montre
+   le récapitulatif du panier en carte verte en bas de l'écran panier) --------- */
+.panier-collant {
+  position: sticky; bottom: 84px; z-index: 5;
+  background: linear-gradient(160deg, #14532d, #1e6b3c); color: #fff;
+  border-radius: 22px; padding: 14px 16px; margin-top: 12px;
+  box-shadow: var(--ombre-forte);
+}
+.panier-collant .total { color: #fff; }
+.panier-collant small { color: #bbf7d0; }
+
+/* --- Progression (nouveau — pas dans le prototype : le prototype utilise
+   `.barre-progres` + `<i>` ; les deux formes sont stylées) -------------------- */
+.progression { margin: 8px 0; }
+.barre-progression, .barre-progres {
+  height: 8px; background: #eee9db; border-radius: 99px; overflow: hidden; margin: 8px 0;
+}
+.barre-progression > *, .barre-progres i {
+  display: block; height: 100%; background: var(--vert-profond); border-radius: 99px;
+}
+
+/* --- Mode « Gros caractères » (Ma boutique ; corps 18 px, titres 29 px,
+   boutons 19 px — DESIGN-SYSTEM §4) ------------------------------------------ */
+html.gros-caracteres, .gros-caracteres { font-size: 18px; }
+html.gros-caracteres h1, .gros-caracteres h1 { font-size: 29px; }
+html.gros-caracteres .btn, .gros-caracteres .btn { font-size: 19px; }
+
+/* --- Fond Mali — la signature (ANALYSE §8.2, DESIGN-SYSTEM §12.3) -----------
+   Adapté au web app : `position: fixed` sur la fenêtre (le prototype
+   l'avait en `absolute` dans le cadre téléphone 390×824). Trois couches
+   SVG embarquées (data-URI, opacité ~7 %), dérive lente 70–95 s dans des
+   directions différentes, 2 médaillons (rotation 140 s / 170 s), lueur
+   chaude ambre/indigo, parallaxe au scroll (transform uniquement, pilotée
+   depuis App.tsx) et onde dorée au tap (`.onde`, 0,7 s). Les cartes
+   restent blanches et opaques ; `prefers-reduced-motion` coupe tout
+   (règle globale en tête de fichier + bloc ci-dessous). */
+.fond-mali { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.fm-couche { position: absolute; inset: -200px; will-change: transform; }
+.fm-motif { position: absolute; inset: 0; background-repeat: repeat; opacity: 0.07; transition: opacity 0.5s ease; }
+.fm-bogolan {
+  background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 56 56'><g fill='none' stroke='%2314532d' stroke-width='1.6'><rect x='14' y='14' width='28' height='28' transform='rotate(45 28 28)'/><rect x='20' y='20' width='16' height='16' transform='rotate(45 28 28)'/><circle cx='28' cy='28' r='2.5' fill='%2314532d' stroke='none'/><path d='M0 28h10M46 28h10M28 0v10M28 46v10'/></g></svg>");
+  background-size: 56px 56px; animation: derive-b 70s linear infinite alternate;
+}
+.fm-indigo {
+  background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='72' height='72' viewBox='0 0 72 72'><g fill='none' stroke='%231e3a5f' stroke-width='1.5'><path d='M0 18q18-12 36 0t36 0'/><path d='M0 54q18-12 36 0t36 0'/><circle cx='18' cy='36' r='2' fill='%231e3a5f' stroke='none'/><circle cx='54' cy='36' r='2' fill='%231e3a5f' stroke='none'/><circle cx='36' cy='10' r='1.6' fill='%23d97706' stroke='none'/><circle cx='36' cy='62' r='1.6' fill='%23d97706' stroke='none'/></g></svg>");
+  background-size: 72px 72px; animation: derive-i 95s linear infinite alternate-reverse;
+}
+.fm-dogon {
+  background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 48 48'><g fill='none' stroke='%23b45309' stroke-width='1.8'><path d='M0 12l12-8 12 8 12-8 12 8'/><path d='M0 36l12-8 12 8 12-8 12 8'/><circle cx='24' cy='24' r='2.2' fill='%23b45309' stroke='none'/></g></svg>");
+  background-size: 48px 48px; animation: derive-d 80s linear infinite alternate;
+}
+@keyframes derive-b { from { background-position: 0 0; } to { background-position: 56px 112px; } }
+@keyframes derive-i { from { background-position: 0 0; } to { background-position: -72px 72px; } }
+@keyframes derive-d { from { background-position: 0 0; } to { background-position: 48px -96px; } }
+.fond-mali.respire .fm-motif, .fond-mali.illumine .fm-motif { opacity: 0.14; }
+.medaillon, .fm-medaillon {
+  position: absolute; width: 230px; height: 230px; background-repeat: no-repeat;
+  background-size: contain; opacity: 0.08;
+  background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220' viewBox='0 0 220 220'><g fill='none' stroke='%2314532d' stroke-width='2'><circle cx='110' cy='110' r='104'/><circle cx='110' cy='110' r='84' stroke-dasharray='4 6'/><rect x='60' y='60' width='100' height='100' transform='rotate(45 110 110)'/><rect x='78' y='78' width='64' height='64' transform='rotate(45 110 110)'/><circle cx='110' cy='110' r='10' fill='%23d97706' stroke='none'/></g><g fill='%23d97706'><circle cx='110' cy='14' r='4'/><circle cx='110' cy='206' r='4'/><circle cx='14' cy='110' r='4'/><circle cx='206' cy='110' r='4'/></g></svg>");
+  animation: tourne-med 140s linear infinite;
+}
+.medaillon-1, .fm-med-1 { top: -70px; right: -70px; }
+.medaillon-2, .fm-med-2 { bottom: -80px; left: -80px; animation-direction: reverse; animation-duration: 170s; }
+@keyframes tourne-med { from { transform: rotate(0); } to { transform: rotate(360deg); } }
+.lueur, .fm-lueur {
+  position: absolute; inset: 0;
+  background: radial-gradient(120% 60% at 20% 0%, rgba(245, 158, 11, 0.10), transparent 55%),
+    radial-gradient(120% 60% at 85% 100%, rgba(30, 58, 95, 0.10), transparent 55%);
+  animation: lueur 26s ease-in-out infinite alternate;
+}
+@keyframes lueur { from { opacity: 0.6; } to { opacity: 1; } }
+/* Frise bogolan de l'en-tête : défile en douceur (26 s). */
+.frise-bogolan {
+  height: 10px;
+  background:
+    linear-gradient(45deg, transparent 46%, rgba(245, 158, 11, 0.85) 46% 54%, transparent 54%),
+    linear-gradient(-45deg, transparent 46%, rgba(245, 158, 11, 0.85) 46% 54%, transparent 54%);
+  background-size: 16px 16px; background-position: center; opacity: 0.9;
+  animation: frise-defile 26s linear infinite;
+}
+@keyframes frise-defile { to { background-position-x: 160px; } }
+/* Ondes d'illumination au toucher (0,7 s). */
+.ondes { position: fixed; inset: 0; z-index: 40; pointer-events: none; overflow: hidden; }
+.onde {
+  position: absolute; width: 130px; height: 130px; margin: -65px 0 0 -65px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(245, 158, 11, 0.5), rgba(245, 158, 11, 0.12) 55%, rgba(245, 158, 11, 0) 72%);
+  animation: onde 0.7s ease-out forwards; pointer-events: none;
+}
+@keyframes onde { from { transform: scale(0.25); opacity: 0.95; } to { transform: scale(1.5); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .fond-mali, .fond-mali *, .ondes, .onde, .frise-bogolan { animation: none !important; }
+  .onde { display: none; }
+}
+
+/* --- Tableau de bord admin — vue réseau (D34, 0.8.0) ------------------------ */
+/* Refonte du tableau de bord façon SerQ, identité D30 conservée (bandeau
+   vert + « ESPACE ADMIN » doré, frise bogolan, papier chaud, liseré or).
+   - KPI façon SerQ : pastille icône, valeur 26 px, liseré coloré par ton
+     (vert / or / rouge / bleu) ; le ton rouge signale une alerte, pas une
+     erreur — le texte reste lisible.
+   - Filtre par quartier : puces existantes (.puces/.puce), marge sous le
+     titre ; tout le tableau de bord suit le filtre.
+   - Vue réseau : donut par type de produit (même patron SVG que l'anneau
+     « Santé du stock »), barre empilée des commandes par statut, lignes
+     de classement avec pastille de rang.
+   - Cartes de pilotage : tournée du jour, crédit clients, équipe terrain.
+   - Bouton d'action central admin dans la barre de navigation basse :
+     cercle or surélevé, façon « Quick Book » de la référence SerQ. */
+.espace-admin .admin-kpi { position: relative; padding-top: 14px; }
+.espace-admin .admin-kpi.ton-vert { border-top-color: var(--vert-moyen); }
+.espace-admin .admin-kpi.ton-or { border-top-color: var(--ambre); }
+.espace-admin .admin-kpi.ton-rouge { border-top-color: var(--rouge); }
+.espace-admin .admin-kpi.ton-bleu { border-top-color: #2563eb; }
+.admin-kpi-icone {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 40px; height: 40px; border-radius: 12px; margin-bottom: 8px;
+  background: var(--vert-clair); color: var(--vert-profond);
+  font-size: 22px; font-weight: 800;
+}
+.admin-kpi.ton-or .admin-kpi-icone { background: #fef3c7; color: #92400e; }
+.admin-kpi.ton-rouge .admin-kpi-icone { background: #fee2e2; color: #b91c1c; }
+.admin-kpi.ton-bleu .admin-kpi-icone { background: #dbeafe; color: #1d4ed8; }
+.espace-admin .admin-kpi .admin-kpi-valeur { font-size: 26px; }
+.filtres-quartier { margin: 4px 0 12px; padding-top: 0; }
+/* Barre empilée des commandes par statut : un seul ruban, segments colorés. */
+.barre-statuts {
+  display: flex; height: 16px; border-radius: 8px; overflow: hidden;
+  background: #e5e7eb; margin: 12px 0;
+}
+.segment-statut { height: 100%; min-width: 0; }
+/* Classement des boutiques : pastille de rang + nom + valeur + mini-barre. */
+.top-boutique-ligne {
+  display: grid; grid-template-columns: 30px 1fr auto; gap: 4px 10px;
+  align-items: center; padding: 10px 0; border-bottom: 1px solid #f0eee8;
+}
+.top-boutique-ligne:last-child { border-bottom: none; }
+.top-boutique-ligne .rang {
+  width: 28px; height: 28px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-weight: 800; font-size: 14px;
+}
+.top-boutique-nom { display: flex; flex-direction: column; min-width: 0; }
+.top-boutique-ligne .barre-vente { grid-column: 1 / -1; }
+/* Cartes de pilotage : 2 colonnes sur écran large, 1 colonne sur mobile. */
+.cartes-pilotage { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+@media (max-width: 560px) {
+  .cartes-pilotage { grid-template-columns: 1fr; }
+}
+/* Bouton d'action central de la navigation admin (SerQ « Quick Book »). */
+.nav-basse .action-centrale {
+  flex: 0 0 56px; min-width: 56px; min-height: 56px; max-height: 56px;
+  margin-top: -22px; padding: 0; border-radius: 50%;
+  background: var(--ambre); color: #fff;
+  box-shadow: 0 6px 16px rgba(217, 119, 6, 0.45);
+  align-self: flex-start;
+}
+.nav-basse .action-centrale .icone { font-size: 30px; line-height: 1; }
+.nav-basse .action-centrale:active { transform: scale(0.94); }
