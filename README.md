@@ -10,8 +10,52 @@ espèces ou en mobile money).
 Voir `DECISIONS.md` pour les décisions du projet (dont le contournement de la
 règle J+90 décidé par Issa le 2026-12-05, et D16 phase finale).
 
-Version : **0.8.0** (mobile `package.json`, `android/app/build.gradle`
-`versionName "0.8.0"`, `versionCode 11`, `applicationId com.koroboro.boutiki`).
+Version : **0.9.0** (mobile `package.json`, `android/app/build.gradle`
+`versionName "0.9.0"`, `versionCode 12`, `applicationId com.koroboro.boutiki`).
+
+## Nouveautés 0.9.0 (2026-12-08, cinq chantiers — demande d'Issa, en staging)
+
+### Paiements + promotions (D35)
+
+- **Promotions** : l'admin crée une promotion (produit, remise en % de 1 à 90 ou montant fixe ≥ 100 FCFA et inférieur au prix, période de validité) depuis « Promotions » ; elle s'applique dans le catalogue (prix barré + badge « Promo −10 % »), le panier (sous-total, remises, total à payer) et la confirmation ; le serveur recalcule les prix remisés à la création de la commande (source de vérité) et stocke sous-total, remise et promotions appliquées ; le minimum de commande (20 000 FCFA, EXEMPLE) s'applique au total remisé. La plus grosse remise gagne si plusieurs promotions se chevauchent ; un produit n'est jamais gratuit (remise fixe < prix).
+- **Moyens de paiement enregistrés (boutiquier)** : nouvel écran « Mes moyens de paiement » — Orange Money, Moov Money, Wave (numéro malien à 8 chiffres) et carte bancaire (numéro vérifié par Luhn, réseau détecté Visa/Mastercard, expiration MM/AA, **jamais de CVV ni de code PIN demandé**). Seul l'affichage masqué est conservé (`+223 ••• •• 01`, carte `•••• 1234`) ; le numéro complet n'entre jamais dans l'app, la base ni la file de synchro (le serveur refuse toute donnée brute avec 422). Écran de paiement : le moyen enregistré apparaît sous le moyen correspondant.
+- **Vue admin « Paiements & registre »** : moyens enregistrés par boutique (masqués), vue de règlement (totaux reçus par moyen et par boutique), registre des transactions — référence, type, boutique, moyen, montant, statut, horodatage et journal d'audit extensible. Toutes les opérations d'argent y laissent une trace : paiement de commande (`TRX-<commandeId>`), encaissement à la livraison (`TRX-LIV-…`), remise d'espèces (`TRX-RC-…`), remboursement de crédit (`TRX-RMB-…`).
+- **Carte bancaire, 5ᵉ moyen de paiement** : ajoutée partout (commande, paiement, livraison, finances admin) derrière l'adaptateur de simulation, étiquetée SIMULATION comme les autres moyens.
+- **Confidentialité (APDP)** : le registre ne porte jamais de nom de client — le cahier de crédit reste 100 % privé (boutique + montant seulement).
+- **Fournisseur simulé** : tant qu'Issa n'a pas fourni les comptes marchands et les clés, tous les paiements restent simulés et étiquetés SIMULATION. Recommandation (recherche vérifiée, `PAIEMENTS-ARCHITECTURE.md`) : **CinetPay en premier** (Orange + Moov + carte en une intégration), puis Wave direct (ou Kori), puis Orange direct, Moov direct en dernier (pas de portail développeur public).
+
+### Page détail produit (D36)
+
+- **Correctif « Voir le détail »** : dans « Mon inventaire », le bouton ne semblait rien ouvrir — le panneau de détail était rendu en ligne tout en bas de la liste, invisible sans défiler. Il ouvre désormais une vraie page plein écran (bouton « ← Retour à l'inventaire »), avec : stock actuel (quantité, jauge, jours restants, quantité suggérée, péremption, seuils), ventes (aujourd'hui, 14 jours, quantité restante), achat (dernières commandes : n°, date, quantité, prix unitaire, total, grossiste, statut, paiement), livraison (trace : livreur + statut + date par commande, réceptions).
+- **Graphique « Ventes par semaine »** : 8 semaines en barres verticales (CSS seul, même langage que les graphiques admin), semaine en cours en or, semaine la plus forte et tendance (en hausse / en baisse / stable). Répartition EXEMPLE estimée à partir des ventes 14 jours (étiquetée comme telle) : les 2 dernières semaines totalisent exactement les ventes 14 jours.
+- **Tous les produits, y compris les nouveaux** : rien n'est codé en dur par produit — tout est calculé à partir des données du magasin. Un produit ajouté par l'admin a sa page détail fonctionnelle dès sa création (état vide propre : aucune vente, graphique à 0, stock = stock de départ alloué ou 0), puis les chiffres se remplissent avec les ventes et réceptions.
+
+### Sécurité (D37)
+
+- **Code 1234 interdit en production** et codes hachés en scrypt (sel aléatoire par compte, migration transparente des anciens hachés) ; secret de session de 32 caractères au moins en production.
+- **Limitation de débit** : 10 tentatives / 15 min sur l'authentification (le code n'a que 4 chiffres), 600 appels / 15 min sur l'API ; en-têtes de sécurité, CORS à liste blanche, corps JSON limité.
+- **Cloisonnement renforcé** : le livreur ne voit que ses propres tournées (commandes, tournées, paiements) ; l'animateur sans quartier ne voit rien ; le paramètre `boutiqueId` ne lève plus le filtre quartier des diagnostics ; la synchro refuse les mauvais rôles (livraison, visite, signalement) ; le retour idempotent d'une commande vérifie la boutique.
+- **Validation et bornes** : quantités, montants et longueurs de textes plafonnés sur commandes, stock, crédit, diagnostics et signalements ; catalogue et prix exigent désormais une session.
+- **Démo locale verrouillée** : quand un serveur est configuré, le repli hors ligne (code 1234) est interdit et le code n'est plus affiché ; sauvegarde Android désactivée (`allowBackup=false`), trafic clair interdit, CSP dans la WebView.
+
+### Circuit livreur (D39)
+
+- **Circuit complet Boutiquier → Admin → Livreur** : statut de commande partagé (envoyée → validée → préparée → assignée → acceptée → en livraison → livrée / livrée (partielle) / échec → confirmée), mêmes libellés partout ; validation admin, préparation, assignation au livreur (règles : disponible, quartier, charge de la tournée), file de réception livreur (accepter / refuser avec motif), retrait au stock central, livraison totale ou partielle, échec structuré avec replanification, confirmation boutiquier, règlement et rapprochement des espèces.
+- **Pilotage admin des livraisons du jour** : en cours, en attente d'acceptation, échecs à replanifier, incidents, espèces attendues / encaissées / remises / à rapprocher ; relance du livreur depuis une commande assignée.
+- **Carte GPS du Mali** : Leaflet + OpenStreetMap (sans clé API), centrée sur Bamako, arrêts de la tournée, position du livreur, itinéraire tracé + heure estimée d'arrivée ; adresse cliquable → itinéraire dans l'app + navigation externe ; repli hors ligne (quartier + repère + téléphone + Appeler).
+- **Messagerie par livraison** : fil livreur ↔ admin ↔ boutiquier de la commande, horodaté, dans la file offline (envoi dès le retour du réseau, sans doublon).
+- **Interface livreur façon Uber Eats (flux et clarté seulement)** : une commande = une grande carte (boutique, quartier + repère + téléphone, articles, montant à encaisser, statut, une seule action principale) ; trajet en deux jambes (retrait au stock central → livraison boutique) ; gains du jour. Tout adapté au Mali : français, FCFA, Orange Money / Moov / Wave / espèces, adresses quartier + repère + téléphone.
+
+### Préparation iOS (D38)
+
+- **Projet iOS vérifié et corrigé** : bundle id `com.koroboro.boutiki`, versions corrigées 1.0/1 → **0.9.0 / build 12** (elles n'avaient jamais été mises à jour), région `fr` dans `Info.plist`, aucune permission demandée (ni caméra, ni micro, ni localisation).
+- **Icônes iOS** : les 11 PNG AppIcon étaient en RGBA — Apple refuse une icône 1024 avec canal alpha. Aplaties en RGB, pixels strictement identiques ; badge KB officiel complet, rien de coupé (vérifié visuellement).
+- **Schéma Xcode partagé** : `App.xcscheme` créé (il n'en existait aucun — `xcodebuild -scheme App` échouait).
+- **Workflow CI iOS** : `.github/workflows/ios.yml` (runner macOS, build simulateur non signé, aucun secret) — détecte les erreurs de compilation iOS ; ne produit pas d'IPA. Non déclenché (pas de push GitHub dans ce chantier).
+- **Limite honnête** : pas de Mac/Xcode sur la machine Linux — le build iOS réel n'a pas pu être vérifié localement ; la CI macOS le vérifiera au premier déclenchement. Détail et checklist TestFlight : `IOS-README.md`.
+
+- **Tests (fusion 0.9.0, vérifiés 2026-12-08)** : mobile 178/178 (124 de base + 21 paiements + 5 détail + 4 sécurité + 24 circuit livreur), serveur 73/73 (44 + 8 + 13 + 8), build web 0 erreur, `tsc` serveur propre. Détail par chantier : `DECISIONS.md` D35, D36, D37, D38, D39 et `VERIFICATION-090-MERGE.md`.
+- **APK** : non publié — la mise en ligne attend la revue d'Issa (et la vérification du travail de Claude sur le repo).
 
 ## Nouveautés 0.8.0 (2026-12-08, plateforme Admin : tableau de bord réseau — demande d'Issa, en staging)
 
@@ -609,9 +653,14 @@ Issa, jamais commité).
 ## iOS
 
 Projet `ios/` complet et synchronisé (`npx cap sync`) : icônes AppIcon
-(15 tailles, 20 → 1024), splash (3 PNG 2732×2732 + LaunchScreen),
-build web copié dans `ios/App/App/public/`. **Un IPA ne peut pas être
-compilé sur Linux — macOS + Xcode requis.** Sur Mac :
+(20 → 1024, badge KB complet, sans canal alpha), splash (3 PNG
+2732×2732 + LaunchScreen), build web copié dans
+`ios/App/App/public/`, schéma Xcode `App` partagé, version **0.9.0 /
+build 12**, aucune permission demandée. Workflow CI
+`.github/workflows/ios.yml` (runner macOS, build simulateur non signé,
+aucun secret). **Un IPA ne peut pas être compilé sur Linux — macOS +
+Xcode requis.** Détail et checklist TestFlight : `IOS-README.md`. Sur
+Mac :
 
 ```bash
 cd apps/mobile

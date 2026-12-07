@@ -1105,3 +1105,155 @@ informations (vrais noms, produits, prix) seront collectées plus tard.
   web 0 erreur.
 - **Version** : 0.8.0, versionCode 11. Tag de release prévu : `v0.8.0-android`
   (après revue d'Issa).
+
+## D35 — Paiements + promotions (2026-12-08, demande d'Issa)
+
+Demande d'Issa (2026-12-08) : intégrer les moyens de paiement sur chaque
+opération qui en demande ; donner au boutiquier l'option d'enregistrer sa
+carte bancaire et ses comptes Orange Money, Mobicash, Wave ; l'admin doit
+avoir un accès sécurisé à ces informations enregistrées (masquées) et
+recevoir les paiements de commandes sur le compte de l'entreprise ;
+enregistrer toutes les transactions en détail et de façon sécurisée ;
+promotions sur les produits, choisies par l'admin et visibles dans les
+listes de commande. Architecture complète : `PAIEMENTS-ARCHITECTURE.md`.
+
+- **Promotions (moteur)** : l'admin crée une promotion (produit, remise
+  en % de 1 à 90 ou montant fixe ≥ 100 FCFA et inférieur au prix, période
+  de validité) ; elle s'applique au catalogue, au panier et à la
+  confirmation. Le serveur recalcule les prix remisés à la création de la
+  commande (source de vérité) et stocke sous-total, remise et promotions
+  appliquées ; le minimum de commande (20 000 FCFA, EXEMPLE) s'applique
+  au total remisé. La plus grosse remise gagne en cas de chevauchement ;
+  un produit n'est jamais gratuit (remise fixe < prix, prix final ≥ 1).
+- **Moyens de paiement enregistrés** : le boutiquier enregistre Orange
+  Money, Moov Money, Wave (numéro malien à 8 chiffres) et carte bancaire
+  (Luhn, réseau Visa/Mastercard détecté, expiration MM/AA ; **jamais de
+  CVV ni de code PIN demandé**). Seul l'affichage masqué est conservé
+  (`+223 ••• •• 01`, carte `•••• 1234`) : le numéro complet n'entre
+  jamais dans l'app, la base ni la file de synchro ; le serveur refuse
+  toute donnée brute (numéro, PIN, CVV) avec 422, et le schéma ne
+  possède aucune colonne pour la stocker. La tokenisation carte reste
+  côté prestataire de paiement, en production seulement.
+- **Vue admin « Paiements & registre »** : moyens enregistrés par
+  boutique (masqués), vue de règlement (totaux reçus par moyen et par
+  boutique), registre des transactions (référence, type, boutique,
+  moyen, montant, statut, horodatage, journal d'audit). Références :
+  `TRX-<commandeId>` (paiement de commande), `TRX-LIV-<commandeId>`
+  (encaissement à la livraison), `TRX-RC-<id>` (remise d'espèces),
+  `TRX-RMB-<id>` (remboursement de crédit). Le journal s'enrichit à
+  chaque étape (création puis initiation du paiement) sans doublon.
+- **Carte bancaire, 5ᵉ moyen** : ajoutée partout (commande, paiement,
+  livraison, finances admin) derrière l'adaptateur de simulation,
+  étiquetée SIMULATION comme les autres moyens.
+- **Confidentialité (APDP)** : le registre ne porte jamais de nom de
+  client — le cahier de crédit reste 100 % privé (boutique + montant
+  seulement) ; le remboursement de crédit est tracé sans nom.
+- **Promotions admin local-first (écart délibéré, à valider par Issa)** :
+  contrairement à la règle stricte « admin en ligne seulement » appliquée
+  aux coûts, la création d'une promotion est d'abord locale (la démo
+  fonctionne sans serveur) puis poussée au serveur au mieux (best-effort
+  POST/PATCH, avec une note si le serveur ne répond pas). Le serveur
+  reste la source de vérité au moment de la commande.
+- **Recommandation fournisseurs (recherche vérifiée, voir
+  `PAIEMENTS-ARCHITECTURE.md`)** : **CinetPay en premier** (Orange +
+  Moov + carte en une seule intégration), puis Wave direct (ou Kori si
+  ses frais sont compétitifs), puis Orange direct, Moov direct en
+  dernier (aucun portail développeur public trouvé). Aucune clé réelle
+  n'est inventée : les appels réels restent derrière le fournisseur
+  « simulé » étiqueté SIMULATION tant qu'Issa n'a pas fourni les comptes
+  marchands et les clés.
+- **Tests** : mobile 145/145 (124 + 21 nouveaux : moteur de promotions,
+  masquage/Luhn, enregistrement masqué, registre, écrans admin),
+  serveur 52/52 (44 + 8 nouveaux : promotions CRUD + validation,
+  moyens masqués + 422, carte SIMULATION, registre, pull promotions),
+  build web 0 erreur.
+- **Version** : 0.9.0, versionCode 12. Tag de release prévu :
+  `v0.9.0-android` (après revue d'Issa).
+
+## D36 — Page détail produit boutiquier (0.9.0, 2026-12-08, bug signalé par Issa + graphique hebdo)
+
+- **Bug** : dans « Mon inventaire », « Voir le détail » ne semblait rien ouvrir. Cause : le bouton mettait à jour un état local et `<DetailInventaire>` était rendu EN LIGNE à la fin de la liste des produits — sur téléphone le panneau apparaissait tout en bas, invisible sans faire défiler toute la liste. Capture d'Issa : cartes Thé Achoura, Huile Dinor 20 L, Lait Nido 2,5 kg.
+- **Correction** : « Voir le détail » (carte ou bouton) ouvre une VRAIE PAGE plein écran (`detail-produit`, même patron que les vues de détail B09/B14/B16/B20–B26, bouton « ← Retour à l'inventaire ») ; le panneau en ligne est supprimé.
+- **Contenu de la page** : stock actuel (quantité, jauge, jours restants, quantité suggérée, péremption, seuils) ; ventes (aujourd'hui, 14 jours, quantité restante) ; achat (dernières commandes du produit : n°, date, quantité, prix unitaire, total, grossiste, statut, paiement) ; livraison (trace : commande → livreur + statut + date, réceptions avec date) ; graphique « Ventes par semaine » (8 semaines, barres verticales CSS seules, même langage que les graphiques admin, semaine en cours en or, semaine la plus forte, tendance hausse/baisse/stable).
+- **Graphique hebdo — honnêteté des données** : les données EXEMPLE ne contiennent pas de relevés hebdomadaires bruts. La répartition est une ESTIMATION déterministe calculée à partir des ventes 14 jours (`ventesHebdoPour`, data/admin.ts), étiquetée comme telle à l'écran ; les 2 dernières semaines totalisent exactement les ventes 14 jours, donc le graphique est cohérent avec les chiffres de la page. D34 rappelait qu'une tendance hebdomadaire serait inventée : ici elle est affichée comme estimation, jamais comme des relevés réels (demande explicite d'Issa).
+- **Tous les produits, y compris les nouveaux (précision d'Issa)** : rien n'est codé en dur par produit — tout est calculé à partir des données du magasin pour le produit affiché. Un produit ajouté par l'admin depuis l'interface a sa page détail fonctionnelle dès sa création : état vide propre (« Aucune vente enregistrée pour le moment », graphique à 0, stock = stock de départ alloué ou 0, pastille « Nouveau ») ; les chiffres se remplissent au fur et à mesure des ventes et réceptions. Le helper retourne que des 0 quand les ventes 14 jours valent 0 (le décalage des semaines 1–6 ne crée jamais de ventes à partir de rien).
+- **Montants** : la liste de l'inventaire reste en quantités seules ; la page détail montre aussi les montants de SES propres achats (commandes passées : prix unitaire, total), demandés par Issa.
+- **Tests** : mobile 129/129 (124 + 5 nouveaux : helper hebdo et cohérence 14 j, navigation « Voir le détail » sans panneau en ligne, page détail P02 avec graphique, achat + livraison P01, produit admin à l'état vide), serveur inchangé, build web 0 erreur.
+- **Version** : 0.9.0, versionCode 12. Tag de release prévu : `v0.9.0-android` (après revue d'Issa).
+
+## D37 — Sécurité 0.9.0 (2026-12-08, demande d'Issa : « résous tous les problèmes de vulnérabilité »)
+
+- **Code 1234 interdit en production** : le code de démonstration, documenté publiquement, ne fonctionne jamais quand `NODE_ENV=production` (refus 401 générique sur `/api/auth/verifier-code` et `/api/auth/login`). En production, les codes doivent être des codes à usage unique émis par SMS — le seed 1234 ne doit jamais être un code réel.
+- **Hachage des codes en scrypt** : `hashCode()` produit désormais `scrypt:<sel aléatoire>:<dérivé>` (Node `crypto.scryptSync`, sel 16 o par compte). Les anciens hachés sha256 à sel fixe (bases de développement) restent acceptés et sont migrés vers scrypt à la première connexion réussie.
+- **Secret de session** : `KOROBORO_SESSION_SECRET` doit faire 32 caractères au moins en production (erreur au démarrage sinon) ; en dev, le secret fixe documenté reste accepté.
+- **Limitation de débit** : `/api/auth/*` — 10 tentatives / 15 min par identifiant (le code n'a que 4 chiffres) ; API — 600 appels / 15 min par adresse. En mémoire, par instance (désactivée en test) ; un déploiement multi-instances exigera un limiteur partagé (Redis).
+- **En-têtes de sécurité** : `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, CSP `default-src 'none'` ; `X-Powered-By` désactivé ; CORS à liste blanche (origines Capacitor + dev local + `KOROBORO_CORS_ORIGINS`) ; corps JSON limité à 200 Ko ; JSON mal formé -> 400 JSON (jamais de page HTML).
+- **Catalogue authentifié** : `GET /api/produits` et `GET /api/prix` exigent désormais une session (n'importe quel rôle) — ils étaient servis aux anonymes.
+- **Livreur cloisonné** : `GET /api/commandes`, `GET /api/commandes/:id`, `GET /api/tournees`, `GET /api/paiements/:id` et le `pull` de synchro ne montrent au livreur que ses propres tournées (par son nom) — avant, il listait toutes les commandes et toutes les tournées du réseau.
+- **Animateur sans quartier ne voit rien** : boutiques, visites, diagnostics, commandes et `pull` renvoient `[]` au lieu de tout le réseau ; `GET /api/diagnostics?boutiqueId=` ne lève plus le filtre quartier (403 hors quartier).
+- **Synchro : rôles manquants ajoutés** : `livraison` = livreur ou admin ; `visite` = animateur (son quartier) ou admin ; `signalement` = livreur seul ; `diagnostic` = contrôle quartier aussi côté synchro (il n'existait que côté REST). `moyen` d'encaissement validé contre la liste fermée (avant, un cast sans contrôle terminait en 500).
+- **Retour idempotent vérifié** : une commande retrouvée par `id` ou `idempotenceKey` n'est renvoyée que si elle appartient à la boutique qui commande (403 sinon) — un boutiquier ne lit plus la commande d'une autre boutique en devinant son identifiant.
+- **Validation et bornes** : lignes de commande validées (produit, quantité entière 1–100 000, sans doublon, moyen fermé, total plafonné à 100 000 000 FCFA) ; bornes sur quantités, montants de crédit (10 000 000 FCFA), prix (plafond), longueurs de textes (nom 120, note/message 500, titre 120) ; produit vérifié avant un mouvement de stock (404 au lieu de 500) ; types de signalement normalisés (codes historiques `CLIENT_ABSENT`… -> libellés français).
+- **Notifications** : une notification ciblée par rôle ne se montre qu'à ce rôle (avant, la boutique correspondante suffisait) ; on ne marque lue que ses propres notifications.
+- **Démo locale verrouillée** : quand une URL d'API est configurée (`VITE_API_URL` au build), le repli démo hors ligne (code 1234) est interdit et le code n'est plus affiché à l'écran — sinon n'importe qui ouvrirait n'importe quel rôle hors ligne avec le code public, serveur hébergé ou pas. Sans serveur configuré (APK de démonstration actuelle), le comportement est inchangé.
+- **Android** : `android:allowBackup="false"` (le token de session ne part plus en sauvegarde système) et `android:usesCleartextTraffic="false"` explicite (targetSdk 35 l'interdisait déjà par défaut).
+- **WebView** : méta CSP dans `index.html` (`default-src 'self'`, `frame-src 'none'`, `object-src 'none'`, `connect-src` ouvert en http/https car l'URL du serveur n'est connue qu'au build).
+- **Token en clair dans le localStorage** : limite connue, documentée dans le code (`lib/store.ts`) — la WebView Capacitor est cloisonnée à l'app et la sauvegarde est désactivée, mais ce n'est pas un coffre chiffré. Durcissement prévu : `@capacitor/secure-storage` (Keystore/Keychain), avant le premier déploiement avec des données réelles.
+- **Dépendances** : `npm audit` bloqué dans la VM (endpoint refusé par la politique du registre) ; vérifié par `npm outdated` : tout est à la version « Wanted » (Express 4.22.3, Vite 6.4.6, React 19.3.1, Prisma 6.19.3). Montées majeures notées, non faites ici (Express 5, Prisma 7, Capacitor 9, Vite 8 — migrations à planifier séparément).
+- **Tests** : mobile 128/128 (124 + 4 nouveaux : garde démo, wa.me, CSP, manifeste), serveur 57/57 (44 + 13 nouveaux : `tests/securite.test.ts`), build web 0 erreur. Détail : `VERIFICATION-090-SECURITE.md`.
+- **Version** : 0.9.0, versionCode 12. Tag de release prévu : `v0.9.0-android` (après revue d'Issa et fusion des trois chantiers 0.9.0 : paiements, détail produit, sécurité).
+- **Reste à faire côté Issa** : secret `KOROBORO_SESSION_SECRET` (32 caractères au moins) et `KOROBORO_CORS_ORIGINS` à définir sur le serveur hébergé ; keystore de release pour signer l'APK autrement qu'en debug ; `@capacitor/secure-storage` avant les données réelles ; comptes marchands et clés opérateurs pour les paiements réels (chantier séparé).
+
+## D38 — Préparation iOS 0.9.0 (2026-12-08, demande d'Issa : « travailler aussi pour la version iOS »)
+
+- **Constat** : le projet natif iOS existait (`apps/mobile/ios/`, Capacitor 7.4.0)
+  mais n'avait jamais été aligné sur les versions Android : `MARKETING_VERSION`
+  1.0 et `CURRENT_PROJECT_VERSION` 1 depuis le début, aucun schéma Xcode
+  partagé (`xcodebuild -scheme App` impossible), icônes en RGBA (Apple
+  refuse une icône App Store 1024 avec canal alpha), région `en`.
+- **Corrections** : versions iOS 0.9.0 / build 12 (Debug + Release) ;
+  11 PNG AppIcon aplatis en RGB, pixels strictement identiques (alpha 255
+  partout, vérifié) — badge KB officiel complet, rien de coupé, identique
+  à `resources/icon.png` ; schéma `App.xcscheme` créé (cible App,
+  `504EC3031FED79650016851F`) ; région `fr` dans `Info.plist` ;
+  `package.json` mobile 0.8.0 → 0.9.0.
+- **Vérifié** : bundle id `com.koroboro.boutiki` ; cible iOS 14.0 (minimum
+  Capacitor 7) ; iPhone + iPad ; `capacitor.config.ts` cohérent (webDir
+  dist, fond `#14532d`) ; Splash.imageset + LaunchScreen présents ;
+  **aucune permission** demandée dans Info.plist (ni caméra, ni micro, ni
+  localisation, ni contacts — l'appareil photo viendra avec une phase
+  ultérieure, il faudra alors ajouter `NSCameraUsageDescription`) ;
+  `npx cap sync ios` testé sous Linux (assets copiés, config régénérée,
+  `pod install` et nettoyage Xcode ignorés faute de CocoaPods/Xcode) ;
+  `npm run build` 0 erreur (avertissement chunk > 500 Ko pré-existant).
+- **Workflow CI iOS** : `.github/workflows/ios.yml` (runner macOS, build
+  simulateur non signé, `CODE_SIGNING_ALLOWED=NO`, aucun secret) —
+  déclenchement manuel ou tag `v*`. Il détecte les erreurs de compilation
+  iOS ; il ne produit PAS d'IPA. Non déclenché (pas de push GitHub).
+- **Limite honnête** : pas de Mac/Xcode sur la machine Linux — le build
+  iOS réel n'a pas pu être vérifié localement ; la CI macOS le vérifiera
+  au premier déclenchement. Aucun IPA, aucun test TestFlight possible
+  avant le compte Apple Developer d'Issa (99 $/an). Checklist exacte
+  dans `IOS-README.md`.
+- **Périmètre** : aucune modification Android, aucune fonctionnalité
+  (paiements, détail, sécurité : autres chantiers 0.9.0, fusionnés
+  séparément). Le code web étant partagé, les fonctionnalités 0.9.0
+  s'appliquent à iOS automatiquement une fois fusionnées.
+- **Tests** : mobile 124/124 (base 0.8.0), build web 0 erreur.
+- **Version** : 0.9.0, build iOS 12. Tag de release iOS prévu :
+  `v0.9.0-ios` (après revue d'Issa, déclenche le workflow simulateur).
+
+## D39 — Circuit livreur 0.9.0 : commande → livraison compatible entre Boutiquier, Admin et Livreur (2026-12-08, demande d'Issa)
+
+- **Contexte** : Issa veut que la plateforme Livreur reçoive les commandes du boutiquier et les livre, à travers la plateforme Admin — un flux complet et opérable « comme un vrai business », avec carte GPS du Mali, messagerie entre les trois rôles, et une interface livreur claire (modèle Uber Eats pour le flux et la lisibilité seulement ; l'environnement, c'est le Mali).
+- **Audit (12 manques, voir `VERIFICATION-090-LIVREUR.md` §1)** : pas de modèle de statut partagé ; validation admin locale seulement ; pas d'assignation au livreur (nom en texte libre, tournées locales) ; livreur sans acceptation/refus ni retrait ; livraison partielle invisible (statut « livrée ») ; pas d'échec de livraison ni replanification ; réception boutiquier écrasée par le tirage ; caisse non rapprochée ; pas de carte GPS ; pas de messagerie ; pas de pilotage des livraisons ; pas de règles d'assignation.
+- **Modèle de statut PARTAGÉ** (`lib/circuit.ts`, `data/seed.ts`, serveur `StatutCommande`) : envoyée → validée par l'admin → préparée → assignée au livreur → acceptée → en livraison → livrée / livrée (partielle) / échec de livraison → confirmée (réception boutiquier). Mêmes libellés partout (`libelleStatut`, `tonStatut`) : boutiquier, admin et livreur lisent le même mot ; frise boutiquier en 5 étapes (Envoyée → Reçue par Koroboro → Assignée au livreur → En route → Livrée).
+- **Circuit complet** : validation admin (en_attente → confirmee, action `commande_validee` en file, au lieu de « En route » en local) ; préparation (confirmee → preparee) ; assignation admin avec règles (livreur disponible, quartier couvert, charge < 8 arrêts — `livreursEligibles`, raison affichée quand inéligible) ; file de réception livreur (accepter / refuser avec motif, retour à l'admin) ; retrait au stock central (acceptee → en_route, jambe 1) ; livraison totale/partielle (partielle → `livree_partielle`, jamais « livrée » trompeuse) ; échec structuré (5 motifs : Client absent / Adresse introuvable / Refus de réception / Boutique fermée / Autre) + replanification admin (echec → confirmee) ; confirmation boutiquier (réception) ; règlement des espèces (remise de caisse + rapprochement attendu/encaissé/remis/à rapprocher dans le pilotage admin).
+- **Offline** : chaque transition met en file une action avec charge (FIFO idempotente, `idempotenceKey`) — une livraison faite hors ligne remonte dès le retour du réseau, sans doublon. Deux protections au tirage : la réception locale survit (`receptionnee` ne redevient pas « livrée ») et une commande avec une action du circuit en file garde son statut local tant que l'action n'est pas partie. Messages idempotents par `messageId`, fusion sans doublon (par id, puis par commande + auteur + texte).
+- **Carte GPS du Mali** : Leaflet + tuiles OpenStreetMap (libre, sans clé API), centrée sur Bamako (12.6392, -8.0029) ; arrêts numérotés de la tournée, position du livreur (EXEMPLE), itinéraire tracé à vol d'oiseau (EXEMPLE) + heure estimée d'arrivée (25 km/h en ville, min 5 min) ; adresse cliquable → itinéraire dans l'app + bouton « Ouvrir la navigation » (lien Google Maps standard, sans clé). Hors ligne : repli propre — liste des arrêts avec quartier + repère + téléphone + « Appeler ».
+- **Messagerie** : fil par livraison (livreur ↔ admin ↔ boutiquier de la commande), horodatée, 500 caractères max, dans la file offline ; visible par les trois rôles concernés (pull filtré par rôle côté serveur, `MessageLivraison`).
+- **Design livreur (Uber Eats, flux et clarté seulement)** : une commande = une grande carte (boutique, quartier + repère + téléphone, résumé des articles, montant à encaisser, statut, une seule action principale à la fois) ; deux jambes visibles (retrait stock central → livraison boutique) ; gains du jour sur la tournée. Adresses maliennes : quartier + repère + téléphone, bouton « Appeler » à portée ; tout en français, FCFA, Orange Money / Moov / Wave / espèces ; aucune adresse, devise ou repère japonais/australien dans le circuit (voir `VERIFICATION-090-LIVREUR.md` § « Contexte Mali »).
+- **Ce qui change pour les écrans existants** : validation admin ne met plus « En route » directement ; la validation en masse admin n'exige plus d'être en ligne (mise en file) ; le statut « livrée » d'une livraison partielle devient « livrée (partielle) » ; libellés de statut unifiés via `lib/circuit.ts` (`statutCommandeLabel`, `statutLabel`).
+- **Ce qui ne change pas** : un seul bouton « Se déconnecter » rouge en pied de chaque écran ; numéros de commande par boutique ; jamais « Commandes du jour » ; règle d'or espèces/mobile money ; paiements simulés étiquetés (les comptes marchands réels attendent le chantier paiements) ; données EXEMPLE étiquetées, rien de réel inventé.
+- **Tests** : voir `VERIFICATION-090-LIVREUR.md` § « Tests » (circuit complet nominal + partiel + échec + hors ligne, carte, messagerie, flux accepter → itinéraire → récupéré → livré).
+- **Version** : 0.9.0, versionCode 12.
