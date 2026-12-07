@@ -27,7 +27,7 @@ export const SEUILS_J90 = {
 };
 
 // --- Livreurs et grossistes (EXEMPLE — listes modifiables, prototype) -----
-export const LIVREURS_EXEMPLE = ['Livreur Exemple', 'Livreur Exemple 2', 'Livreur Exemple 3'];
+export const LIVREURS_EXEMPLE = ['Moussa Traoré', 'Ibrahim Diallo', 'Seydou Keïta'];
 export const GROSSISTES_EXEMPLE = ['Grossiste Exemple', 'Grossiste Exemple 2', 'Grossiste Exemple 3'];
 
 /** v0.9.0 (circuit livreur, D39) : qui peut livrer où — règles d'assignation
@@ -42,9 +42,9 @@ export interface LivreurInfo {
 }
 
 export const LIVREURS_INFO: LivreurInfo[] = [
-  { nom: 'Livreur Exemple', quartiers: ['Kalaban Coura', 'Sébénikoro'], disponible: true, maxArrets: 8 },
-  { nom: 'Livreur Exemple 2', quartiers: ['Kalaban Coura', 'Badalabougou'], disponible: true, maxArrets: 8 },
-  { nom: 'Livreur Exemple 3', quartiers: ['Sébénikoro', 'Badalabougou'], disponible: false, maxArrets: 8 },
+  { nom: 'Moussa Traoré', quartiers: ['Kalaban Coura', 'Sébénikoro'], disponible: true, maxArrets: 8 },
+  { nom: 'Ibrahim Diallo', quartiers: ['Sébénikoro', 'Kalaban Coura'], disponible: true, maxArrets: 8 },
+  { nom: 'Seydou Keïta', quartiers: ['Badalabougou', 'Sébénikoro'], disponible: false, maxArrets: 8 },
 ];
 export const JOURS_LIVRAISON_EXEMPLE = ['Samedi 12 déc. 2026', 'Samedi 19 déc. 2026'];
 
@@ -113,7 +113,7 @@ export const COMMANDES_ADMIN_GRAINE: Commande[] = [
     paiement: 'especes',
     statut: 'livree',
     grossiste: 'Grossiste Exemple',
-    livreur: 'Livreur Exemple',
+    livreur: 'Ibrahim Diallo',
     creeLe: '04 déc. 2026, 16:40',
     montantEncaisse: 43300,
     motifEcart: 'Produit manquant (EXEMPLE)',
@@ -131,7 +131,7 @@ export const COMMANDES_ADMIN_GRAINE: Commande[] = [
     paiement: 'orange_money',
     statut: 'en_attente',
     grossiste: 'Grossiste Exemple',
-    livreur: 'Livreur Exemple',
+    livreur: 'Ibrahim Diallo',
     creeLe: '05 déc. 2026, 10:02',
   },
   {
@@ -147,7 +147,7 @@ export const COMMANDES_ADMIN_GRAINE: Commande[] = [
     paiement: 'especes',
     statut: 'en_attente',
     grossiste: 'Grossiste Exemple',
-    livreur: 'Livreur Exemple',
+    livreur: 'Seydou Keïta',
     creeLe: '05 déc. 2026, 10:20',
   },
 ];
@@ -583,7 +583,7 @@ export const ALLOCATIONS_GRAINE: Allocation[] = [
       { produitId: 'P09', nom: 'Sardines (carton 50 boîtes)', quantite: 3 },
     ],
     jour: 'Samedi 12 déc. 2026',
-    livreur: 'Livreur Exemple',
+    livreur: 'Moussa Traoré',
     grossiste: 'Grossiste Exemple',
     statut: 'prevue',
     creeLe: '05 déc. 2026',
