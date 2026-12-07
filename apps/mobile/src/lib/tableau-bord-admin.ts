@@ -91,19 +91,27 @@ export const ORDRE_STATUTS: StatutCommande[] = [
   'en_attente',
   'confirmee',
   'preparee',
+  'assignee',
+  'acceptee',
   'en_route',
   'livree',
+  'livree_partielle',
+  'echec_livraison',
   'receptionnee',
   'refusee',
 ];
 
-/** Couleurs des segments par statut (langage D30 étendu). */
+/** Couleurs des segments par statut (langage D30 étendu, v0.9.0 : statuts du circuit). */
 export const COULEURS_STATUTS: Record<StatutCommande, string> = {
   en_attente: '#f59e0b',
   confirmee: '#2563eb',
   preparee: '#0e7490',
+  assignee: '#2563eb',
+  acceptee: '#0e7490',
   en_route: '#7c3aed',
   livree: '#16a34a',
+  livree_partielle: '#d97706',
+  echec_livraison: '#b91c1c',
   receptionnee: '#14532d',
   refusee: '#b91c1c',
 };

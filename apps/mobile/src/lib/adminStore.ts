@@ -10,8 +10,8 @@
 // ---------------------------------------------------------------------------
 
 import { useState } from 'react';
-import type { Commande, StatutCommande, Visite } from '../data/seed';
-import { LISTE_PRIX, PRODUITS } from '../data/seed';
+import type { Commande, Promotion, StatutCommande, Visite } from '../data/seed';
+import { LISTE_PRIX, PRODUITS, PROMOTIONS_EXEMPLE } from '../data/seed';
 import type { Cout, Litige, PublicationPrix } from '../data/admin';
 import type { Allocation } from '../data/admin';
 import { ALLOCATIONS_GRAINE, COMMANDES_ADMIN_GRAINE, COUTS_EXEMPLE, JOURNAL_PRIX_GRAINE, LITIGES_GRAINE } from '../data/admin';
@@ -69,6 +69,9 @@ export interface EtatAdmin {
   allocations: Allocation[];
   /** Prochain numéro d'allocation (AL-2, AL-3…). */
   prochaineAllocation: number;
+  /** Promotions créées par l'admin (v0.9.0) — remise en % ou en montant
+   *  fixe, période de validité, actives ou non. */
+  promotions: Promotion[];
 }
 
 const CLE = 'koroboro-boutiki-admin-v1';
@@ -103,6 +106,7 @@ function etatInitial(): EtatAdmin {
     notifsLues: [],
     allocations: ALLOCATIONS_GRAINE,
     prochaineAllocation: 2,
+    promotions: PROMOTIONS_EXEMPLE,
   };
 }
 
@@ -132,6 +136,7 @@ function charger(): EtatAdmin {
       notifsLues: lu.notifsLues ?? [],
       allocations: lu.allocations ?? base.allocations,
       prochaineAllocation: lu.prochaineAllocation ?? base.prochaineAllocation,
+      promotions: lu.promotions ?? base.promotions,
     };
   } catch {
     return etatInitial();

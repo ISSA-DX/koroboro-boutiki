@@ -22,13 +22,16 @@ import type {
   EcartReception,
   JournalCredit,
   LivraisonConfirmee,
+  MessageLivraison,
   MotifMouvement,
   MouvementStock,
+  MoyenEnregistre,
   NotificationBoutiquier,
   RemiseCaisse,
   Role,
   SignalementLivreur,
   TourneePassee,
+  TransactionRegistre,
   TypeMouvement,
   VenteJourLocal,
   Visite,
@@ -38,14 +41,18 @@ import {
   COMMANDES_GRAINE,
   CREDITS_GRAINE,
   JOURNAL_CREDIT_GRAINE,
+  MESSAGES_GRAINE,
   MOUVEMENTS_GRAINE,
+  MOYENS_ENREGISTRES_EXEMPLE,
   NOTIFICATIONS_GRAINE,
   PRODUITS,
+  REGISTRE_TRANSACTIONS_EXEMPLE,
   TOURNEES_PASSEES,
   VISITES_GRAINE,
   jourISO,
   resteARemettre,
 } from '../data/seed';
+import { libelleStatut } from './circuit';
 import { fcfa, formaterDate } from './format';
 import type { SessionMobile } from './api';
 import { contextePour, envoyerUneAction, tirerDonnees, type DonneesServeur } from './sync';
@@ -97,7 +104,8 @@ export interface EtatLocal {
      (enregistrerAction) pour la synchronisation au retour du réseau.
      NOTE (charges POST /api/sync, phase finale) : les actions de terrain
      du livreur et de l'animateur portent désormais leur charge utile —
-     'livraison' {commandeId, moyen, montantEncaisse?, motifEcart?},
+     'livraison' {commandeId, moyen, montantEncaisse?, motifEcart?,
+     partielle?} (v0.9.0 : le flag `partielle` dit si des produits manquent),
      'signalement' {commandeId?, type, message}, 'diagnostic'
      {boutiqueId, produitsManquants, note?} et 'visite' {visiteId} pour
      les visites graine V1–V4 (ids alignés côté serveur, voir
@@ -126,6 +134,19 @@ export interface EtatLocal {
   tourneesPassees: TourneePassee[];
   /** Remises d'espèces du livreur à l'admin (v0.6.0, caisse du jour). */
   remisesCaisse: RemiseCaisse[];
+  /** Moyens de paiement enregistrés par le boutiquier (v0.9.0), par
+   *  boutique — AFFICHAGE MASQUÉ UNIQUEMENT (2 derniers chiffres pour
+   *  un téléphone, 4 pour une carte). Aucun numéro complet, aucun PIN,
+   *  aucun CVV n'est jamais stocké ici. */
+  moyensEnregistres: Record<string, MoyenEnregistre[]>;
+  /** Registre des transactions (v0.9.0) : chaque opération d'argent y
+   *  laisse une trace (référence, montant, statut, journal d'audit).
+   *  En démo, le registre est tenu localement ; en production, le
+   *  serveur en est la seule source. Jamais de nom de client. */
+  registreTransactions: TransactionRegistre[];
+  /** v0.9.0 (circuit livreur, D39) : fils de discussion des livraisons
+   *  (livreur ↔ admin ↔ boutiquier de la commande). */
+  messagesLivraison: MessageLivraison[];
   /** Date/heure de la dernière synchronisation (affichée sur chaque écran). */
   derniereSynchro: string | null;
   file: ActionFile[];
@@ -171,6 +192,9 @@ function etatInitial(): EtatLocal {
     tourneeTermineeLe: null,
     tourneesPassees: TOURNEES_PASSEES,
     remisesCaisse: [],
+    moyensEnregistres: MOYENS_ENREGISTRES_EXEMPLE,
+    registreTransactions: REGISTRE_TRANSACTIONS_EXEMPLE,
+    messagesLivraison: MESSAGES_GRAINE,
     derniereSynchro: null,
     file: [],
     horsLigneForce: false,
@@ -209,6 +233,9 @@ function charger(): EtatLocal {
       tourneeTermineeLe: lu.tourneeTermineeLe ?? null,
       tourneesPassees: lu.tourneesPassees ?? TOURNEES_PASSEES,
       remisesCaisse: lu.remisesCaisse ?? [],
+      moyensEnregistres: lu.moyensEnregistres ?? MOYENS_ENREGISTRES_EXEMPLE,
+      registreTransactions: lu.registreTransactions ?? REGISTRE_TRANSACTIONS_EXEMPLE,
+      messagesLivraison: lu.messagesLivraison ?? MESSAGES_GRAINE,
     };
   } catch {
     return etatInitial();
@@ -232,6 +259,8 @@ export function moyenVersServeur(moyen: string): string {
       return 'MOOV_MONEY';
     case 'wave':
       return 'WAVE';
+    case 'carte_bancaire':
+      return 'CARTE_BANCAIRE';
     default:
       return 'ESPECES';
   }
@@ -243,6 +272,32 @@ function typeMouvementVersServeur(mode: TypeMouvement, motif: MotifMouvement): s
   if (mode === 'entree') return 'RECEPTION';
   if (motif === 'casse' || motif === 'périmé') return 'PERIME';
   return 'VENTE';
+}
+
+/** Fusion des messages de livraison après un tirage (v0.9.0, D39) : les
+ *  messages du serveur font foi ; un message local déjà parti et retrouvé
+ *  côté serveur (le serveur crée son propre id) n'est pas dupliqué — la
+ *  comparaison se fait alors sur commande + auteur + texte. Les messages
+ *  encore en file sont conservés et marqués envoyés quand leur action part. */
+export function fusionnerMessages(
+  locaux: MessageLivraison[],
+  serveur: MessageLivraison[],
+  envoyes: Set<string>,
+): MessageLivraison[] {
+  const parId = new Map(serveur.map((m) => [m.id, m]));
+  const clesServeur = new Set(serveur.map((m) => `${m.commandeId}|${m.auteurNom}|${m.texte}`));
+  const gardes = locaux.filter((m) => {
+    if (parId.has(m.id)) return false;
+    if (
+      (m.envoye || envoyes.has(m.id)) &&
+      clesServeur.has(`${m.commandeId}|${m.auteurNom}|${m.texte}`)
+    ) {
+      return false;
+    }
+    return true;
+  });
+  const marques = gardes.map((m) => (envoyes.has(m.id) ? { ...m, envoye: true } : m));
+  return [...serveur, ...marques];
 }
 
 /** Hook central : état local persistant + état du réseau + file hors ligne. */
@@ -308,6 +363,28 @@ export function useMagasin() {
         // locales pas encore sur le serveur sont conservées.
         const parId = new Map(tirees.commandes.map((c) => [c.id, c]));
         commandes = [...tirees.commandes, ...commandes.filter((c) => !parId.has(c.id))];
+        // v0.9.0 (circuit livreur, D39) : deux protections avant d'écraser
+        // le statut local par celui du serveur.
+        // 1) La réception locale survit au tirage : le serveur ne connaît
+        //    pas 'receptionnee', une commande réceptionnée redeviendrait
+        //    sinon « livrée » au prochain tirage (A7).
+        // 2) Une commande avec une action du circuit en file (ex. acceptation
+        //    faite hors ligne, envoi en échec) garde son statut local tant
+        //    que l'action n'est pas partie — sinon le tirage annulerait
+        //    visuellement l'action du livreur.
+        const enAttenteIds = new Set(
+          courant.file
+            .filter((a) => (a.statut === 'en_attente' || a.statut === 'erreur') && a.charge !== undefined)
+            .map((a) => (a.charge as { commandeId?: string } | undefined)?.commandeId)
+            .filter((id): id is string => typeof id === 'string'),
+        );
+        commandes = commandes.map((c) => {
+          const locale = courant.commandes.find((l) => l.id === c.id);
+          if (!locale) return c;
+          if (locale.statut === 'receptionnee' && c.statut === 'livree') return locale;
+          if (enAttenteIds.has(c.id)) return locale;
+          return c;
+        });
         // Allocations tirées du serveur (v0.3.0) : ajoutées au store admin
         // local si absentes, sans jamais écraser les allocations locales.
         if (tirees.allocations && tirees.allocations.length > 0) {
@@ -330,6 +407,14 @@ export function useMagasin() {
         // Tirage en échec : on garde les données locales.
       }
       const synchroReussie = pullOk || (aEnvoyer.length > 0 && !erreur);
+      // v0.9.0 : messages dont l'action vient de partir — ils sont marqués
+      // envoyés (la fusion avec le tirage évite ensuite le doublon).
+      const messagesEnvoyes = new Set(
+        file
+          .filter((a) => a.statut === 'envoye' && a.type === 'message_livraison')
+          .map((a) => (a.charge as { messageId?: string } | undefined)?.messageId)
+          .filter((id): id is string => typeof id === 'string'),
+      );
       // Écriture FONCTIONNELLE (v0.3.0) : une synchronisation lancée avant
       // une action locale ne doit jamais écraser cette action. Les statuts
       // calculés ici s'appliquent aux actions connues au démarrage de la
@@ -348,6 +433,11 @@ export function useMagasin() {
             ...commandes,
             ...precedent.commandes.filter((c) => !idsCommandesSync.has(c.id)),
           ],
+          messagesLivraison: fusionnerMessages(
+            precedent.messagesLivraison,
+            donneesServeur?.messages ?? [],
+            messagesEnvoyes,
+          ),
           derniereSynchro: synchroReussie ? formaterDate(new Date()) : precedent.derniereSynchro,
           derniereErreurSynchro: erreur,
         };
@@ -376,6 +466,15 @@ export function useMagasin() {
   }
 
   /** Enregistre la session (téléphone + code) et le rôle correspondant. */
+  // v0.9.0 (D37) — LIMITE CONNUE : la session (dont le token Bearer)
+  // est persistée en clair dans le localStorage de la WebView. Sur un
+  // téléphone non rooté, ce stockage est cloisonné à l'app (les autres
+  // apps ne le lisent pas) et la sauvegarde système est désactivée
+  // (allowBackup=false) ; mais ce n'est pas un coffre chiffré. Le
+  // durcissement prévu : @capacitor/secure-storage (Keystore/Keychain),
+  // à brancher avant le premier déploiement avec des données réelles —
+  // voir VERIFICATION-090-SECURITE.md § « Reste à faire ».
+  // Le code à 4 chiffres, lui, n'est JAMAIS persisté (transitoire).
   function definirSession(session: SessionMobile, role: Role) {
     setEtat((e) => {
       const maj: EtatLocal = {
@@ -797,6 +896,250 @@ export function useMagasin() {
     return idFinal;
   }
 
+  // -------------------------------------------------------------------------
+  // Circuit livreur 0.9.0 (D39) — transitions partagées Boutiquier ↔ Admin
+  // ↔ Livreur. Chaque transition met à jour le statut local ET met en file
+  // une action avec charge : la file FIFO idempotente envoie au serveur au
+  // retour du réseau (docs/SYNC.md §3). Renvoient un message d'erreur, ou
+  // undefined si tout va bien.
+  // -------------------------------------------------------------------------
+
+  function commandeParId(commandeId: string): Commande | undefined {
+    return etatRef.current.commandes.find((c) => c.id === commandeId);
+  }
+
+  function changerStatutCommande(
+    commandeId: string,
+    statut: Commande['statut'],
+    patch: Partial<Commande> = {},
+  ): void {
+    setEtat((e) => {
+      const maj: EtatLocal = {
+        ...e,
+        commandes: e.commandes.map((c) => (c.id === commandeId ? { ...c, statut, ...patch } : c)),
+      };
+      sauver(maj);
+      return maj;
+    });
+  }
+
+  /** Prise en compte par l'admin (en_attente → confirmee). Remplace
+   *  l'ancienne validation locale seule (A2) : la décision part au serveur. */
+  function validerCommande(commandeId: string): string | undefined {
+    const commande = commandeParId(commandeId);
+    if (!commande) return 'Commande introuvable.';
+    if (commande.statut !== 'en_attente') {
+      return `Commande ${commandeId} déjà traitée (${libelleStatut(commande.statut)}).`;
+    }
+    changerStatutCommande(commandeId, 'confirmee');
+    enregistrerAction(
+      'commande_validee',
+      `Commande ${commandeId} validée par l’admin`,
+      { commandeId },
+    );
+    return undefined;
+  }
+
+  /** Préparation des colis par l'admin / le grossiste (confirmee → preparee). */
+  function preparerCommande(commandeId: string): string | undefined {
+    const commande = commandeParId(commandeId);
+    if (!commande) return 'Commande introuvable.';
+    if (commande.statut !== 'confirmee') {
+      return `Commande ${commandeId} : préparation impossible (${libelleStatut(commande.statut)}).`;
+    }
+    changerStatutCommande(commandeId, 'preparee');
+    enregistrerAction(
+      'commande_preparee',
+      `Commande ${commandeId} préparée — colis prêts au stock central`,
+      { commandeId },
+    );
+    return undefined;
+  }
+
+  /** Assignation par l'admin (confirmee / preparee → assignee) : le livreur
+   *  nommé reçoit la commande dans sa file de réception. */
+  function assignerCommande(commandeId: string, livreur: string, jour: string): string | undefined {
+    const commande = commandeParId(commandeId);
+    if (!commande) return 'Commande introuvable.';
+    if (commande.statut !== 'confirmee' && commande.statut !== 'preparee') {
+      return `Commande ${commandeId} : assignation impossible (${libelleStatut(commande.statut)}).`;
+    }
+    if (livreur.trim() === '') return 'Choisissez un livreur.';
+    changerStatutCommande(commandeId, 'assignee', {
+      livreur: livreur.trim(),
+      assigneeLe: formaterDate(new Date()),
+    });
+    enregistrerAction(
+      'commande_assignee',
+      `Commande ${commandeId} assignée à ${livreur.trim()} — tournée ${jour}`,
+      { commandeId, livreur: livreur.trim(), jour },
+    );
+    return undefined;
+  }
+
+  /** Acceptation par le livreur (assignee → acceptee). */
+  function accepterCommande(commandeId: string): string | undefined {
+    const commande = commandeParId(commandeId);
+    if (!commande) return 'Commande introuvable.';
+    if (commande.statut !== 'assignee') {
+      return `Commande ${commandeId} : acceptation impossible (${libelleStatut(commande.statut)}).`;
+    }
+    changerStatutCommande(commandeId, 'acceptee');
+    enregistrerAction(
+      'commande_acceptee',
+      `Commande ${commandeId} acceptée — je prends la livraison en charge`,
+      { commandeId },
+    );
+    return undefined;
+  }
+
+  /** Refus du livreur (assignee → confirmee) : la commande repart chez
+   *  l'admin pour être réassignée ; le refus est tracé comme signalement. */
+  function refuserCommandeLivreur(commandeId: string, motif: string): string | undefined {
+    const commande = commandeParId(commandeId);
+    if (!commande) return 'Commande introuvable.';
+    if (commande.statut !== 'assignee') {
+      return `Commande ${commandeId} : refus impossible (${libelleStatut(commande.statut)}).`;
+    }
+    if (motif.trim() === '') return 'Choisissez le motif du refus.';
+    changerStatutCommande(commandeId, 'confirmee');
+    const signalement: SignalementLivreur = {
+      id: 'S' + Date.now().toString(36),
+      commandeId,
+      boutiqueNom: commande.boutiqueNom,
+      motif: 'Refus partiel',
+      note: `Refus de prise en charge — ${motif.trim()}`,
+      creeLe: formaterDate(new Date()),
+    };
+    setEtat((e) => {
+      const maj: EtatLocal = { ...e, signalements: [signalement, ...e.signalements] };
+      sauver(maj);
+      return maj;
+    });
+    enregistrerAction(
+      'commande_refusee_livreur',
+      `Commande ${commandeId} refusée par le livreur — ${motif.trim()} — retour à l’admin`,
+      { commandeId, motif: motif.trim() },
+    );
+    return undefined;
+  }
+
+  /** Retrait des colis au stock central (acceptee → en_route) — jambe 1 du
+   *  flux : le livreur a récupéré les colis, il roule vers la boutique. */
+  function retirerCommande(commandeId: string): string | undefined {
+    const commande = commandeParId(commandeId);
+    if (!commande) return 'Commande introuvable.';
+    if (commande.statut !== 'acceptee') {
+      return `Commande ${commandeId} : retrait impossible (${libelleStatut(commande.statut)}).`;
+    }
+    changerStatutCommande(commandeId, 'en_route');
+    enregistrerAction(
+      'commande_retiree',
+      `Colis de ${commandeId} retirés au stock central — en route vers la boutique`,
+      { commandeId },
+    );
+    return undefined;
+  }
+
+  /** Échec de livraison (assignee / acceptee / en_route → echec_livraison) :
+   *  motif structuré obligatoire ; la commande repart en replanification. */
+  function signalerEchecLivraison(commandeId: string, motif: string, note: string): string | undefined {
+    const commande = commandeParId(commandeId);
+    if (!commande) return 'Commande introuvable.';
+    if (commande.statut !== 'assignee' && commande.statut !== 'acceptee' && commande.statut !== 'en_route') {
+      return `Commande ${commandeId} : échec impossible (${libelleStatut(commande.statut)}).`;
+    }
+    if (motif.trim() === '') return 'Choisissez le motif de l’échec.';
+    changerStatutCommande(commandeId, 'echec_livraison', { motifEchec: motif.trim() });
+    const signalement: SignalementLivreur = {
+      id: 'S' + Date.now().toString(36),
+      commandeId,
+      boutiqueNom: commande.boutiqueNom,
+      motif: motif.trim() === 'Boutique fermée' ? 'Boutique fermée' : 'Autre',
+      note: note.trim() ? `${motif.trim()} — ${note.trim()}` : motif.trim(),
+      creeLe: formaterDate(new Date()),
+    };
+    setEtat((e) => {
+      const maj: EtatLocal = { ...e, signalements: [signalement, ...e.signalements] };
+      sauver(maj);
+      return maj;
+    });
+    enregistrerAction(
+      'echec_livraison',
+      `Échec de livraison ${commandeId} — ${motif.trim()} — à replanifier`,
+      { commandeId, motif: motif.trim(), note: note.trim() },
+    );
+    return undefined;
+  }
+
+  /** Replanification par l'admin (echec_livraison → confirmee). */
+  function replanifierCommande(commandeId: string): string | undefined {
+    const commande = commandeParId(commandeId);
+    if (!commande) return 'Commande introuvable.';
+    if (commande.statut !== 'echec_livraison') {
+      return `Commande ${commandeId} : replanification impossible (${libelleStatut(commande.statut)}).`;
+    }
+    changerStatutCommande(commandeId, 'confirmee', { motifEchec: undefined });
+    enregistrerAction(
+      'commande_replanifiee',
+      `Commande ${commandeId} replanifiée — retour en validation`,
+      { commandeId },
+    );
+    return undefined;
+  }
+
+  /** Envoie un message dans le fil d'une livraison (livreur, admin ou
+   *  boutiquier de la commande). Suit la file offline : envoyé dès le
+   *  retour du réseau, sans doublon. */
+  function envoyerMessageLivraison(
+    commandeId: string,
+    auteurRole: MessageLivraison['auteurRole'],
+    auteurNom: string,
+    texte: string,
+  ): string | undefined {
+    const commande = commandeParId(commandeId);
+    if (!commande) return 'Commande introuvable.';
+    const propre = texte.trim();
+    if (propre === '') return 'Écrivez un message.';
+    if (propre.length > 500) return 'Message trop long (500 caractères maximum).';
+    const message: MessageLivraison = {
+      id: 'MSG' + Date.now().toString(36),
+      commandeId,
+      auteurRole,
+      auteurNom: auteurNom.trim() || 'Utilisateur',
+      texte: propre,
+      creeLe: formaterDate(new Date()),
+      envoye: false,
+    };
+    setEtat((e) => {
+      const maj: EtatLocal = { ...e, messagesLivraison: [...e.messagesLivraison, message] };
+      sauver(maj);
+      return maj;
+    });
+    enregistrerAction(
+      'message_livraison',
+      `Message sur ${commandeId} — ${message.auteurNom}`,
+      { commandeId, texte: propre, messageId: message.id },
+    );
+    return undefined;
+  }
+
+  /** Relance de l'admin : une commande assignée que le livreur n'a pas
+   *  encore acceptée — le message part dans le fil de la livraison. */
+  function relancerCommande(commandeId: string): string | undefined {
+    const commande = commandeParId(commandeId);
+    if (!commande) return 'Commande introuvable.';
+    if (commande.statut !== 'assignee') {
+      return `Commande ${commandeId} : rien à relancer (${libelleStatut(commande.statut)}).`;
+    }
+    return envoyerMessageLivraison(
+      commandeId,
+      'admin',
+      'Admin',
+      `Relance : commande ${commandeId} en attente de votre acceptation — merci de confirmer.`,
+    );
+  }
+
   /**
    * Enregistre une remise d'espèces du livreur à l'admin (v0.6.0, caisse
    * du jour) : le montant doit être entier, > 0 et ≤ aux espèces encaissées
@@ -822,11 +1165,130 @@ export function useMagasin() {
       sauver(maj);
       return maj;
     });
+    // v0.9.0 : la remise d'espèces entre dans le registre des transactions.
+    const referenceRemise = 'TRX-RC-' + Date.now().toString(36).toUpperCase();
+    ajouterTransaction({
+      id: referenceRemise,
+      reference: referenceRemise,
+      type: 'remise_especes',
+      moyen: 'especes',
+      montant,
+      statut: 'PAYE',
+      simulation: false,
+      date: formaterDate(new Date()),
+      journal: [
+        { date: formaterDate(new Date()), evenement: `Remise de caisse : ${fcfa(montant)} remis à l'admin.` },
+      ],
+    });
     enregistrerAction(
       'remise_caisse',
       `Remise de caisse : ${fcfa(montant)} remis à l'admin — reste à remettre ${fcfa(reste - montant)}`,
     );
     return undefined;
+  }
+
+  /**
+   * Enregistre un moyen de paiement du boutiquier (v0.9.0).
+   * SÉCURITÉ : cette fonction ne reçoit QUE des données masquées
+   * (labelMasque + derniersChiffres). Le numéro complet, le PIN et le
+   * CVV ne passent jamais ici — l'écran les jette avant l'appel (voir
+   * screens/BoutiquierPaiements.tsx). La charge de synchro ne porte
+   * que les mêmes données masquées. Renvoie un message d'erreur, ou
+   * undefined si tout va bien.
+   */
+  function enregistrerMoyen(
+    moyen: Omit<MoyenEnregistre, 'id' | 'creeLe'>,
+  ): string | undefined {
+    if (!['orange_money', 'moov_money', 'wave', 'carte_bancaire'].includes(moyen.type)) {
+      return 'Choisissez un moyen de paiement (Orange Money, Moov Money, Wave ou carte bancaire).';
+    }
+    if (!moyen.labelMasque || !moyen.labelMasque.includes('•')) {
+      return 'Le moyen de paiement doit être enregistré sous forme masquée uniquement.';
+    }
+    const attendus = moyen.type === 'carte_bancaire' ? 4 : 2;
+    if (!new RegExp(`^\\d{${attendus}}$`).test(moyen.derniersChiffres)) {
+      return 'Les derniers chiffres du moyen de paiement sont invalides.';
+    }
+    const boutiqueId = etatRef.current.boutiqueId;
+    const enregistre: MoyenEnregistre = {
+      ...moyen,
+      id: 'ME-' + Date.now().toString(36).toUpperCase(),
+      boutiqueId,
+      creeLe: formaterDate(new Date()),
+    };
+    setEtat((e) => {
+      const maj: EtatLocal = {
+        ...e,
+        moyensEnregistres: {
+          ...e.moyensEnregistres,
+          [boutiqueId]: [enregistre, ...(e.moyensEnregistres[boutiqueId] ?? [])],
+        },
+      };
+      sauver(maj);
+      return maj;
+    });
+    enregistrerAction(
+      'moyen_paiement',
+      `Moyen de paiement enregistré : ${enregistre.labelMasque}`,
+      {
+        boutiqueId,
+        type: moyen.type,
+        labelMasque: enregistre.labelMasque,
+        derniersChiffres: enregistre.derniersChiffres,
+        ...(enregistre.reseau ? { reseau: enregistre.reseau } : {}),
+        ...(enregistre.titulaire ? { titulaire: enregistre.titulaire } : {}),
+      },
+    );
+    return undefined;
+  }
+
+  /** Retire un moyen de paiement enregistré (v0.9.0) : il devient
+   *  inactif, jamais effacé de l'historique des transactions passées. */
+  function supprimerMoyen(id: string): void {
+    const boutiqueId = etatRef.current.boutiqueId;
+    setEtat((e) => {
+      const maj: EtatLocal = {
+        ...e,
+        moyensEnregistres: {
+          ...e.moyensEnregistres,
+          [boutiqueId]: (e.moyensEnregistres[boutiqueId] ?? []).map((m) =>
+            m.id === id ? { ...m, actif: false } : m,
+          ),
+        },
+      };
+      sauver(maj);
+      return maj;
+    });
+    enregistrerAction('moyen_paiement_retrait', `Moyen de paiement retiré (${id})`, { moyenId: id, boutiqueId });
+  }
+
+  /** Ajoute une ligne au registre des transactions (v0.9.0) : la plus
+   *  récente d'abord, 200 au maximum. Jamais de nom de client. */
+  function ajouterTransaction(tx: TransactionRegistre): void {
+    setEtat((e) => {
+      const maj: EtatLocal = {
+        ...e,
+        registreTransactions: [tx, ...e.registreTransactions.filter((t) => t.reference !== tx.reference)].slice(0, 200),
+      };
+      sauver(maj);
+      return maj;
+    });
+  }
+
+  /** Fusionne le registre tiré du serveur (v0.9.0) : la version serveur
+   *  fait foi pour une référence déjà connue ; les lignes locales
+   *  absentes du serveur sont conservées. */
+  function fusionnerTransactionsServeur(serveur: TransactionRegistre[]): void {
+    setEtat((e) => {
+      const parReference = new Map(serveur.map((t) => [t.reference, t]));
+      const locales = e.registreTransactions.filter((t) => !parReference.has(t.reference));
+      const maj: EtatLocal = {
+        ...e,
+        registreTransactions: [...serveur, ...locales].slice(0, 200),
+      };
+      sauver(maj);
+      return maj;
+    });
   }
 
   /** Réinitialise les données EXEMPLE (la session et le rôle sont conservés). */
@@ -859,7 +1321,21 @@ export function useMagasin() {
     enregistrerAjustementStock,
     appliquerReception,
     ajouterCommande,
+    validerCommande,
+    preparerCommande,
+    assignerCommande,
+    accepterCommande,
+    refuserCommandeLivreur,
+    retirerCommande,
+    signalerEchecLivraison,
+    replanifierCommande,
+    envoyerMessageLivraison,
+    relancerCommande,
     enregistrerRemiseCaisse,
+    enregistrerMoyen,
+    supprimerMoyen,
+    ajouterTransaction,
+    fusionnerTransactionsServeur,
     reinitialiserDonneesExemple,
     // Données de référence (EXEMPLE) — lecture seule, partagées par les écrans.
     // v0.5.0 : catalogue vivant (produits ajoutés par l'admin) ; le boutiquier

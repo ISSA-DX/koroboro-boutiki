@@ -13,7 +13,7 @@
 //   qu'à la sauvegarde, visible par le boutiquier propriétaire seul.
 // ---------------------------------------------------------------------------
 
-import type { Commande, MoyenPaiement, Role, StatutCommande } from '../data/seed';
+import type { Commande, MessageLivraison, MoyenPaiement, Promotion, Role, StatutCommande } from '../data/seed';
 import { appelApi, type ContexteAppel, type SessionMobile } from './api';
 import { formaterDate } from './format';
 
@@ -63,8 +63,13 @@ interface CommandeServeur {
   boutique?: { nom?: string };
   boutiqueNom?: string;
   quartier: string;
-  lignes: { produitId: string; produit?: { nom?: string }; nom?: string; quantite: number; prix: number }[];
+  lignes: { produitId: string; produit?: { nom?: string }; nom?: string; quantite: number; prix: number; prixAvantPromotion?: number; promotionId?: string }[];
   total: number;
+  /** Total avant remises (v0.9.0). */
+  sousTotal?: number;
+  /** Remise totale des promotions (v0.9.0). */
+  remise?: number;
+  promotionsAppliquees?: { promotionId: string; produitId: string; remise: number }[];
   paiement: string;
   statut: string;
   grossiste?: string | null;
@@ -73,6 +78,33 @@ interface CommandeServeur {
   statutPaiement?: string;
   montantAEncaisser?: number;
   paiementLibelle?: string;
+  /** v0.9.0 (circuit livreur, D39) : montant encaissé + motifs (écart, échec). */
+  montantEncaisse?: number | null;
+  motifEcart?: string | null;
+  motifEchec?: string | null;
+}
+
+/** Message du fil d'une livraison, tel que renvoyé par le serveur. */
+export interface MessageServeur {
+  id: string;
+  commandeId: string;
+  auteurRole: string;
+  auteurNom: string;
+  texte: string;
+  creeLe: string;
+}
+
+export function messageServeurVersMobile(m: MessageServeur): MessageLivraison {
+  const role = m.auteurRole === 'ADMIN' ? 'admin' : m.auteurRole === 'LIVREUR' ? 'livreur' : 'boutiquier';
+  return {
+    id: m.id,
+    commandeId: m.commandeId,
+    auteurRole: role,
+    auteurNom: m.auteurNom,
+    texte: m.texte,
+    creeLe: formaterDate(new Date(m.creeLe)),
+    envoye: true,
+  };
 }
 
 export interface PrixServeur {
@@ -121,6 +153,13 @@ export interface DonneesServeur {
   /** Inventaire temps réel par boutique (v0.4.0) : stock + ventes du jour.
    *  Admin : toutes les boutiques ; boutiquier : la sienne seulement. */
   inventaire?: InventaireServeur[];
+  /** Promotions actives du serveur (v0.9.0) — le catalogue applique
+   *  celles-ci quand elles sont tirées, sinon les promotions locales
+   *  de l'admin. */
+  promotions?: Promotion[];
+  /** v0.9.0 (circuit livreur, D39) : messages des fils de livraison
+   *  visibles pour le rôle. */
+  messages?: MessageLivraison[];
 }
 
 function moyenServeurVersMobile(moyen: string): MoyenPaiement {
@@ -131,6 +170,8 @@ function moyenServeurVersMobile(moyen: string): MoyenPaiement {
       return 'moov_money';
     case 'WAVE':
       return 'wave';
+    case 'CARTE_BANCAIRE':
+      return 'carte_bancaire';
     default:
       return 'especes';
   }
@@ -142,10 +183,18 @@ function statutServeurVersMobile(statut: string): StatutCommande {
       return 'en_attente';
     case 'PREPAREE':
       return 'preparee';
+    case 'ASSIGNEE':
+      return 'assignee';
+    case 'ACCEPTEE':
+      return 'acceptee';
     case 'EN_ROUTE':
       return 'en_route';
     case 'LIVREE':
       return 'livree';
+    case 'LIVREE_PARTIELLE':
+      return 'livree_partielle';
+    case 'ECHEC_LIVRAISON':
+      return 'echec_livraison';
     default:
       return 'confirmee';
   }
@@ -162,13 +211,21 @@ export function commandeServeurVersMobile(c: CommandeServeur): Commande {
       nom: l.produit?.nom ?? l.nom ?? l.produitId,
       quantite: l.quantite,
       prix: l.prix,
+      ...(l.prixAvantPromotion !== undefined ? { prixAvantPromotion: l.prixAvantPromotion } : {}),
+      ...(l.promotionId ? { promotionId: l.promotionId } : {}),
     })),
     total: c.total,
+    ...(c.sousTotal !== undefined ? { sousTotal: c.sousTotal } : {}),
+    ...(c.remise !== undefined ? { remise: c.remise } : {}),
+    ...(c.promotionsAppliquees ? { promotionsAppliquees: c.promotionsAppliquees } : {}),
     paiement: moyenServeurVersMobile(c.paiement),
     statut: statutServeurVersMobile(c.statut),
     grossiste: c.grossiste ?? 'Grossiste Exemple',
     livreur: c.livreur ?? 'Livreur Exemple',
     creeLe: formaterDate(new Date(c.creeLe)),
+    ...(c.montantEncaisse !== undefined && c.montantEncaisse !== null ? { montantEncaisse: c.montantEncaisse } : {}),
+    ...(c.motifEcart ? { motifEcart: c.motifEcart } : {}),
+    ...(c.motifEchec ? { motifEchec: c.motifEchec } : {}),
   };
 }
 
@@ -182,6 +239,8 @@ export async function tirerDonnees(ctx: ContexteAppel): Promise<DonneesServeur> 
     tournees: unknown[];
     allocations?: AllocationServeur[];
     inventaire?: InventaireServeur[];
+    promotions?: Promotion[];
+    messages?: MessageServeur[];
   }>('/sync/pull', { ctx });
   const aEncaisser: Record<string, number> = {};
   for (const c of r.commandes) {
@@ -200,5 +259,7 @@ export async function tirerDonnees(ctx: ContexteAppel): Promise<DonneesServeur> 
       stock: inv.stock ?? {},
       ventesJour: (inv.ventesJour ?? []).map((v) => ({ produitId: v.produitId, quantite: v.quantite })),
     })),
+    promotions: r.promotions ?? [],
+    messages: (r.messages ?? []).map(messageServeurVersMobile),
   };
 }
