@@ -2780,6 +2780,90 @@ describe('v0.9.1 : remise sur la fiche produit (D44)', () => {
   });
 });
 
+// --- v0.9.2 : carte produit v3 (D45) ---------------------------------------------
+
+describe('v0.9.2 : carte produit v3 (classique et moderne)', () => {
+  const promo10: Promotion = {
+    id: 'T-V3', produitId: 'P01', type: 'pourcentage', valeur: 10,
+    debut: '2026-01-01', fin: '2030-12-31', actif: true, creeLe: '', creePar: '',
+  };
+  function semer(promo: Promotion) {
+    localStorage.setItem(CLE_ADMIN, JSON.stringify({ promotions: [promo] }));
+  }
+
+  test('tuile boutiquier : badge Promo posé sur la photo, prix final avant le prix barré', () => {
+    semer(promo10);
+    const { container } = rendreEcran((m) => <CatalogueBoutiquier magasin={m} nav={navFictive} />);
+    const badge = screen.getByText('Promo −10 %');
+    expect(badge.closest('.badge-photo-promo')).toBeTruthy();
+    expect(badge.closest('.tuile-photo')).toBeTruthy();
+    const prix = container.querySelector('.tuile .prix')!;
+    expect(prix.textContent).toMatch(/20\s?250/);
+    expect(prix.textContent).toMatch(/22\s?500/);
+    // Prix final avant le prix barré (ordre classique).
+    expect(prix.textContent!.indexOf('20')).toBeLessThan(prix.textContent!.indexOf('22'));
+    // Une seule mention « l'unité » par tuile, dans la légende discrète.
+    const legendes = container.querySelectorAll('.tuile .prix-legende');
+    expect(legendes.length).toBeGreaterThan(0);
+    legendes.forEach((leg) => {
+      expect(leg.textContent).toBe('l’unité · (EXEMPLE)');
+    });
+  });
+
+  test('tuile boutiquier : statut à point de couleur et pastille « À commander »', () => {
+    const { container } = rendreEcran((m) => <CatalogueBoutiquier magasin={m} nav={navFictive} />);
+    // Riz Gambiaka : stock 4, 4 jours → point vert, suggestion 3.
+    const tuileRiz = screen.getByText('Riz Gambiaka 50 kg').closest('.tuile')!;
+    const chip = tuileRiz.querySelector('.chip-commande')!;
+    expect(chip.textContent).toBe('À commander : 3');
+    const statut = tuileRiz.querySelector('.statut')!;
+    expect(statut.textContent).toMatch(/En stock : 4 · 4 jour/);
+    expect(statut.className).toContain('statut-ok');
+    expect(statut.querySelector('.point')).toBeTruthy();
+    // Le compteur compact est épinglé en bas de chaque tuile.
+    expect(container.querySelectorAll('.tuile .tuile-action .compteur-compact').length).toBeGreaterThan(0);
+  });
+
+  test('compteur : icônes SVG + et −, mêmes boutons des deux côtés', () => {
+    rendreEcran((m) => <CatalogueBoutiquier magasin={m} nav={navFictive} />);
+    const moins = screen.getByLabelText('Diminuer Riz Gambiaka 50 kg');
+    const plus = screen.getByLabelText('Augmenter Riz Gambiaka 50 kg');
+    // SVG, pas de glyphe texte : le symbole ne peut plus flotter.
+    expect(moins.querySelector('svg')).toBeTruthy();
+    expect(plus.querySelector('svg')).toBeTruthy();
+    expect(moins.textContent).toBe('');
+    expect(plus.textContent).toBe('');
+    // Même classe, donc même zone de touch des deux côtés.
+    expect(moins.className).toBe(plus.className);
+    // Même géométrie d'icône (viewBox 24, trait 2,5) pour + et −.
+    const svgMoins = moins.querySelector('svg')!;
+    const svgPlus = plus.querySelector('svg')!;
+    expect(svgMoins.getAttribute('viewBox')).toBe('0 0 24 24');
+    expect(svgPlus.getAttribute('viewBox')).toBe('0 0 24 24');
+    expect(svgMoins.querySelector('path')?.getAttribute('stroke-width')).toBe('2.5');
+    expect(svgPlus.querySelector('path')?.getAttribute('stroke-width')).toBe('2.5');
+  });
+
+  test('carte admin : prix final avant le prix barré, pastille Promo conservée', () => {
+    semer(promo10);
+    const { container } = rendreEcran((m) => <PrixAdmin magasin={m} />);
+    expect(screen.getAllByText(/Promo −10 %/).length).toBeGreaterThan(0);
+    const ligne = screen.getByText('Riz Gambiaka 50 kg').closest('.ligne-catalogue')!;
+    const prix = ligne.querySelector('.prix-ligne strong')!;
+    expect(prix.textContent!.indexOf('20')).toBeLessThan(prix.textContent!.indexOf('22'));
+  });
+
+  test('fiche détail : grand prix final avant le prix barré, légende l’unité', () => {
+    semer(promo10);
+    const nav = { aller: vi.fn(), allerOnglet: vi.fn() };
+    const { container } = rendreEcran((m) => <DetailProduitInventaire magasin={m} produitId="P01" nav={nav} />);
+    const prix = container.querySelector('.carte-prix-produit .prix-detail')!;
+    expect(prix.textContent!.indexOf('20')).toBeLessThan(prix.textContent!.indexOf('22'));
+    expect(screen.getAllByText(/l’unité/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Promo −10 %/).length).toBeGreaterThan(0);
+  });
+});
+
 // --- v0.9.0 : moyens de paiement enregistrés (masquage) -------------------------
 
 describe('v0.9.0 : moyens de paiement enregistrés (masquage, jamais de numéro complet)', () => {

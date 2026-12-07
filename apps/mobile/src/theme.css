@@ -512,6 +512,10 @@ fieldset.champ-erreur { border-color: var(--rouge); box-shadow: 0 0 0 3px rgba(1
 .carte-ajout { border: 2px solid var(--vert-moyen); background: linear-gradient(180deg, var(--vert-clair) 0, var(--blanc) 90px); }
 .apercu-produit { display: flex; gap: 12px; align-items: center; padding: 12px; border-radius: 14px; background: var(--fond-doux); margin-bottom: 12px; }
 .apercu-produit img { width: 64px; height: 64px; object-fit: cover; border-radius: 12px; background: var(--blanc); }
+/* Carte produit v3 (0.9.2, D45) : aperçu d'ajout — prix final d'abord,
+   prix barré ensuite, pastille Promo sur sa propre ligne. */
+.apercu-produit .produit-prix s { font-weight: 400; color: #9a938a; font-size: 14px; margin-left: 5px; }
+.apercu-produit .chip-promo { margin-top: 6px; }
 .deux-colonnes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .deux-colonnes label { min-width: 0; }
 .choix-photos { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0 12px; }
@@ -538,6 +542,10 @@ label.radio input { width: 20px; height: 20px; margin: 0; flex: 0 0 auto; }
 .entete-ligne-catalogue .pastilles { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
 .entete-ligne-catalogue .pastilles .pastille { font-size: 11px; padding: 2px 8px; }
 .prix-ligne { display: flex; flex-direction: column; align-items: flex-end; text-align: right; flex: 0 0 auto; }
+/* Carte produit v3 (0.9.2, D45) : même grammaire de prix que la tuile
+   boutiquier — prix final d'abord, prix barré ensuite, plus petit et muet. */
+.prix-ligne strong { color: var(--vert-profond); }
+.prix-ligne strong s { font-weight: 400; color: #9a938a; font-size: 13px; margin-left: 4px; }
 .ligne-catalogue.ouverte { box-shadow: var(--ombre-forte); }
 .detail-ligne-catalogue { padding: 0 12px 12px; border-top: 1px solid var(--fond-doux); }
 
@@ -815,36 +823,78 @@ label.radio input { width: 20px; height: 20px; margin: 0; flex: 0 0 auto; }
 .jauge-rouge, .remplissage-rouge { background: var(--rouge); }
 .jauge .legende { display: flex; justify-content: space-between; font-size: 12px; font-weight: 700; margin-top: 4px; }
 
-/* --- Tuiles produit (photo d'abord) ---------------------------------------- */
-.grille-tuiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+/* --- Carte produit v3 (0.9.2, D45) : classique et moderne --------------------
+   Une seule grammaire visuelle pour la carte d'information du produit,
+   partout où elle apparaît (catalogue boutiquier, catalogue admin, aperçu
+   d'ajout, fiche détail) : photo en haut avec les badges posés dessus,
+   nom, format, bloc prix sur une ligne (prix final puis prix barré),
+   légende discrète, statut avec point de couleur, pastille « À commander »,
+   et le compteur épinglé en bas de la carte pour que toutes les cartes
+   d'une rangée s'alignent. Fini les hauteurs inégales, le « l'unité »
+   répété et la mention (EXEMPLE) qui flottait au milieu de la carte. */
+.grille-tuiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .tuile {
-  background: #fff; border: 1.5px solid #e7e2d6; border-radius: 18px;
-  overflow: hidden; padding: 0; text-align: left; box-shadow: var(--ombre);
-  position: relative;
+  background: #fff; border: 1px solid #e7e2d6; border-radius: 20px;
+  overflow: hidden; padding: 0; text-align: left;
+  box-shadow: 0 1px 3px rgba(28, 25, 23, 0.08);
+  position: relative; display: flex; flex-direction: column;
 }
-.tuile img { width: 100%; height: 104px; object-fit: cover; }
-.tuile .corps { padding: 10px 10px 12px; }
-.tuile .nom { font-weight: 800; font-size: 14px; line-height: 1.25; }
-.tuile .prix { font-size: 16px; font-weight: 800; color: var(--vert-profond); margin-top: 2px; }
-.tuile .stock-ligne { font-size: 12px; color: var(--texte-secondaire); margin-top: 2px; }
-.tuile-choisie, .tuile.choisie { border-color: var(--vert-profond); box-shadow: 0 0 0 3px rgba(20, 83, 45, 0.2); }
-.tuile::after {
-  content: ''; position: absolute; inset: 0; border-radius: 18px;
-  background: linear-gradient(180deg, transparent 62%, rgba(20, 83, 45, 0.05));
-  pointer-events: none;
-}
-.tuile .badge-coin { position: absolute; top: 8px; left: 8px; }
+.tuile-photo { position: relative; flex-shrink: 0; }
+.tuile-photo img { width: 100%; height: 128px; object-fit: cover; display: block; }
+.tuile .corps { padding: 12px 12px 14px; display: flex; flex-direction: column; flex: 1; }
+.tuile .nom { font-weight: 800; font-size: 15px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tuile .format { font-size: 12px; color: var(--texte-secondaire); margin-top: 2px; line-height: 1.35; }
+.tuile .prix { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 5px; font-size: 18px; font-weight: 800; color: var(--vert-profond); margin-top: 8px; line-height: 1.2; }
+.tuile .prix s { font-weight: 400; color: #9a938a; font-size: 13px; }
+.tuile .prix-legende { font-size: 12px; color: #9a938a; margin-top: 1px; }
+.tuile .statut { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--texte-secondaire); margin-top: 8px; }
+.tuile .statut .point { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.tuile .statut-ok .point { background: #16a34a; }
+.tuile .statut-ambre .point { background: #d97706; }
+.tuile .statut-rouge .point { background: #dc2626; }
+.tuile .statut-neutre .point { background: #a8a29a; }
+.tuile .chip-commande { align-self: flex-start; margin-top: 8px; background: #fef3c7; color: #92400e; font-size: 12px; font-weight: 800; border-radius: 999px; padding: 4px 10px; white-space: nowrap; }
+.tuile .tuile-action { margin-top: auto; padding-top: 12px; }
+.tuile-choisie, .tuile.choisie { border-color: var(--vert-profond); box-shadow: 0 0 0 3px rgba(20, 83, 45, 0.15); }
+.tuile-choisie .compteur-compact { border-color: var(--vert-profond); background: #f0fdf4; }
+/* Badges posés sur la photo (jamais dans le flux de texte). */
+.badge-photo { position: absolute; top: 8px; font-size: 11px; font-weight: 800; border-radius: 999px; padding: 5px 9px; line-height: 1; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); white-space: nowrap; }
+.badge-photo-promo { left: 8px; background: var(--vert-profond); color: #fff; }
+.badge-photo-nouveau { right: 8px; background: var(--ambre); color: #1c1917; border: 1px dashed var(--or, #d97706); }
+/* Fiche détail (0.9.2, D45) : carte Prix — grand prix final, prix barré
+   ensuite, légende « l'unité ». */
+.carte-prix-produit .prix-detail { font-size: 22px; color: var(--vert-profond); }
+.carte-prix-produit .prix-detail s { font-weight: 400; color: #9a938a; font-size: 15px; margin-left: 6px; }
+.carte-prix-produit .prix-legende { font-size: 12px; color: #9a938a; margin: 2px 0 0; }
 
-/* --- Compteurs + / − géants ------------------------------------------------- */
+/* --- Compteurs + / − ---------------------------------------------------------
+   v0.9.2 (D45) : les symboles + et − sont des icônes SVG (trait net,
+   épaisseur constante), centrées par flexbox dans leurs boutons avec une
+   hauteur de ligne neutre — le glyphe texte flottait et le + paraissait
+   petit ou décalé. Les deux boutons ont la même zone de touch, la même
+   taille et le même alignement vertical. */
 .compteur { display: flex; gap: 10px; align-items: center; }
 .compteur-btn, .compteur button {
   width: 56px; height: 56px; min-height: 56px; border-radius: 16px;
-  border: 1.5px solid var(--bordure); background: #fff; font-size: 28px;
-  font-weight: 800; color: var(--vert-profond); flex-shrink: 0; box-shadow: var(--ombre);
+  border: 1.5px solid var(--bordure); background: #fff;
+  color: var(--vert-profond); flex-shrink: 0; box-shadow: var(--ombre);
+  display: flex; align-items: center; justify-content: center;
+  line-height: 0; padding: 0;
 }
+.compteur-btn svg, .compteur button svg { width: 26px; height: 26px; display: block; }
 .compteur-btn:active, .compteur button:active { transform: scale(0.93); background: var(--vert-clair); }
 .compteur-btn:disabled, .compteur button:disabled { opacity: 0.4; }
 .compteur-valeur, .compteur .valeur { font-size: 30px; font-weight: 800; min-width: 56px; text-align: center; }
+/* Variante compacte (carte produit v3) : une pilule unique, boutons 40 px,
+   mêmes icônes SVG centrées. */
+.compteur-compact { gap: 2px; background: #fff; border: 1.5px solid var(--bordure); border-radius: 999px; padding: 3px; }
+.compteur-compact .compteur-btn, .compteur-compact button {
+  width: 40px; height: 40px; min-height: 40px; border-radius: 999px;
+  border: none; box-shadow: none; background: transparent;
+}
+.compteur-compact .compteur-btn svg, .compteur-compact button svg { width: 20px; height: 20px; }
+.compteur-compact .compteur-valeur, .compteur-compact .valeur { font-size: 20px; min-width: 44px; }
+.compteur-compact .compteur-btn:active, .compteur-compact button:active { background: var(--vert-clair); transform: scale(0.94); }
 
 /* --- Actions rapides (style Wave / Orange Money) ---------------------------- */
 .actions-rapides { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }

@@ -1642,8 +1642,10 @@ export function PrixAdmin({
                 </span>
               </span>
               <span className="prix-ligne">
+                {/* Carte produit v3 (0.9.2, D45) : prix final d'abord, prix
+                    barré ensuite — même ordre que la tuile boutiquier. */}
                 {promo ? (
-                  <strong><s>{fcfa(publie.vente)}</s> {fcfa(prixRemise)}</strong>
+                  <strong>{fcfa(prixRemise)}<s>{fcfa(publie.vente)}</s></strong>
                 ) : (
                   <strong>{fcfa(publie.vente)}</strong>
                 )}

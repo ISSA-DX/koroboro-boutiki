@@ -413,16 +413,22 @@ export function AjoutProduitAdmin({
           <div className="etiquette">
             {(categorie === '__autre' ? autreCategorie : categorie) || 'Type'} · {formatLivraison}
           </div>
+          {/* Carte produit v3 (0.9.2, D45) : prix final d'abord, prix barré
+              ensuite, pastille Promo sur sa propre ligne. */}
           <div className="produit-prix">
             {apercuRemiseProduit ? (
               <>
-                <s>{fcfa(vente)}</s> {fcfa(apercuRemiseProduit.prixFinal)}{' '}
-                <span className="pastille pastille-ok">Promo {apercuRemiseProduit.libelle}</span>
+                {fcfa(apercuRemiseProduit.prixFinal)}<s>{fcfa(vente)}</s>
               </>
             ) : (
               Number.isFinite(vente) ? fcfa(vente) : '— F CFA'
             )}
           </div>
+          {apercuRemiseProduit && (
+            <div className="chip-promo">
+              <span className="pastille pastille-ok">Promo {apercuRemiseProduit.libelle}</span>
+            </div>
+          )}
         </div>
       </div>
 

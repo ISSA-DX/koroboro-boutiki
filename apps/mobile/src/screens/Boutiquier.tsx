@@ -600,7 +600,10 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
         Remet chaque produit à surveiller au niveau de 7 jours de stock (EXEMPLE). Vous gardez la main sur les quantités.
       </p>
 
-      {/* Tuiles 2 colonnes : la photo d'abord, compteur intégré (design v2). */}
+      {/* Tuiles 2 colonnes : carte produit v3 (0.9.2, D45) — photo avec
+          badges posés dessus, nom, format, bloc prix sur une ligne,
+          légende discrète, statut à point de couleur, pastille
+          « À commander », compteur compact épinglé en bas de la carte. */}
       <div className="grille-tuiles">
         {visibles.map((p) => {
           const q = panier[p.id] ?? 0;
@@ -609,27 +612,34 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
           const nouveau = estNouveauProduit(p, stock);
           const suggeree = quantiteSuggeree(p, stock);
           const promo = promotionDe(p);
+          // Ton du point de statut : mêmes seuils que la jauge (1 j rouge,
+          // 3 j ambre), neutre pour un produit Nouveau.
+          const statutTon = nouveau
+            ? 'neutre'
+            : !Number.isFinite(jours)
+              ? 'ok'
+              : jours <= 1
+                ? 'rouge'
+                : jours <= 3
+                  ? 'ambre'
+                  : 'ok';
           return (
-            <div key={p.id} className={`tuile ${q > 0 ? 'tuile-choisie' : ''}`}>
-              <img src={p.image} alt={p.nom} loading="lazy" />
-              {nouveau && <span className="badge-coin pastille pastille-nouveau">◆ Nouveau</span>}
+            <div key={p.id} className={`tuile${q > 0 ? ' tuile-choisie' : ''}`}>
+              <div className="tuile-photo">
+                <img src={p.image} alt={p.nom} loading="lazy" />
+                {promo && <span className="badge-photo badge-photo-promo">Promo {libellePromotion(promo)}</span>}
+                {nouveau && <span className="badge-photo badge-photo-nouveau">◆ Nouveau</span>}
+              </div>
               <div className="corps">
                 <div className="nom">{p.nom}</div>
+                <div className="format">{p.formatLivraison} · {p.formatVente}</div>
                 <div className="prix">
-                  {promo ? (
-                    <>
-                      {fcfa(prixDe(p))}{' '}
-                      <s style={{ fontWeight: 400, color: '#6b7280' }}>{fcfa(prixBrutDe(p))}</s>{' '}
-                      <span className="pastille pastille-ok">Promo {libellePromotion(promo)}</span>{' '}
-                      <small style={{ fontWeight: 400 }}>l’unité (EXEMPLE)</small>
-                    </>
-                  ) : (
-                    <>
-                      {fcfa(prixDe(p))} <small style={{ fontWeight: 400 }}>l’unité (EXEMPLE)</small>
-                    </>
-                  )}
+                  {fcfa(prixDe(p))}
+                  {promo && <s>{fcfa(prixBrutDe(p))}</s>}
                 </div>
-                <div className="stock-ligne">
+                <div className="prix-legende">l’unité · (EXEMPLE)</div>
+                <div className={`statut statut-${statutTon}`}>
+                  <span className="point" aria-hidden="true" />
                   {nouveau
                     ? 'Pas encore en stock'
                     : Number.isFinite(jours)
@@ -637,11 +647,9 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
                       : `En stock : ${stock}`}
                 </div>
                 {suggeree > 0 && (
-                  <div className="stock-ligne" style={{ color: '#92400e', fontWeight: 700 }}>
-                    À commander : {suggeree} pour 7 jours
-                  </div>
+                  <span className="chip-commande">À commander : {suggeree}</span>
                 )}
-                <div style={{ marginTop: 10 }}>
+                <div className="tuile-action">
                   <Compteur
                     valeur={q}
                     min={0}
@@ -649,10 +657,8 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
                     onChanger={(v) => fixerQuantite(p, v)}
                     libelle={p.nom}
                     disabled={!p.enStock}
+                    compact
                   />
-                </div>
-                <div className="etiquette" style={{ marginTop: 6, marginBottom: 0 }}>
-                  {p.formatLivraison} · {p.formatVente}
                 </div>
               </div>
             </div>
