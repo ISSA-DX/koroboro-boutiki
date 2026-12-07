@@ -641,19 +641,17 @@ export function DetailProduitInventaire({
 
       {/* --- Prix ---------------------------------------------------------------- */}
       <h2>Prix</h2>
-      <div className="carte">
+      {/* Carte produit v3 (0.9.2, D45) : grand prix final, prix barré
+          ensuite, légende « l'unité », pastille Promo inchangée. */}
+      <div className="carte carte-prix-produit">
         <div className="ligne">
           <span>Prix de vente</span>
-          <strong>
-            {promoDetail ? (
-              <>
-                <s>{fcfa(prixBrutDetail)}</s> {fcfa(prixFinalDetail)}
-              </>
-            ) : (
-              fcfa(prixBrutDetail)
-            )}
+          <strong className="prix-detail">
+            {fcfa(prixFinalDetail)}
+            {promoDetail && <s>{fcfa(prixBrutDetail)}</s>}
           </strong>
         </div>
+        <p className="prix-legende">l’unité</p>
         {promoDetail ? (
           <p>
             <span className="pastille pastille-ok">Promo {libellePromotion(promoDetail)}</span>{' '}
