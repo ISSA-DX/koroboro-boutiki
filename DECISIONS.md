@@ -891,3 +891,217 @@ supplémentaires) et n° 6 (variantes) restent ouvertes pour la 0.6.0.
 - **Tests** : mobile 97/97 (85 de base + 12 nouveaux), serveur 43/43
   (42 de base + 1 nouveau), build web 0 erreur.
 - **Version** : 0.5.0, versionCode 8. Tag de release : `v0.5.0-android`.
+
+## D32 — Plateforme Livreur : tournée, livraison partielle, caisse, historique, guide (2026-12-08, demande d'Issa)
+
+**Contexte :** Issa a demandé de travailler la plateforme Livreur en parallèle
+du redesign Boutiquier. Audit du parcours livreur (spec v2 §4.3, L01–L06) :
+la tournée affichait tous les arrêts dépliés avec leurs formulaires complets
+sur une seule page très longue, sans adresse ni téléphone par arrêt, sans
+bouton « Appeler », avec les allocations de tous les livreurs et de tous les
+jours ; une livraison partielle (produit manquant / abîmé) n'avait pas de
+parcours — le livreur devait soit tout confirmer, soit signaler un problème
+qui bloquait la livraison ; la caisse n'avait pas de remise des espèces à
+l'admin ; l'historique était figé (graine EXEMPLE) et la tournée terminée
+disparaissait ; le livreur n'avait pas de guide de première ouverture.
+
+**Décision :** améliorations de développement 0.6.0, dans la copie de travail
+`koroboro-boutiki-livreur-060-staging` (arbre 0.5.0 vérifié, main 3bdac08).
+Aucun upload GitHub, aucune PR — la mise en ligne attend la revue d'Issa
+(et la vérification du travail de Claude sur le repo).
+
+- **Tournée : liste compacte + détail d'arrêt (L01/L02)** : un arrêt à la
+  fois — la liste montre le statut, le montant et l'adresse ; le détail
+  s'ouvre au tap (« Ouvrir l'arrêt » / « Voir le détail ») avec les
+  produits, l'encaissement et le signalement. Barre de progression
+  (« X arrêt(s) sur Y livré(s) ») et pastille « Prochain arrêt » sur le
+  premier arrêt non résolu. Total de la tournée affiché en grand.
+- **Adresse + téléphone + « Appeler » (L01)** : chaque boutique a une
+  adresse descriptive EXEMPLE (`Boutique.adresse` — « Près du marché de… »)
+  affichée sur l'arrêt, et un lien `tel:+223…` vers son téléphone EXEMPLE.
+- **Allocations filtrées** : le livreur ne voit que SES allocations, pour
+  la tournée du jour (même livreur, même jour) — plus celles des autres
+  livreurs ni des autres jours.
+- **Livraison partielle (L02/L06)** : chaque produit est vérifié
+  (Livré / Manquant / Abîmé, bouton « Tout livré ») ; seuls les produits
+  livrés sont encaissés (valeur livrée = Σ prix × quantité des lignes
+  livrées) ; un signalement part automatiquement à l'admin pour les
+  produits non livrés (motif « Produit manquant » ou « Colis abîmé »).
+  Charge `livraison` : `montantEncaisse` = valeur livrée et
+  `motifEcart` = « Produit manquant » par défaut (requis côté serveur
+  quand le montant diffère du total) — la règle 422 existante est
+  respectée, aucun changement serveur.
+- **Signalement en grandes cartes (L03)** : les 8 motifs sont des boutons
+  à toucher (plus de menu déroulant), avec la précision en texte.
+  Photo : toujours impossible dans cette maquette (prise de photo avec
+  l'appareil = phase suivante).
+- **Caisse : remise des espèces (L02)** : bouton « J'ai remis les espèces
+  à l'admin » avec le montant, le reste à remettre et l'historique des
+  remises du jour. Action locale `remise_caisse` (sans charge serveur —
+  aucun endpoint de remise côté serveur) ; la remise n'est visible que
+  sur ce téléphone tant qu'il n'y a pas de serveur hébergé.
+- **Historique réel (L04)** : la tournée terminée est archivée
+  (`tourneesPassees` dans l'état local, persisté) et apparaît dans
+  l'historique avec son détail (arrêts, montants, problèmes) ; total du
+  mois en haut ; détail d'une tournée au tap.
+- **Guide du livreur** : 3 écrans à la première ouverture (tournée,
+  livrer/encaisser, signaler/remettre), re-voyable depuis l'onglet
+  « File » (« Revoir le guide du livreur »).
+- **Garanties** : « Commandes par boutique » conservée ; un seul bouton
+  « Se déconnecter » ; le livreur ne voit toujours ni les prix d'achat,
+  ni les marges, ni les cahiers de crédit ; paiements simulés étiquetés ;
+  démo hors ligne inchangée.
+- **Tests** : mobile 109/109 (97 de base + 12 nouveaux), serveur 44/44
+  (43 de base + 1 nouveau : livraison partielle acceptée côté serveur),
+  build web 0 erreur.
+- **Version** : 0.6.0, versionCode 9. Tag de release prévu : `v0.6.0-android`
+  (après revue d'Issa).
+
+## D33 — Design v2 « Comptoir » — PARTIE A : thème + coque app, boutiquier 0.7.0 (2026-12-08, demande d'Issa)
+
+**Contexte :** le redesign boutiquier v2 PRO (« Comptoir ») a été livré comme
+prototype interactif (`koroboro-boutiki-boutiquier-design/prototype-v2.html`,
+DESIGN-SYSTEM.md §12, ANALYSE-ET-PROPOSITION.md §8) : Plus Jakarta Sans,
+fond Mali animé, zone sûre corrigée, bottom sheets, nouvelles classes de
+composants. La PARTIE A porte le thème et la coque dans l'app ; la PARTIE B
+(écrans boutiquier, autre agent, en parallèle) utilise les classes définies
+ici telles quelles. Arbre de travail `koroboro-boutiki-design-v2-070-staging`
+(copie 0.6.0 livreur). Aucun upload GitHub, aucune PR — la mise en ligne
+attend la revue d'Issa (et la vérification du travail de Claude sur le repo).
+
+**Décision :** implémentation 0.7.0, thème + coque seulement — aucun écran
+`apps/mobile/src/screens/*.tsx` touché, aucun changement `server/`, aucun
+test modifié.
+
+- **Police** : `plus-jakarta-sans.woff2` (27 Ko, embarqué, hors ligne)
+  copié dans `apps/mobile/public/fonts/`, `@font-face` dans `theme.css`
+  (url `/fonts/plus-jakarta-sans.woff2`). Police scopée à
+  `.espace-boutiquier` : l'admin D30, le livreur et l'animateur gardent la
+  police système. Chiffres tabulaires (`tabular-nums`) sur montants et
+  quantités ; fond papier `#FBF8F1` sous `.espace-boutiquier`.
+- **Tokens v2** (scopés boutiquier) : `--papier #FBF8F1`, `--or #D97706`,
+  `--vert-doux #F0FDF4`, 4 ombres (`--ombre`, `--ombre-md`, `--ombre-forte`,
+  `--ombre-flottante`), rayons `--r-lg 26px` / `--r-sm 12px`.
+- **Contrat de classes** (nouvelles, pour la PARTIE B) : `.tiroir`,
+  `.tiroir-montant`, `.carte-matin`, `.carte-matin-numero`, `.jauge`,
+  `.jauge-remplissage`, `.jauge-ok`, `.jauge-ambre`, `.jauge-rouge`,
+  `.grille-tuiles`, `.tuile`, `.tuile-choisie`, `.compteur`, `.compteur-btn`,
+  `.compteur-valeur`, `.actions-rapides`, `.action-rapide`, `.feuille`,
+  `.voile`, `.feuille-poignee`, `.etat-vide`, `.toast`, `.pastille-nouveau`
+  (bordure pointillée or), `.bandeau-simulation` (noir/or), `.code-cases`,
+  `.code-case`, `.carte-client`, `.avatar-client`, `.panier-collant`,
+  `.progression`, `.barre-progression`, `.gros-caracteres` (corps 18 px,
+  titres 29 px, boutons 19 px). Toutes définies ; les formes imbriquées du
+  prototype (`.tiroir .montant`, `.tuile.choisie`, `.compteur button`,
+  `.code-chiffres input`…) sont stylées aussi, en alias.
+- **Zone sûre (bug v2, ANALYSE §8.1)** : le prototype corrigeait le bug avec
+  une barre de statut simulée de 48 px en flux normal dans son cadre
+  téléphone — impossible dans la vraie app, qui n'a pas de fausse barre.
+  Ici `.entete-app` prend `padding-top: calc(10px +
+  env(safe-area-inset-top, 0px))` ; `index.html` a déjà
+  `viewport-fit=cover`. Sur un appareil sans encoche l'inset vaut 0 et le
+  10 px de respiration reste ; rien ne peut passer sous la barre de statut
+  du système.
+- **Fond Mali (ANALYSE §8.2)** : les 3 couches SVG data-URI du prototype
+  (bogolan losanges verts, indigo vagues bleues, Dogon zigzags ocre,
+  opacité ~7 %) sont reprises à l'identique, mais en `position: fixed` sur
+  la fenêtre (le prototype les avait en `absolute` dans le cadre 390×824) ;
+  2 médaillons (`.medaillon`, rotation 140 s / 170 s), lueur ambre/indigo,
+  dérive lente 70–95 s, frise bogolan 26 s. Parallaxe au scroll (facteurs
+  0,05 / 0,10 / 0,15, `requestAnimationFrame`, `transform` uniquement) et
+  onde dorée au tap (`.onde`, 0,7 s, `pointerdown`) — rendus seulement quand
+  `role === 'boutiquier'`. `prefers-reduced-motion` coupe tout. Les cartes
+  restent blanches et opaques.
+- **En-tête cliquable** : logo + nom ramènent à l'accueil du rôle
+  (`setOnglet('accueil')` + `setDetail(null)`), tous rôles.
+- **Déconnexion en bottom sheet** : nouveau composant `Feuille` dans
+  `components/ui.tsx` (voile + feuille + poignée, « Oui, se déconnecter »
+  rouge + « Annuler ») ; le bouton du pied (texte « Se déconnecter »
+  inchangé) ouvre la feuille, la confirmation appelle la déconnexion
+  existante. Un seul bouton « Se déconnecter » dans le pied (D27 conservé).
+- **Gros caractères** : `main.tsx` applique `gros-caracteres` sur
+  `document.documentElement` au démarrage si `localStorage
+  'koroboro-gros-caracteres' === '1'` (réglage posé par « Ma boutique »,
+  PARTIE B).
+- **Écarts au contrat de classes** : `.panier-collant` et `.progression` /
+  `.barre-progression` n'existent pas dans le prototype (le prototype
+  montre le récapitulatif du panier en carte verte en bas de l'écran panier
+  et utilise `.barre-progres` + `<i>`) — ils sont définis ici dans le même
+  langage visuel (panier collant vert, piste 8 px) ; `.pastille-nouveau`
+  utilise une bordure pointillée or `#D97706` (le prototype mettait
+  `#92400e`) ; les médaillons/lueur/onde du prototype s'appelaient
+  `.fm-medaillon` / `.fm-lueur` / `.ondes` — les noms du contrat
+  (`.medaillon`, `.lueur`, `.onde`) sont utilisés, les anciens noms restent
+  en alias CSS. La « respiration » du fond au changement d'écran (`.respire`,
+  950 ms) est définie en CSS mais non déclenchée (PARTIE B, si besoin).
+- **Garanties** : aucune classe existante renommée ; styles admin
+  (`.espace-admin`), livreur, animateur inchangés ; démo hors ligne
+  inchangée ; paiements simulés étiquetés.
+- **Tests** : typecheck `tsc --noEmit` 0 erreur (les tests existants ne
+  sont pas modifiés ; le build final est fait par le parent).
+- **Version** : 0.7.0, versionCode 10. Tag de release prévu : `v0.7.0-android`
+  (après revue d'Issa).
+
+## D34 — Plateforme Admin : tableau de bord réseau façon SerQ (2026-12-08, demande d'Issa)
+
+Demande d'Issa (message + image de référence SerQ, 2026-12-08) : retravailler
+la plateforme admin en parallèle — plus de fonctionnalités et de capacités
+pour gérer et visualiser facilement, et une amélioration considérable de
+l'interface comme celle de l'image (dashboard SerQ : navigation latérale,
+cartes KPI avec tendances, graphique de tendances, donut, filtres, tableaux
+propres ; app mobile avec hero, catégories, navigation basse à bouton
+central). Instruction générale d'Issa : « Ajoutez tout ce qui est logique,
+normal et opérable » — ne pas bloquer sur les choix en attente ; les vraies
+informations (vrais noms, produits, prix) seront collectées plus tard.
+
+- **Tableau de bord réseau (nouveau)** : filtre par quartier (Tous /
+  Kalaban Coura / Sébénikoro / Badalabougou) en puces sous le titre — tout
+  le tableau de bord suit le filtre (KPI, « Commandes par boutique »,
+  anneau « Santé du stock », section « Ventes & stock », alertes). Le
+  filtre ne fait que découper les mêmes données EXEMPLE.
+- **KPI repensés façon SerQ** : pastille icône, valeur 26 px, liseré coloré
+  par ton (vert / or / rouge / bleu) ; 2 nouvelles cartes : « Ventes 14 j
+  — Total réseau » (FCFA + unités) et « Crédit clients dû » (total réseau
+  + nombre de clients). Les 5 KPI existants sont conservés.
+- **Nouvelle section « Vue réseau »** (composant `VueReseauAdmin`,
+  helpers purs `lib/tableau-bord-admin.ts`) : donut « Ventes par type de
+  produit — 14 jours » (SVG, même patron que l'anneau), barre empilée
+  « Commandes par statut » (7 statuts, légende avec effectifs),
+  classement « Top boutiques » (ventes 14 j, rang 1/2/3 doré), bouton
+  « Partager le récapitulatif réseau » (texte court à copier pour
+  WhatsApp, mêmes chiffres que le tableau de bord — pas d'envoi direct,
+  comme le bon de préparation).
+- **Cartes de pilotage** (composant `CartesPilotageAdmin`) : tournée du
+  jour (arrêts livrés/total, montants), crédit clients (total réseau, plus
+  gros dû), équipe terrain (visites animateur à faire, diagnostics
+  remontés) — avec boutons vers Tournées, Finances, Notifications.
+- **Bouton d'action central « + »** dans la navigation basse admin
+  (façon « Quick Book » SerQ, cercle or surélevé, admin seulement) : ouvre
+  directement le formulaire « Ajouter un produit » (même intention que le
+  raccourci du tableau de bord, 0.5.0).
+- **Bouton « Voir les dossiers en attente »** dans « À traiter
+  aujourd'hui » quand une boutique est en attente (B112).
+- **Décision d'Issa (2026-12-08)** : les produits « Nouveau » restent
+  commandables (comportement inchangé de l'app ; le prototype disait
+  qu'ils ne se commandent pas — tranché par Issa en faveur de la
+  commande).
+- **Correction** : id de tournée en double corrigé — tournée du jour
+  `T-2026-12-12` (Samedi 12 déc. 2026), tournée passée `T-2026-12-05` ;
+  le test d'archive attend désormais `T-2026-12-12`.
+- **Choix notés (instruction « logique, normal et opérable »)** : pas de
+  filtre de période 7 j / 30 j — les données EXEMPLE ne couvrent que
+  14 jours, une tendance hebdomadaire serait inventée ; pas de recherche
+  dans l'onglet Boutiques (5 boutiques seulement — le filtre quartier du
+  tableau de bord suffit) ; le donut par type et le classement utilisent
+  les ventes 14 j existantes, aucune donnée nouvelle.
+- **Garanties** : identité D30 conservée (bandeau vert + « ESPACE ADMIN »
+  doré, frise bogolan, papier chaud) ; « Commandes par boutique » par
+  boutique conservée ; le seul total réseau s'appelle « Total réseau » ;
+  un seul bouton « Se déconnecter » ; démo hors ligne inchangée ;
+  paiements simulés étiquetés ; admin, livreur, animateur et boutiquier
+  hors tableau de bord inchangés (le bouton central est admin seulement).
+- **Tests** : mobile 124/124 (117 + 7 nouveaux : helpers, vue réseau,
+  filtre quartier, récapitulatif, bouton central), serveur 44/44, build
+  web 0 erreur.
+- **Version** : 0.8.0, versionCode 11. Tag de release prévu : `v0.8.0-android`
+  (après revue d'Issa).
