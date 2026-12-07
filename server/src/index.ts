@@ -49,10 +49,19 @@ import {
   type ErreurMetier,
 } from './lib/commandes.js';
 import {
-  validerPromotionServeur,
+  creerPromotionServeur,
+  prixVentePublieServeur,
   type TypePromotionServeur,
 } from './lib/promotions.js';
 import { validerChargeMoyen } from './lib/moyens.js';
+import {
+  creerBoutiqueAvecDefaut,
+  creerDemandeChangement,
+  definirMoyenDefautBoutique,
+  serialiserDemande,
+  serialiserMoyenDefaut,
+  traiterDemandeChangement,
+} from './lib/moyen-defaut.js';
 import { enregistrerTransaction, serialiserTransaction } from './lib/transactions.js';
 import { traiterAction, normaliserMotifSignalement, type ActionSyncRecue } from './lib/sync.js';
 import { boutiquesDuProduit, creerProduit, modifierProduit, produitVisible, retirerProduit } from './lib/catalogue.js';
@@ -721,6 +730,7 @@ app.get('/api/commandes/:id/messages', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREU
       commandeId: String(req.params.id),
       role: req.role ?? '',
       boutiqueId: req.boutiqueId,
+      livreurNom: req.nom,
     });
     res.json(messages);
   } catch (e) {
@@ -742,6 +752,11 @@ app.post('/api/commandes/:id/messages', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVRE
     }
     if (req.role === 'BOUTIQUIER' && req.boutiqueId !== commande.boutiqueId) {
       res.status(403).json({ erreur: 'Ce fil appartient à une autre boutique.' });
+      return;
+    }
+    // v0.9.1 (D42) : un livreur n'écrit que dans les fils de SES commandes.
+    if (req.role === 'LIVREUR' && commande.livreur !== req.nom) {
+      res.status(403).json({ erreur: 'Ce fil appartient à un autre livreur.' });
       return;
     }
     const { message, dejaExistant } = await creerMessageLivraison(prisma, {
@@ -1010,31 +1025,28 @@ app.post('/api/promotions', exigerRole('ADMIN'), async (req, res) => {
       return;
     }
     // Prix de vente en vigueur (pour borner une remise fixe).
-    const liste = await prisma.listePrix.findFirst({ orderBy: { valideDu: 'desc' } });
-    const prix = liste
-      ? await prisma.prix.findUnique({ where: { produitId_listeId: { produitId: produit.id, listeId: liste.id } } })
-      : null;
-    const prixVente = prix?.prixVente ?? 0;
+    const prixVente = await prixVentePublieServeur(prisma, produit.id);
     if (type === 'MONTANT_FIXE' && prixVente <= 0) {
       res.status(409).json({ erreur: 'Aucun prix publié pour ce produit — la remise fixe ne peut pas être bornée.' });
       return;
     }
-    const erreur = validerPromotionServeur({ produitId, type, valeur, debut, fin }, prixVente);
-    if (erreur) {
-      res.status(400).json({ erreur });
-      return;
-    }
-    const creee = await prisma.promotion.create({
-      data: {
+    const resultat = await creerPromotionServeur(
+      prisma,
+      {
         produitId: produit.id,
         type: type as TypePromotionServeur,
         valeur: Number(valeur),
-        debut: new Date(`${String(debut)}T00:00:00Z`),
-        // Fin de journée : la promotion vaut tout le dernier jour.
-        fin: new Date(`${String(fin)}T23:59:59Z`),
+        debut: String(debut),
+        fin: String(fin),
         creePar: req.nom ?? 'Admin central',
       },
-    });
+      prixVente,
+    );
+    if ('erreur' in resultat) {
+      res.status(400).json({ erreur: resultat.erreur });
+      return;
+    }
+    const creee = resultat.promotion;
     res.status(201).json({
       ...creee,
       debut: creee.debut.toISOString().slice(0, 10),
@@ -1131,6 +1143,114 @@ app.delete('/api/moyens-enregistres/:id', exigerRole('BOUTIQUIER', 'ADMIN'), asy
   }
   await prisma.moyenEnregistre.update({ where: { id: existant.id }, data: { actif: false } });
   res.json({ ok: true, id: existant.id });
+});
+
+// --- Moyen de paiement par défaut du boutiquier (v0.9.1, D41) --------------
+// Choisi à la création du compte, affiché sur les informations du
+// boutiquier, modifiable par lui ou par l'admin (directement ou sur sa
+// demande). Seul le masqué est accepté et stocké — une donnée bancaire
+// brute est refusée (422), voir lib/moyens.ts et lib/moyen-defaut.ts.
+app.post('/api/boutiques', exigerRole('ADMIN'), async (req, res) => {
+  try {
+    const corps = req.body as Record<string, unknown>;
+    const moyenDefaut = (corps.moyenDefaut ?? {}) as Record<string, unknown>;
+    const cree = await creerBoutiqueAvecDefaut(prisma, {
+      nom: String(corps.nom ?? ''),
+      gerant: String(corps.gerant ?? ''),
+      telephone: String(corps.telephone ?? ''),
+      quartier: String(corps.quartier ?? ''),
+      adresse: String(corps.adresse ?? ''),
+      rccm: typeof corps.rccm === 'string' ? corps.rccm : undefined,
+      capacite: typeof corps.capacite === 'string' ? corps.capacite : undefined,
+      moyenDefaut,
+    });
+    res.status(201).json(cree);
+  } catch (e) {
+    gererErreur(res, e);
+  }
+});
+
+app.get('/api/boutiques/:id/moyen-defaut', exigerRole('ADMIN', 'BOUTIQUIER'), async (req, res) => {
+  try {
+    const boutiqueId = String(req.params.id);
+    if (req.role === 'BOUTIQUIER' && req.boutiqueId !== boutiqueId) {
+      res.status(403).json({ erreur: 'Vous ne pouvez voir que le moyen de paiement de votre propre boutique.' });
+      return;
+    }
+    const boutique = await prisma.boutique.findUnique({ where: { id: boutiqueId } });
+    if (!boutique) {
+      res.status(404).json({ erreur: 'Boutique introuvable.' });
+      return;
+    }
+    res.json({ boutiqueId, moyenDefaut: serialiserMoyenDefaut(boutique) });
+  } catch (e) {
+    gererErreur(res, e);
+  }
+});
+
+app.patch('/api/boutiques/:id/moyen-defaut', exigerRole('ADMIN', 'BOUTIQUIER'), async (req, res) => {
+  try {
+    const boutiqueId = String(req.params.id);
+    if (req.role === 'BOUTIQUIER' && req.boutiqueId !== boutiqueId) {
+      res.status(403).json({ erreur: 'Vous ne pouvez changer que le moyen de paiement de votre propre boutique.' });
+      return;
+    }
+    const miseAJour = await definirMoyenDefautBoutique(prisma, boutiqueId, req.body as Record<string, unknown>);
+    res.json({ boutiqueId, moyenDefaut: serialiserMoyenDefaut(miseAJour) });
+  } catch (e) {
+    gererErreur(res, e);
+  }
+});
+
+app.post('/api/demandes-changement-moyen', exigerRole('BOUTIQUIER'), async (req, res) => {
+  try {
+    const boutiqueId = req.boutiqueId;
+    if (!boutiqueId) {
+      res.status(403).json({ erreur: 'Ce compte boutiquier n’est rattaché à aucune boutique.' });
+      return;
+    }
+    const demande = await creerDemandeChangement(prisma, boutiqueId, req.body as Record<string, unknown>);
+    res.status(201).json(serialiserDemande(demande));
+  } catch (e) {
+    gererErreur(res, e);
+  }
+});
+
+app.get('/api/demandes-changement-moyen', exigerRole('ADMIN', 'BOUTIQUIER'), async (req, res) => {
+  try {
+    const ou: Record<string, unknown> = {};
+    if (req.role === 'BOUTIQUIER') {
+      if (!req.boutiqueId) {
+        res.status(403).json({ erreur: 'Ce compte boutiquier n’est rattaché à aucune boutique.' });
+        return;
+      }
+      ou.boutiqueId = req.boutiqueId;
+    }
+    const demandes = await prisma.demandeChangementMoyen.findMany({
+      where: ou,
+      include: { boutique: true },
+      orderBy: { creeLe: 'desc' },
+    });
+    res.json(demandes.map((d) => serialiserDemande(d, d.boutique.nom)));
+  } catch (e) {
+    gererErreur(res, e);
+  }
+});
+
+app.patch('/api/demandes-changement-moyen/:id', exigerRole('ADMIN'), async (req, res) => {
+  try {
+    const corps = req.body as Record<string, unknown>;
+    const traitee = await traiterDemandeChangement(
+      prisma,
+      String(req.params.id),
+      String(corps.decision ?? ''),
+      typeof corps.motifRefus === 'string' ? corps.motifRefus : undefined,
+      req.nom ?? undefined,
+    );
+    res.json(serialiserDemande(traitee));
+  } catch (e) {
+    gererErreur(res, e);
+  }
 });
 
 // --- Registre des transactions (v0.9.0, admin seul) ---------------------------
@@ -1479,24 +1599,27 @@ app.get('/api/notifications', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVREUR', 'ANIM
     orderBy: { creeLe: 'desc' },
     take: 100,
   });
-  // Visibilité (v0.9.0, D37) : la notification s'adresse à mon rôle
-  // (si elle en a un), à ma boutique (si elle en a une), ou à tout le
-  // monde. Avant, une notification ciblée « ADMIN » + une boutique se
-  // montrait aussi au boutiquier de cette boutique (le rôle était ignoré
+  // Visibilité (v0.9.0, D37 ; v0.9.1, D42) : la notification s'adresse à
+  // mon rôle (si elle en a un), à ma boutique (si elle en a une), à un
+  // livreur nommément (si elle en a un — seul ce livreur la voit), ou à
+  // tout le monde. Avant, une notification ciblée « ADMIN » + une boutique
+  // se montrait aussi au boutiquier de cette boutique (le rôle était ignoré
   // dès que la boutique correspondait).
   const visibles = notifications.filter(
     (n) =>
       (!n.role || n.role === req.role) &&
-      (!n.boutiqueId || n.boutiqueId === req.boutiqueId || req.role === 'ADMIN'),
+      (!n.boutiqueId || n.boutiqueId === req.boutiqueId || req.role === 'ADMIN') &&
+      (!n.livreurNom || n.livreurNom === req.nom || req.role === 'ADMIN'),
   );
   res.json(visibles);
 });
 
 app.post('/api/notifications', exigerRole('ADMIN'), async (req, res) => {
   try {
-    const { role, boutiqueId, titre, message } = req.body as {
+    const { role, boutiqueId, livreurNom, titre, message } = req.body as {
       role?: RoleHeader;
       boutiqueId?: string;
+      livreurNom?: string;
       titre: string;
       message: string;
     };
@@ -1512,8 +1635,12 @@ app.post('/api/notifications', exigerRole('ADMIN'), async (req, res) => {
       res.status(400).json({ erreur: `Rôle invalide : ${role}.` });
       return;
     }
+    if (livreurNom !== undefined && (typeof livreurNom !== 'string' || livreurNom.trim() === '' || livreurNom.length > 100)) {
+      res.status(400).json({ erreur: 'Nom de livreur destinataire invalide.' });
+      return;
+    }
     const n = await prisma.notification.create({
-      data: { role: role ?? null, boutiqueId: boutiqueId ?? null, titre, message },
+      data: { role: role ?? null, boutiqueId: boutiqueId ?? null, livreurNom: livreurNom?.trim() ?? null, titre, message },
     });
     res.status(201).json(n);
   } catch (e) {
@@ -1533,6 +1660,12 @@ app.patch('/api/notifications/:id/lue', exigerRole('BOUTIQUIER', 'ADMIN', 'LIVRE
     return;
   }
   if (n.boutiqueId && req.boutiqueId && n.boutiqueId !== req.boutiqueId) {
+    res.status(403).json({ erreur: 'Cette notification ne vous est pas adressée.' });
+    return;
+  }
+  // v0.9.1 (D42) : une notification adressée à un livreur nommément ne
+  // peut être marquée lue que par lui (l'admin garde la main).
+  if (n.livreurNom && req.role !== 'ADMIN' && n.livreurNom !== req.nom) {
     res.status(403).json({ erreur: 'Cette notification ne vous est pas adressée.' });
     return;
   }
