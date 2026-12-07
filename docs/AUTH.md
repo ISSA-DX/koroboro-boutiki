@@ -41,11 +41,27 @@ espaces rognés). Le token de session porte l'identifiant utilisé
   de test est **1234** pour tous les comptes du seed, et il est
   affiché à l'écran en mode dev.
 - En production, le code 1234 ne doit **jamais** être accepté : le
-  code doit être un code à usage unique envoyé par SMS et haché en
-  bcrypt/argon2 (aujourd'hui : SHA-256 + sel fixe, **dev seulement**).
+  serveur le refuse explicitement sur `/api/auth/verifier-code` et
+  `/api/auth/login` (401 générique, v0.9.0, D37), même si une base de
+  production a été remplie avec le seed. Le code doit être un code à
+  usage unique envoyé par SMS.
+- Hachage des codes (v0.9.0) : scrypt avec sel aléatoire par compte
+  (`scrypt:<sel>:<dérivé>`) ; les anciens hachés SHA-256 à sel fixe
+  (bases de développement) restent acceptés et sont migrés vers scrypt
+  à la première connexion réussie.
 - Le secret de signature des sessions (`KOROBORO_SESSION_SECRET`)
-  doit être défini en variable d'environnement en production ; en
-  dev, un secret fixe documenté est utilisé.
+  doit être défini en variable d'environnement en production et faire
+  **32 caractères au moins** (erreur au démarrage sinon) ; en dev, un
+  secret fixe documenté est utilisé.
+- Limitation de débit (v0.9.0) : 10 tentatives / 15 min par
+  identifiant sur `/api/auth/*` (le code n'a que 4 chiffres) ;
+  600 appels / 15 min par adresse sur l'API. En mémoire, par
+  instance — un déploiement multi-instances exigera un limiteur
+  partagé (Redis).
+- Repli démo locale (v0.9.0) : quand une URL d'API est configurée
+  (`VITE_API_URL` au build de l'APK), la connexion hors ligne avec le
+  code 1234 est interdite et le code n'est plus affiché à l'écran.
+  Sans serveur configuré (APK de démonstration), le repli reste actif.
 
 Comptes de test (seed, dev seulement — e-mails fictifs, domaine
 `.example`, EXEMPLE) :
@@ -75,11 +91,13 @@ reconnectez-vous. »
    Pour l'e-mail admin, brancher de même un envoi d'e-mail (code à
    usage unique) — aujourd'hui, en production sans fournisseur, le
    code admin ne peut pas être envoyé (503).
-2. **Hachage des codes** : remplacer `hashCode` (SHA-256 + sel fixe)
-   par bcrypt/argon2, et stocker un code haché **par demande** (avec
-   expiration) plutôt qu'un code fixe par compte.
+2. **Hachage des codes** : fait en v0.9.0 (scrypt + sel par compte,
+   migration des anciens hachés) — reste à faire : stocker un code
+   haché **par demande** (avec expiration) plutôt qu'un code fixe par
+   compte.
 3. **Secret de session** : `KOROBORO_SESSION_SECRET` fort et unique
-   en production ; rotation prévue.
+   en production (32 caractères au moins, vérifié au démarrage) ;
+   rotation prévue.
 4. **Déconnexion / révocation** : prévoir une révocation côté
    serveur (liste de tokens révoqués) en cas de téléphone perdu —
    aujourd'hui, la déconnexion est locale (le token reste valide
@@ -91,3 +109,10 @@ reconnectez-vous. »
 code faux → 401, token Bearer autorise les commandes du boutiquier,
 connexion admin par e-mail (téléphone refusé), connexion boutiquier
 par e-mail et par téléphone.
+
+`server/tests/securite.test.ts` (v0.9.0, D37) : en-têtes de sécurité
+et CORS, catalogue sans session → 401, token expiré/falsifié → 401,
+code 1234 refusé en production, migration des hachés historiques vers
+scrypt, isolement inter-boutique, filtrage livreur, animateur sans
+quartier, rôles de la synchro, bornes de validation, visibilité des
+notifications, JSON mal formé → 400.

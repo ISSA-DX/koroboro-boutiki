@@ -54,7 +54,7 @@ GET /api/sync/etat ──────────► tournées, horodatage serve
 | `reception` | Réception (B26) | `{commandeId, lignes: [{produitId, quantiteRecue}]}` | Mouvements RECEPTION + commande/livraison LIVREE ; quantité reçue > commandée → 422 |
 | `signalement` | Tournée (L03) | `{commandeId?, type, message}` | `Signalement` (livreur) |
 | `diagnostic` | Visites (N04) | `{boutiqueId, produitsManquants: [{produitId, motif?}], note?}` | `Diagnostic` (animateur/admin) |
-| `livraison` | Tournée (L01) | `{commandeId, moyen?, montantEncaisse?, motifEcart?}` | Commande/livraison LIVREE ; montant encaissé = 0 si déjà payée en mobile money ; écart sans motif → 422. **Livraison partielle (v0.6.0)** : `montantEncaisse` = valeur des lignes livrées (≠ total) + `motifEcart` = « Produit manquant » (ou le motif choisi) ; un `signalement` automatique accompagne la livraison pour les lignes non livrées. |
+| `livraison` | Tournée (L01) | `{commandeId, moyen?, montantEncaisse?, motifEcart?, partielle?}` | Commande/livraison LIVREE ; montant encaissé = 0 si déjà payée en mobile money ; écart sans motif → 422. **Livraison partielle (v0.6.0, statut v0.9.0)** : `montantEncaisse` = valeur des lignes livrées (≠ total) + `motifEcart` = « Produit manquant » (ou le motif choisi) + `partielle: true` ; un `signalement` automatique accompagne la livraison pour les lignes non livrées. **Partielle (v0.9.0)** : le serveur marque la commande LIVREE_PARTIELLE seulement quand `partielle: true` — un écart d'encaissement seul (ex. remise accordée, A11) laisse la commande LIVREE ; la réception boutiquier conserve LIVREE_PARTIELLE. Une commande en ECHEC_LIVRAISON ne peut pas être livrée (422 — replanification d'abord). |
 | `remise_caisse` | Caisse (L02, v0.6.0) | *(action locale, sans charge)* | Aucun effet serveur : la remise est enregistrée sur le téléphone et tracée dans la file comme sauvegarde locale. |
 | `visite` | Visites (N02/N03) | `{visiteId}` | Visite marquée FAITE |
 | `allocation` | Admin — tableau de bord (v0.3.0) | `{allocationId?, boutiqueId, lignes: [{produitId, quantite}], jour, livreur, grossiste?}` | Crée une `Allocation` (statut PREVUE) ; **admin seul** (autre rôle → 403) ; boutique inconnue → 404 ; lignes vides ou quantité ≤ 0 → 400. Idempotence par `idempotenceKey` (même clé → résultat stocké, `dejaExistante: true`, aucune seconde ligne). `allocationId` (si fourni, sinon cuid) devient l'id de l'allocation. |
@@ -62,6 +62,15 @@ GET /api/sync/etat ──────────► tournées, horodatage serve
 | `stock_count` | Inventaire (v0.4.0) | `{boutiqueId, lignes: [{produitId, quantiteComptee}], jour?: "AAAA-MM-JJ"}` | Crée un `Comptage` (lignes en JSON, jour = aujourd'hui par défaut, auteur = nom de session) + un `MouvementStock` COMPTAGE par ligne dont l'écart ≠ 0 (voir « Convention COMPTAGE » ci-dessous) ; mêmes rôles que `daily_sale` ; lignes vides → 400 ; quantité comptée < 0 → 400. Une ligne sans écart ne crée aucun mouvement. |
 | `stock_adjust` | Inventaire (v0.4.0) | `{boutiqueId, produitId, type: "CASSE"\|"PERIME"\|"RECEPTION"\|"ACHAT_AILLEURS", quantite, motif?}` | Crée un `MouvementStock` du type indiqué ; mêmes rôles que `daily_sale` ; type hors liste ou quantité ≤ 0 → 400 ; **CASSE ou PERIME sans motif → 422** (même règle que l'écart d'encaissement sans motif, action `livraison`). |
 | `paiement` | Choix du paiement (B09) | — (locale seulement) | Aucune : le paiement passe par POST /api/paiements/initier |
+| `commande_validee` | Admin — Commandes (v0.9.0, circuit livreur D39) | `{commandeId}` | **Admin seul** ; EN_ATTENTE → CONFIRMEE. |
+| `commande_preparee` | Admin — Commandes (v0.9.0) | `{commandeId}` | **Admin seul** ; CONFIRMEE → PREPAREE (colis prêts au stock central). |
+| `commande_assignee` | Admin — Commandes (v0.9.0) | `{commandeId, livreur, jour}` | **Admin seul** ; CONFIRMEE ou PREPAREE → ASSIGNEE, livreur nommé ; la commande apparaît dans la file de réception du livreur. |
+| `commande_acceptee` | Livreur — Commandes reçues (v0.9.0) | `{commandeId}` | **Livreur seul** (le livreur assigné, nom vérifié quand il est connu) ; ASSIGNEE → ACCEPTEE. |
+| `commande_refusee_livreur` | Livreur — Commandes reçues (v0.9.0) | `{commandeId, motif}` | **Livreur seul** ; ASSIGNEE → CONFIRMEE (retour à l'admin pour réassignation) + `Signalement` (type « Refus partiel »). |
+| `commande_retiree` | Livreur — arrêt (v0.9.0) | `{commandeId}` | **Livreur seul** ; ACCEPTEE → EN_ROUTE (colis récupérés au stock central). |
+| `echec_livraison` | Livreur — arrêt (v0.9.0) | `{commandeId, motif, note?}` | **Livreur seul** ; ASSIGNEE, ACCEPTEE ou EN_ROUTE → ECHEC_LIVRAISON ; `Livraison` en statut PROBLEME + `Signalement` ; la commande attend une replanification admin. |
+| `commande_replanifiee` | Admin — Commandes (v0.9.0) | `{commandeId}` | **Admin seul** ; ECHEC_LIVRAISON → CONFIRMEE. |
+| `message_livraison` | Fil de discussion d'une livraison (v0.9.0) | `{commandeId, texte, messageId}` | **Livreur, admin ou boutiquier de la commande** ; crée un `MessageLivraison` (≤ 500 caractères) ; idempotence par `messageId` (même clé → résultat stocké, `dejaExistante: true`, aucun second message). |
 
 **Actions sans charge utile** : elles restent locales et passent
 « envoyées » comme sauvegarde locale (ex. écritures du cahier de
@@ -104,7 +113,17 @@ exactement la quantité comptée.
 |---|---|---|---|
 | POST | `/api/sync` | tous | Une action de la file (`{idempotenceKey, type, payload}`) → `{statut: 'ok'\|'erreur', message, dejaExistante?}` |
 | GET | `/api/sync/etat` | tous | Horodatage serveur, liste de prix en vigueur, dernière commande, nombre de commandes |
-| GET | `/api/sync/pull` | tous | Prix publiés, commandes visibles pour le rôle, tournées (livreur/admin), **allocations visibles pour le rôle (v0.3.0)**, **inventaire visible pour le rôle (v0.4.0)**, horodatage serveur |
+| GET | `/api/sync/pull` | tous | Prix publiés, commandes visibles pour le rôle, tournées (livreur/admin), **allocations visibles pour le rôle (v0.3.0)**, **inventaire visible pour le rôle (v0.4.0)**, **messages de livraison visibles pour le rôle (v0.9.0, D39)**, horodatage serveur |
+| POST | `/api/commandes/:id/preparer` | admin | CONFIRMEE → PREPAREE (v0.9.0, circuit livreur) |
+| POST | `/api/commandes/:id/assigner` | admin | CONFIRMEE ou PREPAREE → ASSIGNEE (`{livreur, jour}`) (v0.9.0) |
+| POST | `/api/commandes/:id/accepter` | livreur | ASSIGNEE → ACCEPTEE (v0.9.0) |
+| POST | `/api/commandes/:id/refuser-livraison` | livreur | ASSIGNEE → CONFIRMEE + signalement (`{motif}`) (v0.9.0) |
+| POST | `/api/commandes/:id/retirer` | livreur | ACCEPTEE → EN_ROUTE (colis récupérés au stock central) (v0.9.0) |
+| POST | `/api/commandes/:id/echec` | livreur | ASSIGNEE, ACCEPTEE ou EN_ROUTE → ECHEC_LIVRAISON (`{motif, note?}`) (v0.9.0) |
+| POST | `/api/commandes/:id/replanifier` | admin | ECHEC_LIVRAISON → CONFIRMEE (v0.9.0) |
+| POST | `/api/commandes/:id/prise-en-compte` | admin | EN_ATTENTE → CONFIRMEE (prise en compte — la validation du circuit passe aussi par l'action `commande_validee` en file) |
+| GET | `/api/commandes/:id/messages` | livreur, admin, boutiquier (de la commande) | Fil de discussion d'une livraison (v0.9.0) |
+| POST | `/api/commandes/:id/messages` | livreur, admin, boutiquier (de la commande) | Envoie un message dans le fil (`{texte, idempotenceKey?}`) (v0.9.0) |
 | GET | `/api/inventaire/:boutiqueId` | boutiquier (sa boutique), admin | Inventaire d'une boutique (v0.4.0) : stock par produit, jours restants, quantité suggérée, alertes, ventes du jour, 20 derniers mouvements — voir §7 |
 | GET | `/api/inventaire` | admin seul | Résumé d'inventaire par boutique (v0.4.0) : ruptures, alertes, ventes du jour, stock total — voir §7 |
 
