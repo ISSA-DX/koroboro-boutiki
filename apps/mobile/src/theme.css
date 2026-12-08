@@ -1166,3 +1166,130 @@ html.gros-caracteres .btn, .gros-caracteres .btn { font-size: 19px; }
 }
 .nav-basse .action-centrale .icone { font-size: 30px; line-height: 1; }
 .nav-basse .action-centrale:active { transform: scale(0.94); }
+
+/* --- Connexion v3 / Démarrage / Inscription (v0.9.3, D46) -------------------
+   Même langage que les cartes produit v3 : vert profond #14532d, ambre
+   #f59e0b en accent discret, ombres douces, grands champs (56 px min),
+   textes lisibles. Le hero déborde de la marge de .page pour toucher les
+   bords ; la carte de formulaire recentre le contenu. ---------------------- */
+.page.connexion { padding-top: 0; }
+.connexion-hero {
+  margin: 0 -16px 16px; padding: 28px 20px 24px; text-align: center;
+  background: linear-gradient(160deg, #14532d 0%, #166534 55%, #15803d 100%);
+  border-radius: 0 0 28px 28px; color: #fff;
+}
+.connexion-hero-logo {
+  width: 200px; max-width: 80%; margin: 0 auto 14px; padding: 10px 14px;
+  background: #fff; border-radius: 18px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+.connexion-hero-logo img { display: block; width: 100%; border-radius: 8px; }
+.connexion-hero-nom { margin: 0 0 6px; font-size: 26px; font-weight: 800; letter-spacing: 0.01em; }
+.connexion-hero-slogan { margin: 0; font-size: 15px; line-height: 1.45; color: #dcfce7; }
+.connexion-carte {
+  background: #fff; border: 1px solid var(--bordure); border-radius: var(--rayon);
+  box-shadow: var(--ombre-forte); padding: 20px; margin-bottom: 12px;
+}
+.connexion-carte h1 { margin-top: 0; }
+/* Bouton-lien (v0.9.3, D46) : la classe était utilisée par les écrans de
+ *  connexion / inscription / présentation mais n'était définie nulle part —
+ *  les boutons rendaient comme des boutons natifs (petit rectangle bordé).
+ *  Maintenant : vrai lien texte, vert, souligné, pleine largeur et centré. */
+.btn-lien {
+  display: block; width: 100%; min-height: 44px; padding: 10px 8px;
+  background: none; border: none; cursor: pointer;
+  color: var(--vert-profond); font-size: 15px; font-weight: 700;
+  text-decoration: underline; text-underline-offset: 3px; text-align: center;
+}
+.btn-lien:active { opacity: 0.65; }
+.statut-ligne {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  font-size: 13px; font-weight: 700; margin: 0 0 12px;
+}
+.statut-en-ligne { color: var(--vert-profond); }
+.statut-hors-ligne { color: #92400e; }
+.indicateur-etapes {
+  display: flex; align-items: center; gap: 8px; justify-content: center;
+  margin: 4px 0 16px; font-size: 13px; font-weight: 700; color: var(--texte-secondaire);
+}
+.etape-point { width: 10px; height: 10px; border-radius: 50%; background: var(--bordure); }
+.etape-point-fait { background: var(--vert-profond); }
+.etape-libelle { margin-left: 2px; }
+/* Cartes de rôle : même grammaire que les cartes produit v3. */
+.roles-liste { display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; }
+.roles-grille { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.role-carte {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+  background: #fff; border: 1.5px solid var(--bordure); border-radius: 18px;
+  box-shadow: var(--ombre); padding: 14px; min-height: 72px; cursor: pointer;
+}
+.role-carte:active { transform: scale(0.98); border-color: var(--vert-profond); }
+.role-carte-principale { min-height: 84px; }
+.role-icone {
+  flex-shrink: 0; width: 52px; height: 52px; border-radius: 50%;
+  background: var(--vert-clair); color: var(--vert-profond);
+  display: flex; align-items: center; justify-content: center;
+}
+.role-icone svg { width: 28px; height: 28px; }
+.role-texte { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.role-titre { font-size: 17px; font-weight: 800; color: var(--texte); }
+.role-desc { font-size: 13px; line-height: 1.35; color: var(--texte-secondaire); }
+.role-chevron { font-size: 26px; font-weight: 400; color: var(--vert-profond); flex-shrink: 0; }
+/* Comptes de test : lignes lisibles, numéro en gras. */
+.compte-test { padding: 10px 0; border-bottom: 1px solid #f0ede6; }
+.compte-test:last-child { border-bottom: none; }
+.compte-test-identifiant { font-weight: 800; overflow-wrap: anywhere; }
+/* --- Démarrage : splash + présentation (v0.9.3, D46) ----------------------- */
+.demarrage {
+  min-height: 100dvh; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; text-align: center; padding: 32px 24px;
+  background: linear-gradient(160deg, #14532d 0%, #166534 55%, #15803d 100%); color: #fff;
+}
+.demarrage-logo {
+  width: 220px; max-width: 80%; margin-bottom: 20px; padding: 12px 16px;
+  background: #fff; border-radius: 20px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+}
+.demarrage-logo img { display: block; width: 100%; border-radius: 8px; }
+.demarrage-nom { margin: 0 0 8px; font-size: 30px; font-weight: 800; }
+.demarrage-slogan { margin: 0 0 32px; font-size: 16px; line-height: 1.5; color: #dcfce7; max-width: 320px; }
+.demarrage-chargement { display: flex; align-items: center; gap: 10px; font-size: 14px; color: #dcfce7; }
+.demarrage-spinner {
+  width: 20px; height: 20px; border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.35); border-top-color: #fff;
+  animation: rotation-demarrage 0.9s linear infinite;
+}
+@keyframes rotation-demarrage { to { transform: rotate(360deg); } }
+.page.presentation { display: flex; flex-direction: column; min-height: 100dvh; padding-top: 16px; }
+.presentation-passer { align-self: flex-end; width: auto; margin-left: auto; }
+.presentation-contenu { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px 8px; }
+.presentation-icone {
+  width: 96px; height: 96px; border-radius: 50%; background: var(--vert-clair);
+  color: var(--vert-profond); display: flex; align-items: center; justify-content: center; margin-bottom: 24px;
+}
+.presentation-icone svg { width: 48px; height: 48px; }
+.presentation-contenu h1 { font-size: 24px; line-height: 1.3; }
+.presentation-texte { font-size: 17px; line-height: 1.55; max-width: 420px; }
+.presentation-points { display: flex; gap: 8px; justify-content: center; margin: 8px 0 20px; }
+.presentation-point {
+  width: 12px; height: 12px; border-radius: 50%; background: var(--bordure);
+  border: none; padding: 0; min-height: 12px; cursor: pointer;
+}
+.presentation-point-actif { background: var(--vert-profond); width: 28px; border-radius: 6px; }
+.presentation-suivant { margin-bottom: 8px; }
+/* --- Guide par rôle (design v3, v0.9.3, D46) ------------------------------- */
+.page.guide { padding-top: 0; text-align: center; }
+.guide-carte {
+  background: #fff; border: 1px solid var(--bordure); border-radius: var(--rayon);
+  box-shadow: var(--ombre-forte); padding: 24px 20px; margin-bottom: 12px;
+}
+.guide-etape-entete { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 8px; }
+.guide-etape-numero {
+  width: 40px; height: 40px; border-radius: 50%; background: var(--vert-profond);
+  color: #fff; font-size: 19px; font-weight: 800;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.guide-carte h1 { font-size: 24px; }
+.guide-texte { font-size: 17px; line-height: 1.55; }
+.guide-points { display: flex; gap: 8px; justify-content: center; margin: 24px 0; }
+.guide-point { width: 12px; height: 12px; border-radius: 50%; background: var(--bordure); display: inline-block; }
+.guide-point-actif { background: var(--vert-profond); }
+.guide-actions { display: flex; flex-direction: column; gap: 12px; }

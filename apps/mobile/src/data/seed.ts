@@ -1265,6 +1265,65 @@ export function libelleStatutDemande(statut: StatutDemandeChangementMoyen): stri
   }
 }
 
+/** Statut d'une demande d'inscription (v0.9.3, D46). */
+export type StatutDemandeInscription = 'en_attente' | 'approuvee' | 'refusee';
+
+/** Libellé du statut d'une demande d'inscription. */
+export function libelleStatutDemandeInscription(statut: StatutDemandeInscription): string {
+  switch (statut) {
+    case 'en_attente':
+      return 'En attente d’approbation';
+    case 'approuvee':
+      return 'Approuvée par l’admin';
+    case 'refusee':
+      return 'Refusée par l’admin';
+  }
+}
+
+/** Demande d'inscription d'un nouveau compte (v0.9.3, D46) : la personne
+ *  s'inscrit elle-même depuis l'écran de connexion ; l'admin approuve ou
+ *  refuse. Aucun compte actif sans validation admin — même modèle que la
+ *  création par l'admin (D41). Le moyen de paiement par défaut du
+ *  boutiquier est décrit sous forme masquée uniquement. En démonstration,
+ *  la demande est conservée localement sur le téléphone (comme les comptes
+ *  créés par l'admin) ; le serveur n'en a pas encore connaissance. */
+export interface DemandeInscription {
+  id: string;
+  role: 'boutiquier' | 'livreur' | 'animateur';
+  /** Nom de la boutique (boutiquier) ou nom de la personne (livreur / animateur). */
+  nom: string;
+  /** Gérant(e) de la boutique — boutiquier uniquement. */
+  gerant?: string;
+  /** Numéro malien à 8 chiffres (sans le +223) — identifiant de connexion. */
+  telephoneLocal: string;
+  quartier: string;
+  /** Repère pour trouver la boutique — boutiquier uniquement. */
+  repere?: string;
+  /** Moyen de paiement par défaut demandé — boutiquier uniquement. */
+  moyenDefaut?: MoyenDefaut;
+  statut: StatutDemandeInscription;
+  creeLe: string;
+  /** Date de traitement par l'admin (approuvée ou refusée). */
+  traiteLe?: string;
+  /** Motif du refus (obligatoire quand la demande est refusée). */
+  motifRefus?: string;
+  /** Boutique créée à l'approbation — boutiquier uniquement. */
+  boutiqueId?: string;
+  /** Code personnel attribué par l'admin à l'approbation — livreur / animateur uniquement. */
+  codePersonnel?: string;
+}
+
+/** Compte livreur / animateur créé par l'admin en démonstration (v0.9.3,
+ *  D46) : il se connecte avec ce numéro de téléphone et le code personnel
+ *  attribué par l'admin à l'approbation de sa demande d'inscription. */
+export interface CompteTerrainAjoute {
+  telephoneLocal: string;
+  role: 'livreur' | 'animateur';
+  nom: string;
+  codePersonnel: string;
+  quartier: string;
+}
+
 /** Compte boutiquier créé par l'admin en démonstration (v0.9.1, D41) :
  *  il peut se connecter avec ce numéro de téléphone et le code 1234,
  *  une fois sa boutique approuvée par l'admin. */

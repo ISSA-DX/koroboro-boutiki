@@ -19,8 +19,10 @@ import type {
   Boutique,
   Commande,
   CompteAjoute,
+  CompteTerrainAjoute,
   CreditClient,
   DemandeChangementMoyen,
+  DemandeInscription,
   DiagnosticAnimateur,
   EcartReception,
   JournalCredit,
@@ -168,6 +170,15 @@ export interface EtatLocal {
    *  D41) : connexion par téléphone + code 1234, une fois la boutique
    *  approuvée (voir screens/Connexion.tsx). */
   comptesAjoutes: CompteAjoute[];
+  /** Demandes d'inscription d'un nouveau compte (v0.9.3, D46) : la
+   *  personne s'inscrit elle-même depuis l'écran de connexion ; l'admin
+   *  approuve ou refuse (section « Comptes en attente »). Aucun compte
+   *  actif sans validation admin. */
+  demandesInscription: DemandeInscription[];
+  /** Comptes livreur / animateur créés par l'admin en démonstration
+   *  (v0.9.3, D46) : connexion par téléphone + code personnel attribué
+   *  par l'admin à l'approbation de la demande d'inscription. */
+  comptesTerrainAjoutes: CompteTerrainAjoute[];
   /** Date/heure de la dernière synchronisation (affichée sur chaque écran). */
   derniereSynchro: string | null;
   file: ActionFile[];
@@ -232,6 +243,8 @@ function etatInitial(): EtatLocal {
     boutiques: BOUTIQUES.map(normaliserBoutique),
     demandesChangementMoyen: [],
     comptesAjoutes: [],
+    demandesInscription: [],
+    comptesTerrainAjoutes: [],
     derniereSynchro: null,
     file: [],
     horsLigneForce: false,
@@ -277,6 +290,8 @@ function charger(): EtatLocal {
       boutiques: (lu.boutiques ?? BOUTIQUES).map(normaliserBoutique),
       demandesChangementMoyen: lu.demandesChangementMoyen ?? [],
       comptesAjoutes: lu.comptesAjoutes ?? [],
+      demandesInscription: lu.demandesInscription ?? [],
+      comptesTerrainAjoutes: lu.comptesTerrainAjoutes ?? [],
     };
   } catch {
     return etatInitial();
@@ -1652,6 +1667,187 @@ export function useMagasin() {
     return undefined;
   }
 
+  /**
+   * Un nouveau compte s'inscrit lui-même (v0.9.3, D46) : boutiquier,
+   * livreur ou animateur. La demande est créée « en attente » — aucun
+   * compte actif sans validation admin (même principe que la création
+   * admin D41). Une seule demande en attente par numéro. En
+   * démonstration, la demande est conservée localement sur le téléphone ;
+   * aucune action de synchro n'est mise en file (le serveur n'a pas
+   * encore de modèle pour les demandes — voir VERIFICATION-093).
+   */
+  function soumettreDemandeInscription(saisie: {
+    role: 'boutiquier' | 'livreur' | 'animateur';
+    nom: string;
+    gerant?: string;
+    telephone: string;
+    quartier: string;
+    repere?: string;
+    moyenDefaut?: MoyenDefaut;
+  }): { demande?: DemandeInscription; erreur?: string } {
+    const nom = (saisie.nom || '').trim();
+    const gerant = (saisie.gerant || '').trim();
+    const local = normaliserTelephone(saisie.telephone);
+    const quartier = (saisie.quartier || '').trim();
+    const repere = (saisie.repere || '').trim();
+    if (saisie.role === 'boutiquier') {
+      if (nom.length < 2) return { erreur: 'Écrivez le nom de la boutique (2 caractères au moins).' };
+      if (gerant.length < 2) return { erreur: 'Écrivez le nom du gérant ou de la gérante (2 caractères au moins).' };
+    } else if (nom.length < 2) {
+      return { erreur: 'Écrivez votre nom complet (2 caractères au moins).' };
+    }
+    if (!/^\d{8}$/.test(local)) {
+      return { erreur: 'Écrivez un numéro malien à 8 chiffres (ex. 70 00 00 01).' };
+    }
+    if (quartier.length < 2) return { erreur: 'Écrivez votre quartier.' };
+    if (saisie.role === 'boutiquier') {
+      if (repere.length < 2) return { erreur: 'Écrivez un repère pour trouver la boutique (ex. près du marché).' };
+      const erreurDefaut = validerMoyenDefaut(saisie.moyenDefaut);
+      if (erreurDefaut) return { erreur: erreurDefaut };
+    }
+    const telephonePris =
+      COMPTES_TEST.some((c) => c.telephoneLocal === local) ||
+      etatRef.current.comptesAjoutes.some((c) => c.telephoneLocal === local) ||
+      etatRef.current.comptesTerrainAjoutes.some((c) => c.telephoneLocal === local) ||
+      etatRef.current.demandesInscription.some((d) => d.telephoneLocal === local && d.statut === 'en_attente');
+    if (telephonePris) {
+      return { erreur: 'Ce numéro est déjà utilisé par un autre compte ou une demande en attente.' };
+    }
+    const demande: DemandeInscription = {
+      id: 'DI-' + Date.now().toString(36).toUpperCase(),
+      role: saisie.role,
+      nom,
+      ...(saisie.role === 'boutiquier' ? { gerant } : {}),
+      telephoneLocal: local,
+      quartier,
+      ...(saisie.role === 'boutiquier' ? { repere } : {}),
+      ...(saisie.role === 'boutiquier' && saisie.moyenDefaut ? { moyenDefaut: saisie.moyenDefaut } : {}),
+      statut: 'en_attente',
+      creeLe: formaterDate(new Date()),
+    };
+    setEtat((e) => {
+      const maj: EtatLocal = { ...e, demandesInscription: [demande, ...e.demandesInscription] };
+      sauver(maj);
+      return maj;
+    });
+    return { demande };
+  }
+
+  /**
+   * Intègre une boutique au réseau (v0.9.3, D46) : son statut passe à
+   * « active » dans le magasin. Appelé par l'approbation admin — que la
+   * boutique vienne de la création admin (D41, `BoutiquesAdmin`) ou
+   * d'une demande d'inscription approuvée — pour que la connexion du
+   * boutiquier fonctionne ensuite normalement : la connexion vérifie
+   * `boutique.statut === 'active'`, et `boutiquesApprouvees` (admin
+   * store) seul ne suffisait pas — le boutiquier approuvé restait bloqué
+   * sur « en attente d'affiliation » (latent depuis D41, découvert en
+   * D46 en testant le parcours complet inscription → approbation →
+   * connexion). Sans effet si la boutique est inconnue ou déjà active.
+   */
+  function integrerBoutique(boutiqueId: string): void {
+    setEtat((e) => {
+      if (!e.boutiques.some((b) => b.id === boutiqueId && b.statut !== 'active')) return e;
+      const maj: EtatLocal = {
+        ...e,
+        boutiques: e.boutiques.map((b) => (b.id === boutiqueId ? { ...b, statut: 'active' } : b)),
+      };
+      sauver(maj);
+      return maj;
+    });
+  }
+
+  /**
+   * L'admin traite une demande d'inscription (v0.9.3, D46).
+   * « approuver » crée le compte (boutiquier : même création que
+   * `creerBoutiquier` — boutique + compte + moyen par défaut — puis la
+   * boutique est intégrée au réseau tout de suite, pour que la connexion
+   * fonctionne normalement en une seule approbation ; livreur /
+   * animateur : le code personnel attribué par l'admin, 4 chiffres,
+   * unique pour le rôle) puis marque la demande approuvée. « refuser »
+   * exige un motif, que le demandeur verra à sa prochaine tentative de
+   * connexion.
+   */
+  function traiterDemandeInscription(
+    demandeId: string,
+    decision: 'approuver' | 'refuser',
+    opts?: { motifRefus?: string; codePersonnel?: string },
+  ): { boutiqueId?: string; erreur?: string } {
+    const demande = etatRef.current.demandesInscription.find((d) => d.id === demandeId);
+    if (!demande) return { erreur: 'Demande introuvable.' };
+    if (demande.statut !== 'en_attente') return { erreur: 'Cette demande a déjà été traitée par l’admin.' };
+    if (decision === 'refuser') {
+      const motif = (opts?.motifRefus || '').trim();
+      if (motif.length < 3) return { erreur: 'Écrivez le motif du refus (le demandeur le verra).' };
+      setEtat((e) => {
+        const maj: EtatLocal = {
+          ...e,
+          demandesInscription: e.demandesInscription.map((d) =>
+            d.id === demandeId ? { ...d, statut: 'refusee', traiteLe: formaterDate(new Date()), motifRefus: motif } : d,
+          ),
+        };
+        sauver(maj);
+        return maj;
+      });
+      return {};
+    }
+    if (demande.role === 'boutiquier') {
+      if (!demande.moyenDefaut) return { erreur: 'Cette demande n’a pas de moyen de paiement par défaut.' };
+      const { boutique, erreur } = creerBoutiquier({
+        nom: demande.nom,
+        gerant: demande.gerant ?? '',
+        telephone: demande.telephoneLocal,
+        quartier: demande.quartier,
+        adresse: demande.repere ?? '',
+        moyenDefaut: demande.moyenDefaut,
+      });
+      if (erreur || !boutique) return { erreur: erreur ?? 'La création du compte a échoué.' };
+      setEtat((e) => {
+        const maj: EtatLocal = {
+          ...e,
+          // Une seule approbation suffit : la boutique est intégrée au
+          // réseau tout de suite (voir `integrerBoutique`).
+          boutiques: e.boutiques.map((b) => (b.id === boutique.id ? { ...b, statut: 'active' } : b)),
+          demandesInscription: e.demandesInscription.map((d) =>
+            d.id === demandeId
+              ? { ...d, statut: 'approuvee', traiteLe: formaterDate(new Date()), boutiqueId: boutique.id }
+              : d,
+          ),
+        };
+        sauver(maj);
+        return maj;
+      });
+      return { boutiqueId: boutique.id };
+    }
+    const code = (opts?.codePersonnel || '').replace(/\D/g, '').slice(0, 4);
+    if (!/^\d{4}$/.test(code)) return { erreur: 'Attribuez un code personnel à 4 chiffres pour ce compte.' };
+    const codePris =
+      COMPTES_TEST.some((c) => c.role === demande.role && c.codePersonnel === code) ||
+      etatRef.current.comptesTerrainAjoutes.some((c) => c.role === demande.role && c.codePersonnel === code);
+    if (codePris) return { erreur: 'Ce code est déjà utilisé par un autre compte de ce rôle.' };
+    const compte: CompteTerrainAjoute = {
+      telephoneLocal: demande.telephoneLocal,
+      role: demande.role,
+      nom: demande.nom,
+      codePersonnel: code,
+      quartier: demande.quartier,
+    };
+    setEtat((e) => {
+      const maj: EtatLocal = {
+        ...e,
+        comptesTerrainAjoutes: [...e.comptesTerrainAjoutes, compte],
+        demandesInscription: e.demandesInscription.map((d) =>
+          d.id === demandeId
+            ? { ...d, statut: 'approuvee', traiteLe: formaterDate(new Date()), codePersonnel: code }
+            : d,
+        ),
+      };
+      sauver(maj);
+      return maj;
+    });
+    return {};
+  }
+
   /** Ajoute une ligne au registre des transactions (v0.9.0) : la plus
    *  récente d'abord, 200 au maximum. Jamais de nom de client. */
   function ajouterTransaction(tx: TransactionRegistre): void {
@@ -1727,6 +1923,9 @@ export function useMagasin() {
     supprimerMoyen,
     definirMoyenDefaut,
     creerBoutiquier,
+    integrerBoutique,
+    soumettreDemandeInscription,
+    traiterDemandeInscription,
     demanderChangementMoyen,
     traiterDemandeChangementMoyen,
     ajouterTransaction,

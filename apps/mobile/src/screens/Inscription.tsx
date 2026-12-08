@@ -1,0 +1,531 @@
+// ---------------------------------------------------------------------------
+// Inscription — Koroboro Boutiki (v0.9.3, D46)
+// ---------------------------------------------------------------------------
+// Parcours d'inscription d'un nouveau compte, dans le même langage design
+// que la connexion (hero, carte de formulaire, champs professionnels) :
+//   - Boutiquier : nom de la boutique, gérant, téléphone, quartier, repère,
+//     moyen de paiement par défaut (mêmes champs que la création admin D41).
+//   - Livreur / animateur : nom, téléphone, quartier.
+//   - Admin : PAS d'auto-inscription (le compte admin est créé par le
+//     système, comme aujourd'hui).
+// Une inscription crée une DEMANDE envoyée à l'admin pour approbation —
+// le modèle d'approbation existant ne change pas : pas de compte actif
+// sans validation admin. Après envoi, l'écran de confirmation dit que la
+// demande est en attente ; après approbation, la connexion fonctionne
+// normalement ; après un refus, le motif s'affiche à la connexion.
+// Le chemin existant (création par l'admin) reste intact et fonctionnel.
+// Aucun numéro réel, aucun libellé masqué inventé : le numéro saisi pour
+// le moyen de paiement sert à construire le libellé masqué, puis il est
+// jeté — comme pour la création admin (D41).
+// ---------------------------------------------------------------------------
+
+import { useState } from 'react';
+import {
+  libelleTypeMoyenDefaut,
+  moyenDefautDepuisSaisie,
+} from '../data/seed';
+import type { DemandeInscription, TypeMoyenDefaut } from '../data/seed';
+import type { useMagasin } from '../lib/store';
+import { ChampSaisie, HeroConnexion, IconeRole, MessageErreur, PiedConnexion, StatutConnexion } from './Connexion';
+
+type Magasin = ReturnType<typeof useMagasin>;
+
+/** Moyens de paiement par défaut proposés à l'inscription — les mêmes que
+ *  pour la création admin (D41), « Espèces » proposé par défaut. */
+const TYPES_DEFAUT: { id: TypeMoyenDefaut; label: string }[] = [
+  { id: 'especes', label: 'Espèces' },
+  { id: 'orange_money', label: 'Orange Money' },
+  { id: 'moov_money', label: 'Moov Money' },
+  { id: 'wave', label: 'Wave' },
+  { id: 'carte_bancaire', label: 'Carte bancaire' },
+];
+
+const RESEAUX_CARTE = ['Visa', 'Mastercard', 'Autre carte'] as const;
+
+/** Choix du moyen de paiement par défaut (même logique que la création
+ *  admin D41) : le numéro saisi sert à construire le libellé masqué,
+ *  puis il est jeté — aucune donnée bancaire conservée. */
+function ChoixMoyenDefaut({
+  typeDefaut,
+  setTypeDefaut,
+  detailCompte,
+  setDetailCompte,
+  reseauCarte,
+  setReseauCarte,
+  derniersChiffres,
+  setDerniersChiffres,
+}: {
+  typeDefaut: TypeMoyenDefaut;
+  setTypeDefaut: (t: TypeMoyenDefaut) => void;
+  detailCompte: string;
+  setDetailCompte: (v: string) => void;
+  reseauCarte: string;
+  setReseauCarte: (v: string) => void;
+  derniersChiffres: string;
+  setDerniersChiffres: (v: string) => void;
+}) {
+  const labelDetail =
+    typeDefaut === 'orange_money'
+      ? 'Numéro Orange Money (8 chiffres)'
+      : typeDefaut === 'moov_money'
+        ? 'Numéro Moov Money (8 chiffres)'
+        : 'Numéro Wave (8 chiffres)';
+  return (
+    <div className="champ">
+      <label id="label-moyen-defaut">Moyen de paiement par défaut</label>
+      <p className="champ-aide" id="aide-moyen-defaut">
+        Ce moyen servira à recevoir vos remboursements et paiements. Vous pourrez le changer ensuite, ou demander à
+        l’admin de le changer.
+      </p>
+      <div className="chips" role="group" aria-labelledby="label-moyen-defaut">
+        {TYPES_DEFAUT.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            className={`chip ${typeDefaut === t.id ? 'actif' : ''}`}
+            onClick={() => setTypeDefaut(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {typeDefaut !== 'especes' && typeDefaut !== 'carte_bancaire' && (
+        <ChampSaisie
+          id="detail-compte"
+          label={labelDetail}
+          aide="Seuls les 2 derniers chiffres seront conservés, sous forme masquée."
+          valeur={detailCompte}
+          onChanger={(v) => setDetailCompte(v.replace(/\D/g, '').slice(0, 8))}
+          type="tel"
+          inputMode="tel"
+          maxLength={8}
+          placeholder="00 00 00 01"
+        />
+      )}
+      {typeDefaut === 'carte_bancaire' && (
+        <>
+          <div className="champ">
+            <label htmlFor="reseau-carte">Réseau de la carte</label>
+            <select
+              id="reseau-carte"
+              value={reseauCarte}
+              onChange={(e) => setReseauCarte(e.target.value)}
+              style={{ minHeight: 48 }}
+            >
+              {RESEAUX_CARTE.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </div>
+          <ChampSaisie
+            id="derniers-chiffres"
+            label="4 derniers chiffres de la carte"
+            aide="Seuls les 4 derniers chiffres seront conservés, sous forme masquée. Jamais le numéro complet."
+            valeur={derniersChiffres}
+            onChanger={(v) => setDerniersChiffres(v.replace(/\D/g, '').slice(0, 4))}
+            type="tel"
+            inputMode="numeric"
+            maxLength={4}
+            placeholder="1234"
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Formulaire d'inscription boutiquier (D46) : mêmes champs que la
+ *  création admin D41. Envoi → demande « en attente » côté admin. */
+function FormulaireInscriptionBoutiquier({
+  magasin,
+  onEnvoyee,
+  onRetour,
+}: {
+  magasin: Magasin;
+  onEnvoyee: (demande: DemandeInscription) => void;
+  onRetour: () => void;
+}) {
+  const [nom, setNom] = useState('');
+  const [gerant, setGerant] = useState('');
+  const [telephone, setTelephone] = useState('');
+  const [quartier, setQuartier] = useState('');
+  const [repere, setRepere] = useState('');
+  const [typeDefaut, setTypeDefaut] = useState<TypeMoyenDefaut>('especes');
+  const [detailCompte, setDetailCompte] = useState('');
+  const [reseauCarte, setReseauCarte] = useState<string>('Visa');
+  const [derniersChiffres, setDerniersChiffres] = useState('');
+  const [erreur, setErreur] = useState('');
+  const [enCours, setEnCours] = useState(false);
+
+  function envoyer() {
+    setEnCours(true);
+    // Même logique que la création admin (D41) : la saisie brute sert à
+    // construire le libellé masqué, puis elle est jetée.
+    const { defaut: moyenDefaut, erreur: erreurMoyen } = moyenDefautDepuisSaisie(
+      typeDefaut,
+      typeDefaut === 'carte_bancaire' ? derniersChiffres : detailCompte,
+      typeDefaut === 'carte_bancaire' ? reseauCarte : undefined,
+    );
+    if (erreurMoyen || !moyenDefaut) {
+      setErreur(erreurMoyen ?? 'Choisissez un moyen de paiement par défaut.');
+      setEnCours(false);
+      return;
+    }
+    const { demande, erreur: erreurStore } = magasin.soumettreDemandeInscription({
+      role: 'boutiquier',
+      nom,
+      gerant,
+      telephone,
+      quartier,
+      repere,
+      moyenDefaut,
+    });
+    setEnCours(false);
+    if (erreurStore || !demande) {
+      setErreur(erreurStore ?? 'L’envoi de la demande a échoué.');
+      return;
+    }
+    onEnvoyee(demande);
+  }
+
+  return (
+    <div className="connexion-carte">
+      <h1>Créer un compte boutique</h1>
+      <p className="etiquette">
+        Votre demande sera envoyée à l’admin. Une fois approuvée, vous pourrez vous connecter avec votre numéro de
+        téléphone et le code 1234 (démonstration, EXEMPLE).
+      </p>
+      <ChampSaisie
+        id="inscription-nom"
+        label="Nom de la boutique"
+        aide="Le nom de votre boutique de quartier."
+        valeur={nom}
+        onChanger={(v) => {
+          setNom(v);
+          if (erreur) setErreur('');
+        }}
+        placeholder="Boutique Exemple"
+        autoComplete="organization"
+      />
+      <ChampSaisie
+        id="inscription-gerant"
+        label="Gérant ou gérante"
+        aide="Votre nom complet."
+        valeur={gerant}
+        onChanger={(v) => {
+          setGerant(v);
+          if (erreur) setErreur('');
+        }}
+        placeholder="Aminata Traoré"
+        autoComplete="name"
+      />
+      <ChampSaisie
+        id="inscription-telephone"
+        label="Numéro de téléphone"
+        aide="Votre numéro de téléphone à 8 chiffres (sans le +223). Il servira à vous connecter."
+        valeur={telephone}
+        onChanger={(v) => {
+          setTelephone(v.replace(/\D/g, '').slice(0, 8));
+          if (erreur) setErreur('');
+        }}
+        type="tel"
+        inputMode="tel"
+        maxLength={8}
+        placeholder="70 00 00 01"
+        autoComplete="tel"
+        prefixe={<span className="champ-prefixe">+223</span>}
+      />
+      <ChampSaisie
+        id="inscription-quartier"
+        label="Quartier"
+        aide="Le quartier où se trouve votre boutique."
+        valeur={quartier}
+        onChanger={(v) => {
+          setQuartier(v);
+          if (erreur) setErreur('');
+        }}
+        placeholder="Kalaban Coura"
+      />
+      <ChampSaisie
+        id="inscription-repere"
+        label="Repère"
+        aide="Un repère pour trouver votre boutique (ex. près du marché)."
+        valeur={repere}
+        onChanger={(v) => {
+          setRepere(v);
+          if (erreur) setErreur('');
+        }}
+        placeholder="Près du marché"
+      />
+      <ChoixMoyenDefaut
+        typeDefaut={typeDefaut}
+        setTypeDefaut={setTypeDefaut}
+        detailCompte={detailCompte}
+        setDetailCompte={setDetailCompte}
+        reseauCarte={reseauCarte}
+        setReseauCarte={setReseauCarte}
+        derniersChiffres={derniersChiffres}
+        setDerniersChiffres={setDerniersChiffres}
+      />
+      {erreur && <MessageErreur message={erreur} />}
+      <button type="button" className="btn btn-primaire" onClick={envoyer} disabled={enCours}>
+        {enCours ? 'Envoi en cours…' : 'Envoyer ma demande'}
+      </button>
+      <button type="button" className="btn-lien espacement-haut" onClick={onRetour}>
+        Retour
+      </button>
+    </div>
+  );
+}
+
+/** Formulaire d'inscription livreur / animateur (D46) : nom, téléphone,
+ *  quartier. Envoi → demande « en attente » côté admin. */
+function FormulaireInscriptionTerrain({
+  magasin,
+  role,
+  onEnvoyee,
+  onRetour,
+}: {
+  magasin: Magasin;
+  role: 'livreur' | 'animateur';
+  onEnvoyee: (demande: DemandeInscription) => void;
+  onRetour: () => void;
+}) {
+  const [nom, setNom] = useState('');
+  const [telephone, setTelephone] = useState('');
+  const [quartier, setQuartier] = useState('');
+  const [erreur, setErreur] = useState('');
+  const [enCours, setEnCours] = useState(false);
+  const titre = role === 'livreur' ? 'Créer un compte livreur' : 'Créer un compte animateur';
+
+  function envoyer() {
+    setEnCours(true);
+    const { demande, erreur: erreurStore } = magasin.soumettreDemandeInscription({
+      role,
+      nom,
+      telephone,
+      quartier,
+    });
+    setEnCours(false);
+    if (erreurStore || !demande) {
+      setErreur(erreurStore ?? 'L’envoi de la demande a échoué.');
+      return;
+    }
+    onEnvoyee(demande);
+  }
+
+  return (
+    <div className="connexion-carte">
+      <h1>{titre}</h1>
+      <p className="etiquette">
+        Votre demande sera envoyée à l’admin. Une fois approuvée, vous pourrez vous connecter avec votre numéro de
+        téléphone et le code personnel que l’admin vous attribuera.
+      </p>
+      <ChampSaisie
+        id="inscription-nom"
+        label="Nom complet"
+        aide="Votre nom et prénom."
+        valeur={nom}
+        onChanger={(v) => {
+          setNom(v);
+          if (erreur) setErreur('');
+        }}
+        placeholder="Moussa Traoré"
+        autoComplete="name"
+      />
+      <ChampSaisie
+        id="inscription-telephone"
+        label="Numéro de téléphone"
+        aide="Votre numéro de téléphone à 8 chiffres (sans le +223). Il servira à vous connecter."
+        valeur={telephone}
+        onChanger={(v) => {
+          setTelephone(v.replace(/\D/g, '').slice(0, 8));
+          if (erreur) setErreur('');
+        }}
+        type="tel"
+        inputMode="tel"
+        maxLength={8}
+        placeholder="70 00 00 03"
+        autoComplete="tel"
+        prefixe={<span className="champ-prefixe">+223</span>}
+      />
+      <ChampSaisie
+        id="inscription-quartier"
+        label="Quartier"
+        aide="Le quartier où vous travaillez."
+        valeur={quartier}
+        onChanger={(v) => {
+          setQuartier(v);
+          if (erreur) setErreur('');
+        }}
+        placeholder="Kalaban Coura"
+      />
+      {erreur && <MessageErreur message={erreur} />}
+      <button type="button" className="btn btn-primaire" onClick={envoyer} disabled={enCours}>
+        {enCours ? 'Envoi en cours…' : 'Envoyer ma demande'}
+      </button>
+      <button type="button" className="btn-lien espacement-haut" onClick={onRetour}>
+        Retour
+      </button>
+    </div>
+  );
+}
+
+/** Écran de confirmation après envoi de la demande (D46) : récapitulatif
+ *  de ce qui a été envoyé + état « en attente de vérification par l'admin ». */
+function ConfirmationDemande({
+  demande,
+  onRetour,
+}: {
+  demande: DemandeInscription;
+  onRetour: () => void;
+}) {
+  return (
+    <div className="connexion-carte">
+      <h1>Demande envoyée !</h1>
+      <p className="etiquette">
+        Votre compte est en attente de vérification par l’admin. Vous pourrez vous connecter une fois l’admin approuvé.
+        Si la demande est refusée, le motif s’affichera quand vous essayerez de vous connecter.
+      </p>
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Récapitulatif de votre demande</h3>
+        <ul className="liste-simple">
+          <li>
+            {demande.role === 'boutiquier' ? 'Boutique' : 'Nom'} : <strong>{demande.nom}</strong>
+          </li>
+          {demande.gerant && (
+            <li>
+              Gérant(e) : <strong>{demande.gerant}</strong>
+            </li>
+          )}
+          <li>
+            Téléphone : <strong>+223 {demande.telephoneLocal.replace(/(\d{2})(?=\d)/g, '$1 ')}</strong>
+          </li>
+          <li>
+            Quartier : <strong>{demande.quartier}</strong>
+          </li>
+          {demande.repere && (
+            <li>
+              Repère : <strong>{demande.repere}</strong>
+            </li>
+          )}
+          {demande.moyenDefaut && (
+            <li>
+              Moyen de paiement par défaut : <strong>{libelleTypeMoyenDefaut(demande.moyenDefaut.type)}</strong>
+            </li>
+          )}
+          <li>
+            Envoyée le : <strong>{demande.creeLe}</strong>
+          </li>
+        </ul>
+      </div>
+      <button type="button" className="btn btn-primaire" onClick={onRetour}>
+        Retour à la connexion
+      </button>
+    </div>
+  );
+}
+
+/** Parcours d'inscription (D46) : choix du rôle → formulaire → confirmation.
+ *  L'admin n'a pas d'auto-inscription : son compte est créé par le système. */
+export function EcranInscription({
+  magasin,
+  onRetour,
+}: {
+  magasin: Magasin;
+  onRetour: () => void;
+}) {
+  const [etape, setEtape] = useState<'choix' | 'boutiquier' | 'livreur' | 'animateur' | 'confirmee'>('choix');
+  const [demande, setDemande] = useState<DemandeInscription | null>(null);
+
+  function envoyee(d: DemandeInscription) {
+    setDemande(d);
+    setEtape('confirmee');
+  }
+
+  return (
+    <div className="page connexion">
+      <HeroConnexion />
+      <div className="bandeau-exemple">
+        Démonstration — données EXEMPLE. Aucune donnée réelle.
+      </div>
+      <StatutConnexion enLigne={magasin.enLigne} />
+      {etape === 'choix' && (
+        <>
+          <h1>Créer un compte</h1>
+          <p className="etiquette">
+            Votre demande sera vérifiée par l’admin avant l’activation du compte. Choisissez votre rôle pour commencer.
+          </p>
+          <div className="roles-liste">
+            <button
+              type="button"
+              className="role-carte role-carte-principale"
+              aria-label="Ma boutique — créer un compte boutique"
+              onClick={() => setEtape('boutiquier')}
+            >
+              <span className="role-icone" aria-hidden="true">
+                <IconeRole role="boutique" />
+              </span>
+              <span className="role-texte">
+                <span className="role-titre">Ma boutique</span>
+                <span className="role-desc">Je gère une boutique de quartier</span>
+              </span>
+              <span className="role-chevron" aria-hidden="true">›</span>
+            </button>
+          </div>
+          <div className="roles-grille">
+            <button
+              type="button"
+              className="role-carte"
+              aria-label="Livreur — créer un compte livreur"
+              onClick={() => setEtape('livreur')}
+            >
+              <span className="role-icone" aria-hidden="true">
+                <IconeRole role="livreur" />
+              </span>
+              <span className="role-texte">
+                <span className="role-titre">Livreur</span>
+                <span className="role-desc">Je livre les boutiques</span>
+              </span>
+              <span className="role-chevron" aria-hidden="true">›</span>
+            </button>
+            <button
+              type="button"
+              className="role-carte"
+              aria-label="Animateur — créer un compte animateur"
+              onClick={() => setEtape('animateur')}
+            >
+              <span className="role-icone" aria-hidden="true">
+                <IconeRole role="animateur" />
+              </span>
+              <span className="role-texte">
+                <span className="role-titre">Animateur</span>
+                <span className="role-desc">J’anime un quartier</span>
+              </span>
+              <span className="role-chevron" aria-hidden="true">›</span>
+            </button>
+          </div>
+          <p className="etiquette espacement-haut">
+            L’espace Admin n’a pas d’inscription : le compte admin est créé par le système.
+          </p>
+          <button type="button" className="btn-lien espacement-haut" onClick={onRetour}>
+            Retour à la connexion
+          </button>
+        </>
+      )}
+      {etape === 'boutiquier' && (
+        <FormulaireInscriptionBoutiquier magasin={magasin} onEnvoyee={envoyee} onRetour={() => setEtape('choix')} />
+      )}
+      {etape === 'livreur' && (
+        <FormulaireInscriptionTerrain magasin={magasin} role="livreur" onEnvoyee={envoyee} onRetour={() => setEtape('choix')} />
+      )}
+      {etape === 'animateur' && (
+        <FormulaireInscriptionTerrain magasin={magasin} role="animateur" onEnvoyee={envoyee} onRetour={() => setEtape('choix')} />
+      )}
+      {etape === 'confirmee' && demande && <ConfirmationDemande demande={demande} onRetour={onRetour} />}
+      <PiedConnexion magasin={magasin} />
+    </div>
+  );
+}

@@ -115,6 +115,9 @@ const CLE_ADMIN = 'koroboro-boutiki-admin-v1';
 beforeEach(() => {
   localStorage.clear();
   vi.restoreAllMocks();
+  // Présentation de première ouverture déjà vue (v0.9.3, D46) — la
+  // présentation elle-même est testée dans sa propre section.
+  localStorage.setItem('koroboro-boutiki-presentation-vue-v1', '1');
   // jsdom n'implémente pas window.matchMedia (utilisé par App.tsx, v0.7.0,
   // pour respecter prefers-reduced-motion sur le fond Mali).
   if (typeof window.matchMedia !== 'function') {
@@ -894,7 +897,9 @@ import { AccueilAdmin, BoutiquesAdmin } from '../src/screens/Admin';
 function ouvrirFiche(index = 0) {
   fireEvent.click(screen.getAllByText('Voir la fiche boutique')[index]);
 }
-import { EcranConnexionAdmin, EcranConnexionBoutique, EcranConnexionTerrain, EcranEntree } from '../src/screens/Connexion';
+import { EcranConnexionAdmin, EcranConnexionBoutique, EcranConnexionTerrain, EcranEntree, ERREUR_ADMIN_TELEPHONE, ERREUR_TERRAIN_EMAIL } from '../src/screens/Connexion';
+import { EcranInscription } from '../src/screens/Inscription';
+import { DemandesInscriptionAdmin } from '../src/screens/Admin';
 import { alertesRuptureParQuartier, estNouveauProduit, inventaireBoutique, pastilleStockBoutique, performanceBoutique, quantiteRecommandee, tendanceHebdo, ventesHebdoPour } from '../src/data/admin';
 import { MonInventaire, DetailProduitInventaire } from '../src/screens/Inventaire';
 import { fusionnerAllocationsServeur } from '../src/lib/adminStore';
@@ -4004,5 +4009,196 @@ describe('v0.9.1 : comptes livreurs isolés (D42)', () => {
     });
     expect(erreur).toBe('');
     expect(result.current.etat.commandes.find((c) => c.id === 'KB-2026-0142')?.statut).toBe('acceptee');
+  });
+});
+
+// --- v0.9.3 : connexion v3, démarrage et inscription (D46) -------------------
+describe('v0.9.3 : connexion v3, démarrage et inscription (D46)', () => {
+  test('l’écran d’entrée affiche les 4 rôles avec leurs descriptions et le lien de création de compte', () => {
+    const onChoisir = vi.fn();
+    rendreEcran((m) => <EcranEntree magasin={m} onChoisir={onChoisir} />);
+    expect(screen.getByText('Koroboro Boutiki')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Espace Admin/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Ma boutique/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Livreur' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Animateur' })).toBeTruthy();
+    expect(screen.getByText('Espace Admin — pour l’équipe Koroboro Boutiki')).toBeTruthy();
+    expect(screen.getByText('Tournées et livraisons')).toBeTruthy();
+    expect(screen.getByText('Pas encore de compte ? Créer un compte')).toBeTruthy();
+    fireEvent.click(screen.getByText('Pas encore de compte ? Créer un compte'));
+    expect(onChoisir).toHaveBeenCalledWith('inscription');
+  });
+
+  test('l’écran admin affiche l’indicateur d’étape et refuse un numéro de téléphone', () => {
+    rendreEcran((m) => <EcranConnexionAdmin magasin={m} onRetour={vi.fn()} />);
+    expect(screen.getByText('Étape 1 sur 2 — E-mail')).toBeTruthy();
+    expect(screen.getByLabelText('E-mail professionnel')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('E-mail professionnel'), { target: { value: '70000001' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continuer' }));
+    expect(screen.getByText(ERREUR_ADMIN_TELEPHONE)).toBeTruthy();
+  });
+
+  test('l’écran boutique affiche les champs téléphone / e-mail et l’indicateur d’étape', () => {
+    rendreEcran((m) => <EcranConnexionBoutique magasin={m} onRetour={vi.fn()} />);
+    expect(screen.getByText('Étape 1 sur 2 — Identifiant')).toBeTruthy();
+    expect(screen.getByLabelText('Numéro de téléphone')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'E-mail' }));
+    expect(screen.getByLabelText('E-mail personnel')).toBeTruthy();
+  });
+
+  test('l’écran livreur affiche le champ téléphone et refuse un e-mail', () => {
+    rendreEcran((m) => <EcranConnexionTerrain magasin={m} role="livreur" onRetour={vi.fn()} />);
+    expect(screen.getByText('Étape 1 sur 2 — Téléphone')).toBeTruthy();
+    expect(screen.getByLabelText('Numéro de téléphone')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Numéro de téléphone'), { target: { value: 'livreur@exemple.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continuer' }));
+    expect(screen.getByText(ERREUR_TERRAIN_EMAIL)).toBeTruthy();
+  });
+
+  test('un numéro en attente affiche le message de vérification au lieu de « numéro inconnu »', () => {
+    rendreEcran((m) => <EcranConnexionTerrain magasin={m} role="livreur" onRetour={vi.fn()} />);
+    act(() => {
+      const { erreur } = magasinCourant!.soumettreDemandeInscription({ role: 'livreur', nom: 'Test Livreur', telephone: '70000009', quartier: 'Kalaban Coura' });
+      expect(erreur).toBeUndefined();
+    });
+    fireEvent.change(screen.getByLabelText('Numéro de téléphone'), { target: { value: '70000009' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continuer' }));
+    expect(screen.getByText('Votre compte est en attente de vérification par l’admin.')).toBeTruthy();
+  });
+
+  test('l’inscription boutiquier crée une demande en attente avec toutes les informations', () => {
+    rendreEcran((m) => <EcranInscription magasin={m} onRetour={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /créer un compte boutique/ }));
+    fireEvent.change(screen.getByLabelText('Nom de la boutique'), { target: { value: 'Boutique Test' } });
+    fireEvent.change(screen.getByLabelText('Gérant ou gérante'), { target: { value: 'Awa Diallo' } });
+    fireEvent.change(screen.getByLabelText('Numéro de téléphone'), { target: { value: '70000011' } });
+    fireEvent.change(screen.getByLabelText('Quartier'), { target: { value: 'Badalabougou' } });
+    fireEvent.change(screen.getByLabelText('Repère'), { target: { value: 'Près du marché' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Envoyer ma demande' }));
+    expect(screen.getByText('Demande envoyée !')).toBeTruthy();
+    expect(screen.getByText(/en attente de vérification par l’admin/)).toBeTruthy();
+    const demande = magasinCourant!.etat.demandesInscription[0];
+    expect(demande.role).toBe('boutiquier');
+    expect(demande.nom).toBe('Boutique Test');
+    expect(demande.telephoneLocal).toBe('70000011');
+    expect(demande.quartier).toBe('Badalabougou');
+    expect(demande.repere).toBe('Près du marché');
+    expect(demande.moyenDefaut?.type).toBe('especes');
+    expect(demande.statut).toBe('en_attente');
+  });
+
+  test('l’inscription livreur crée une demande en attente', () => {
+    rendreEcran((m) => <EcranInscription magasin={m} onRetour={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /créer un compte livreur/ }));
+    fireEvent.change(screen.getByLabelText('Nom complet'), { target: { value: 'Nouveau Livreur' } });
+    fireEvent.change(screen.getByLabelText('Numéro de téléphone'), { target: { value: '70000012' } });
+    fireEvent.change(screen.getByLabelText('Quartier'), { target: { value: 'Sébénikoro' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Envoyer ma demande' }));
+    expect(screen.getByText('Demande envoyée !')).toBeTruthy();
+    const demande = magasinCourant!.etat.demandesInscription[0];
+    expect(demande.role).toBe('livreur');
+    expect(demande.nom).toBe('Nouveau Livreur');
+    expect(demande.statut).toBe('en_attente');
+  });
+
+  test('l’inscription refuse un numéro déjà utilisé par une demande en attente', () => {
+    rendreEcran((m) => <EcranInscription magasin={m} onRetour={vi.fn()} />);
+    act(() => {
+      magasinCourant!.soumettreDemandeInscription({ role: 'livreur', nom: 'Premier', telephone: '70000013', quartier: 'Kalaban Coura' });
+    });
+    fireEvent.click(screen.getByRole('button', { name: /créer un compte livreur/ }));
+    fireEvent.change(screen.getByLabelText('Nom complet'), { target: { value: 'Deuxième' } });
+    fireEvent.change(screen.getByLabelText('Numéro de téléphone'), { target: { value: '70000013' } });
+    fireEvent.change(screen.getByLabelText('Quartier'), { target: { value: 'Kalaban Coura' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Envoyer ma demande' }));
+    expect(screen.getByText('Ce numéro est déjà utilisé par un autre compte ou une demande en attente.')).toBeTruthy();
+  });
+
+  test('l’admin approuve une demande boutiquier : le compte devient connectable', async () => {
+    rendreEcran((m) => <DemandesInscriptionAdmin magasin={m} />);
+    act(() => {
+      const { erreur } = magasinCourant!.soumettreDemandeInscription({
+        role: 'boutiquier', nom: 'Boutique Approuvée', gerant: 'Awa Diallo',
+        telephone: '70000014', quartier: 'Badalabougou', repere: 'Près du marché',
+        moyenDefaut: { type: 'especes', labelMasque: 'Espèces', derniersChiffres: '' },
+      });
+      expect(erreur).toBeUndefined();
+    });
+    expect(screen.getByText('Boutiquier — Boutique Approuvée')).toBeTruthy();
+    expect(screen.getByText('Badalabougou')).toBeTruthy();
+    expect(screen.getByText(/Espèces/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Approuver' }));
+    const demande = magasinCourant!.etat.demandesInscription[0];
+    expect(demande.statut).toBe('approuvee');
+    expect(demande.boutiqueId).toBeTruthy();
+    const boutique = magasinCourant!.etat.boutiques.find((b) => b.id === demande.boutiqueId);
+    expect(boutique?.statut).toBe('active');
+    // La connexion fonctionne maintenant normalement.
+    cleanup();
+    rendreEcran((m) => <EcranConnexionBoutique magasin={m} onRetour={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Numéro de téléphone'), { target: { value: '70000014' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continuer' }));
+    expect(screen.getByText('Votre code personnel')).toBeTruthy();
+    saisirCode1234();
+    fireEvent.click(screen.getByText('Se connecter'));
+    await waitFor(() => expect(magasinCourant!.etat.role).toBe('boutiquier'));
+    expect(magasinCourant!.etat.boutiqueId).toBe(demande.boutiqueId);
+  });
+
+  test('l’admin refuse une demande : motif obligatoire, visible par le demandeur', () => {
+    rendreEcran((m) => <DemandesInscriptionAdmin magasin={m} />);
+    act(() => {
+      const { erreur } = magasinCourant!.soumettreDemandeInscription({ role: 'livreur', nom: 'Livreur Refusé', telephone: '70000015', quartier: 'Kalaban Coura' });
+      expect(erreur).toBeUndefined();
+    });
+    // Refus sans motif : refusé par le formulaire.
+    fireEvent.click(screen.getByRole('button', { name: 'Refuser' }));
+    expect(screen.getByText('Écrivez le motif du refus (le demandeur le verra).')).toBeTruthy();
+    expect(magasinCourant!.etat.demandesInscription[0].statut).toBe('en_attente');
+    // Refus avec motif : la demande est refusée, motif conservé.
+    fireEvent.change(screen.getByLabelText(/Motif du refus/), { target: { value: 'Documents incomplets' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Refuser' }));
+    const demande = magasinCourant!.etat.demandesInscription[0];
+    expect(demande.statut).toBe('refusee');
+    expect(demande.motifRefus).toBe('Documents incomplets');
+    // Le demandeur voit le motif à sa prochaine tentative de connexion.
+    cleanup();
+    rendreEcran((m) => <EcranConnexionTerrain magasin={m} role="livreur" onRetour={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Numéro de téléphone'), { target: { value: '70000015' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continuer' }));
+    expect(screen.getByText(/Votre demande d’inscription a été refusée : Documents incomplets/)).toBeTruthy();
+  });
+
+  test('première ouverture : splash puis présentation en 3 écrans, puis connexion', () => {
+    vi.useFakeTimers();
+    try {
+      localStorage.removeItem('koroboro-boutiki-presentation-vue-v1');
+      render(<App />);
+      expect(screen.getByTestId('ecran-demarrage')).toBeTruthy();
+      expect(screen.queryByText('Connexion')).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(1600);
+      });
+      expect(screen.getByTestId('presentation')).toBeTruthy();
+      expect(screen.getByText('Une seule source pour approvisionner les boutiques')).toBeTruthy();
+      fireEvent.click(screen.getByText('Suivant'));
+      expect(screen.getByText('Pour les boutiques, les livreurs et l’admin')).toBeTruthy();
+      fireEvent.click(screen.getByText('Suivant'));
+      expect(screen.getByText('Comment ça marche')).toBeTruthy();
+      fireEvent.click(screen.getByText('Commencer'));
+      expect(screen.getByText('Connexion')).toBeTruthy();
+      expect(localStorage.getItem('koroboro-boutiki-presentation-vue-v1')).toBe('1');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('la présentation peut être revue depuis la connexion', () => {
+    render(<App />);
+    expect(screen.getByText('Connexion')).toBeTruthy();
+    fireEvent.click(screen.getByText('Revoir la présentation'));
+    expect(screen.getByTestId('presentation')).toBeTruthy();
+    fireEvent.click(screen.getByText('Passer'));
+    expect(screen.getByText('Connexion')).toBeTruthy();
   });
 });
