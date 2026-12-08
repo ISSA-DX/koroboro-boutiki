@@ -30,6 +30,7 @@ import {
   jourISO,
   libellePromotion,
   libelleStatutDemande,
+  libelleStatutDemandeInscription,
   libelleStatutTransaction,
   libelleTypeMoyenDefaut,
   libelleTypeTransaction,
@@ -39,7 +40,7 @@ import {
   promotionApplicable,
   validerPromotion,
 } from '../data/seed';
-import type { Boutique, MoyenDefaut, Produit, Promotion, SaisieBoutiquier, StatutCommande, TransactionRegistre, TypeMoyenDefaut, TypePromotion, Visite } from '../data/seed';
+import type { Boutique, DemandeInscription, MoyenDefaut, Produit, Promotion, SaisieBoutiquier, StatutCommande, TransactionRegistre, TypeMoyenDefaut, TypePromotion, Visite } from '../data/seed';
 import { fcfa } from '../lib/format';
 import { appelApi } from '../lib/api';
 import type { useMagasin } from '../lib/store';
@@ -294,6 +295,19 @@ export function construireNotifications(magasin: Magasin, admin: Admin): Notific
         titre: `Dossier en attente — ${b.nom}`,
         detail: `${b.quartier} · ${b.gerant} · RCCM ${b.rccm} — à approuver et intégrer.`,
         date: 'En attente',
+      });
+    });
+  // v0.9.3 (D46) : demandes d'inscription en attente — l'admin les voit
+  // aussi dans ses notifications, en plus de la section « Comptes en attente ».
+  magasin.etat.demandesInscription
+    .filter((d) => d.statut === 'en_attente')
+    .forEach((d) => {
+      notifs.push({
+        id: `notif-insc-${d.id}`,
+        type: 'boutique',
+        titre: `Inscription en attente — ${d.nom}`,
+        detail: `${d.role === 'boutiquier' ? 'Boutiquier' : d.role === 'livreur' ? 'Livreur' : 'Animateur'} · +223 ${d.telephoneLocal} · ${d.quartier} — à approuver ou refuser.`,
+        date: d.creeLe,
       });
     });
   return notifs;
@@ -2031,6 +2045,10 @@ export function BoutiquesAdmin({
       return;
     }
     admin.mettreAJour({ boutiquesApprouvees: [...admin.etat.boutiquesApprouvees, boutiqueId] });
+    // v0.9.3 (D46) : l'approbation intègre la boutique — son statut passe
+    // à « active », sinon le boutiquier resterait bloqué à la connexion
+    // (« en attente d'affiliation ») malgré l'approbation.
+    magasin.integrerBoutique(boutiqueId);
     const b = magasin.boutiques.find((x) => x.id === boutiqueId);
     setMessage(`${b?.nom ?? boutiqueId} approuvée et intégrée (aucun crédit-stock accordé — Phase 3, décision à confirmer par Issa).`);
     magasin.enregistrerAction('Approbation boutique', `${b?.nom ?? boutiqueId} approuvée et intégrée`);
@@ -2774,6 +2792,166 @@ export function NotificationsAdmin({ magasin }: { magasin: Magasin }) {
 }
 
 /* --- Menu admin : sections hors barre de navigation ------------------------ */
+/* --- Comptes en attente (v0.9.3, D46) ----------------------------------------
+   Demandes d'inscription envoyées depuis l'écran de connexion (boutiquier,
+   livreur, animateur). L'admin vérifie toutes les informations saisies
+   (nom, téléphone, quartier, repère et moyen de paiement par défaut pour
+   le boutiquier), puis approuve ou refuse (motif obligatoire, visible par
+   le demandeur). Tant que l'admin n'a pas approuvé, le compte ne peut pas
+   se connecter (« Votre compte est en attente de vérification par
+   l'admin »). Après approbation, la connexion fonctionne normalement :
+   boutiquier = boutique créée + intégrée au réseau en une seule
+   approbation ; livreur / animateur = compte + code personnel attribué
+   par l'admin. Même principe que la création admin D41 (compte en
+   attente → approbation → connexion), étendu à l'auto-inscription. */
+export function DemandesInscriptionAdmin({ magasin }: { magasin: Magasin }) {
+  const admin = useAdmin();
+  const [message, setMessage] = useState<string | null>(null);
+  const [motif, setMotif] = useState<Record<string, string>>({});
+  const [code, setCode] = useState<Record<string, string>>({});
+
+  const demandes = magasin.etat.demandesInscription;
+  const enAttente = demandes.filter((d) => d.statut === 'en_attente');
+  const traitees = demandes.filter((d) => d.statut !== 'en_attente');
+
+  function libelleRole(d: DemandeInscription): string {
+    return d.role === 'boutiquier' ? 'Boutiquier' : d.role === 'livreur' ? 'Livreur' : 'Animateur';
+  }
+
+  function approuver(demande: DemandeInscription) {
+    if (!magasin.enLigne) {
+      setMessage('Connexion internet requise — l’approbation ne se fait pas hors ligne.');
+      return;
+    }
+    const { boutiqueId, erreur } = magasin.traiterDemandeInscription(demande.id, 'approuver', {
+      codePersonnel: demande.role === 'boutiquier' ? undefined : code[demande.id] ?? '',
+    });
+    if (erreur) {
+      setMessage(erreur);
+      return;
+    }
+    // Boutiquier : la boutique créée est intégrée au réseau tout de suite
+    // (même effet que « Approuver et intégrer » de BoutiquesAdmin) — une
+    // seule approbation suffit pour que la connexion fonctionne.
+    if (boutiqueId) {
+      admin.mettreAJour({ boutiquesApprouvees: [...admin.etat.boutiquesApprouvees, boutiqueId] });
+    }
+    setMessage(`${demande.nom} approuvé(e) — le compte peut maintenant se connecter.`);
+    magasin.enregistrerAction('Approbation inscription', `${demande.nom} (${demande.role}) approuvé(e)`);
+  }
+
+  function refuser(demande: DemandeInscription) {
+    const { erreur } = magasin.traiterDemandeInscription(demande.id, 'refuser', {
+      motifRefus: motif[demande.id] ?? '',
+    });
+    if (erreur) {
+      setMessage(erreur);
+      return;
+    }
+    setMessage(`Demande de ${demande.nom} refusée — le motif sera affiché au demandeur.`);
+    magasin.enregistrerAction('Refus inscription', `${demande.nom} (${demande.role}) refusé(e)`);
+  }
+
+  return (
+    <div className="page espace-admin">
+      <Synchro magasin={magasin} />
+      <h1>Comptes en attente</h1>
+      <p className="etiquette">
+        Demandes d’inscription envoyées depuis l’écran de connexion. Vérifiez les informations, puis approuvez ou
+        refusez — tant que vous n’avez pas approuvé, le compte ne peut pas se connecter.
+      </p>
+      {message && <div className="bandeau-info">{message}</div>}
+      {demandes.length === 0 && <p>Aucune demande d’inscription pour le moment.</p>}
+      {enAttente.map((d) => (
+        <div className="carte" key={d.id}>
+          <h3 style={{ marginTop: 0 }}>
+            {libelleRole(d)} — {d.nom}
+          </h3>
+          <div className="ligne">
+            <span>Téléphone</span>
+            <strong>+223 {d.telephoneLocal.replace(/(\d{2})(?=\d)/g, '$1 ')}</strong>
+          </div>
+          <div className="ligne">
+            <span>Quartier</span>
+            <span>{d.quartier}</span>
+          </div>
+          {d.gerant && (
+            <div className="ligne">
+              <span>Gérant(e)</span>
+              <span>{d.gerant}</span>
+            </div>
+          )}
+          {d.repere && (
+            <div className="ligne">
+              <span>Repère</span>
+              <span>{d.repere}</span>
+            </div>
+          )}
+          {d.moyenDefaut && (
+            <div className="ligne">
+              <span>Moyen de paiement par défaut</span>
+              <span>
+                {libelleTypeMoyenDefaut(d.moyenDefaut.type)}
+                {d.moyenDefaut.labelMasque ? ` — ${d.moyenDefaut.labelMasque}` : ''}
+              </span>
+            </div>
+          )}
+          <div className="ligne">
+            <span>Envoyée le</span>
+            <span>{d.creeLe}</span>
+          </div>
+          {d.role !== 'boutiquier' && (
+            <div className="champ">
+              <label htmlFor={`code-${d.id}`}>Code personnel à attribuer (4 chiffres)</label>
+              <input
+                id={`code-${d.id}`}
+                type="tel"
+                inputMode="numeric"
+                maxLength={4}
+                value={code[d.id] ?? ''}
+                onChange={(e) => setCode({ ...code, [d.id]: e.target.value.replace(/\D/g, '').slice(0, 4) })}
+                placeholder="0000"
+              />
+              <p className="champ-aide">Ce code permettra au compte de se connecter. Il doit être unique pour ce rôle.</p>
+            </div>
+          )}
+          <div className="champ">
+            <label htmlFor={`motif-${d.id}`}>Motif du refus (obligatoire pour refuser, visible par le demandeur)</label>
+            <input
+              id={`motif-${d.id}`}
+              value={motif[d.id] ?? ''}
+              onChange={(e) => setMotif({ ...motif, [d.id]: e.target.value })}
+              placeholder="Ex. informations incomplètes"
+            />
+          </div>
+          <div className="ligne">
+            <button type="button" className="btn btn-primaire" disabled={!magasin.enLigne} onClick={() => approuver(d)}>
+              Approuver
+            </button>
+            <button type="button" className="btn btn-secondaire" onClick={() => refuser(d)}>
+              Refuser
+            </button>
+          </div>
+        </div>
+      ))}
+      {traitees.length > 0 && (
+        <div className="carte">
+          <h3 style={{ marginTop: 0 }}>Demandes traitées</h3>
+          <ul className="liste-simple">
+            {traitees.map((d) => (
+              <li key={d.id}>
+                <strong>{d.nom}</strong> ({libelleRole(d)}) — {libelleStatutDemandeInscription(d.statut)}
+                {d.traiteLe ? ` le ${d.traiteLe}` : ''}
+                {d.motifRefus ? ` — motif : ${d.motifRefus}` : ''}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function MenuAdmin({
   magasin,
   onNaviguer,
@@ -2786,6 +2964,7 @@ export function MenuAdmin({
   const admin = useAdmin();
   const commandes = fusionnerCommandes(magasin.etat.commandes, admin.etat);
   const enAttente = commandes.filter((c) => c.statut === 'en_attente').length;
+  const enAttenteDemandes = magasin.etat.demandesInscription.filter((d) => d.statut === 'en_attente').length;
   const notifs = useMemo(() => construireNotifications(magasin, admin), [magasin, admin]);
   const nonLues = notifs.filter((n) => !admin.etat.notifsLues.includes(n.id)).length;
   const litigesOuverts = admin.etat.litiges.filter((l) => l.statut !== 'cloture').length;
@@ -2838,6 +3017,13 @@ export function MenuAdmin({
         <p className="etiquette">{enAttente} commande(s) en attente de validation.</p>
         <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('commandes')}>
           Voir les commandes
+        </button>
+      </div>
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Comptes en attente</h3>
+        <p className="etiquette">{enAttenteDemandes} demande(s) d’inscription en attente de vérification.</p>
+        <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('demandes')}>
+          Voir les comptes en attente ({enAttenteDemandes})
         </button>
       </div>
       <div className="carte">

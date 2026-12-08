@@ -1,16 +1,19 @@
 // ---------------------------------------------------------------------------
-// Connexion — Koroboro Boutiki (v0.3.0)
+// Connexion — Koroboro Boutiki (v0.9.3, design v3 « connexion pro »)
 // ---------------------------------------------------------------------------
-// Deux écrans d'entrée distincts, pas un formulaire unique :
-//   - Écran d'entrée : « Admin » (Espace Admin), « Boutique » (Ma boutique),
-//     et deux petits boutons « Livreur » et « Animateur ».
+// Design v3 (D46) : la connexion ressemble à une vraie app — hero avec le
+// logo, cartes de rôle avec icône SVG + description, indicateur d'étape,
+// carte de formulaire, pastille de statut réseau, états de chargement.
+// La logique ne change PAS :
 //   - Admin : e-mail professionnel UNIQUEMENT (un numéro est refusé).
 //   - Boutique : téléphone OU e-mail personnel.
 //   - Livreur / Animateur : téléphone UNIQUEMENT (flux existant).
 // Un compte = une personne = un rôle (CDC §7.3). En développement, le code
 // personnel est 1234 pour les comptes de test (documenté, EXEMPLE).
-// Après la connexion, le boutiquier choisit sa boutique. Aucun numéro réel,
-// aucune clé, aucune URL d'API : tout est local et étiqueté EXEMPLE.
+// Après la connexion, le boutiquier ouvre directement SA boutique.
+// Aucun numéro réel, aucune clé, aucune URL d'API : tout est local et
+// étiqueté EXEMPLE. Les demandes d'inscription (D46) s'affichent côté
+// connexion avec leur statut (en attente / refusée avec motif).
 // ---------------------------------------------------------------------------
 
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
@@ -34,11 +37,14 @@ import {
 
 type Magasin = ReturnType<typeof useMagasin>;
 
-export type ChoixEntree = 'admin' | 'boutique' | 'livreur' | 'animateur';
+export type ChoixEntree = 'admin' | 'boutique' | 'livreur' | 'animateur' | 'inscription';
 
 export const ERREUR_ADMIN_TELEPHONE =
   'La connexion admin se fait par e-mail professionnel uniquement. Utilisez l’e-mail de l’entreprise.';
 export const ERREUR_TERRAIN_EMAIL = 'Ce compte se connecte par numéro de téléphone.';
+/** Message affiché quand le numéro correspond à une demande d'inscription
+ *  encore en attente de vérification par l'admin (v0.9.3, D46). */
+export const ERREUR_COMPTE_EN_ATTENTE = 'Votre compte est en attente de vérification par l’admin.';
 
 /** Vérification du code : serveur d'abord quand on est en ligne
  *  (session + code, token 7 jours), repli démo locale hors ligne
@@ -98,21 +104,108 @@ async function verifierCodePartage(opts: {
 const ERREUR_SANS_BOUTIQUE =
   'Ce compte boutiquier n’est rattaché à aucune boutique. Contactez l’équipe Koroboro Boutiki.';
 
-function EnTete() {
+/** Statut d'une demande d'inscription pour un numéro donné : le message à
+ *  afficher à la place de « numéro inconnu » quand le numéro correspond à
+ *  une demande en attente ou refusée (v0.9.3, D46). Null quand il n'y a
+ *  pas de demande (ou qu'elle a été approuvée — le compte existe alors). */
+function messageStatutDemande(magasin: Magasin, telephoneLocal: string): string | null {
+  const demande = magasin.etat.demandesInscription.find((d) => d.telephoneLocal === telephoneLocal);
+  if (!demande) return null;
+  if (demande.statut === 'en_attente') return ERREUR_COMPTE_EN_ATTENTE;
+  if (demande.statut === 'refusee') {
+    return `Votre demande d’inscription a été refusée : ${demande.motifRefus ?? 'sans motif précisé'}.`;
+  }
+  return null;
+}
+
+/* --- Icônes SVG des rôles (design v3) : trait simple, pas d'emoji,
+   même langage que les icônes du guide et des compteurs v3. --- */
+export function IconeRole({ role }: { role: 'admin' | 'boutique' | 'livreur' | 'animateur' }) {
+  const commun = {
+    width: 28,
+    height: 28,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.8,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true,
+  };
+  if (role === 'admin') {
+    return (
+      <svg {...commun}>
+        <path d="M12 3l7 3v5c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6l7-3z" />
+        <path d="M9 12l2 2 4-4" />
+      </svg>
+    );
+  }
+  if (role === 'boutique') {
+    return (
+      <svg {...commun}>
+        <path d="M4 9l1-4h14l1 4M4 9v11h16V9M4 9h16" />
+        <path d="M9 20v-6h6v6" />
+      </svg>
+    );
+  }
+  if (role === 'livreur') {
+    return (
+      <svg {...commun}>
+        <path d="M1 7h13v10H1zM14 10h4l3 3v4h-7z" />
+        <circle cx="6" cy="18" r="1.8" />
+        <circle cx="17" cy="18" r="1.8" />
+      </svg>
+    );
+  }
   return (
-    <div className="centre espacement-haut">
-      <img
-        src="/logo-koroboro-boutiki.png"
-        alt="Logo Koroboro Boutiki — Approvisionnement et gestion"
-        style={{ width: 220, maxWidth: '70%', margin: '0 auto', borderRadius: 16 }}
-      />
-      <p>Une seule source pour approvisionner les boutiques de quartier.</p>
+    <svg {...commun}>
+      <path d="M3 11a2 2 0 0 1 2-2h2l3-3v14l-3-3H5a2 2 0 0 1-2-2v-4z" />
+      <path d="M14 9a4 4 0 0 1 0 6M17 6.5a8 8 0 0 1 0 11" />
+    </svg>
+  );
+}
+
+/** Hero de connexion (design v3) : bandeau vert profond, logo dans un
+ *  badge blanc, nom de l'app et slogan. Le nom est un paragraphe (pas
+ *  un h1) : le h1 reste celui de l'écran (ex. « Espace Admin »). */
+export function HeroConnexion() {
+  return (
+    <div className="connexion-hero">
+      <div className="connexion-hero-logo">
+        <img src="/logo-koroboro-boutiki.png" alt="Logo Koroboro Boutiki — Approvisionnement et gestion" />
+      </div>
+      <p className="connexion-hero-nom">Koroboro Boutiki</p>
+      <p className="connexion-hero-slogan">Une seule source pour approvisionner les boutiques de quartier.</p>
+    </div>
+  );
+}
+
+/** Pastille de statut réseau (design v3) : « En ligne » ou « Hors ligne »,
+ *  mot écrit + couleur, jamais la couleur seule. */
+export function StatutConnexion({ enLigne }: { enLigne: boolean }) {
+  return (
+    <p className={`statut-ligne ${enLigne ? 'statut-en-ligne' : 'statut-hors-ligne'}`} role="status">
+      <span aria-hidden="true">●</span> {enLigne ? 'En ligne' : 'Hors ligne — connexion par code de démonstration'}
+    </p>
+  );
+}
+
+/** Indicateur d'étape (design v3) : « Étape 1 sur 2 — E-mail » puis
+ *  « Étape 2 sur 2 — Code personnel ». */
+export function IndicateurEtapes({ etape, libelles }: { etape: 1 | 2; libelles: [string, string] }) {
+  return (
+    <div className="indicateur-etapes" aria-label={`Étape ${etape} sur 2 : ${libelles[etape - 1]}`}>
+      <span className={`etape-point ${etape >= 1 ? 'etape-point-fait' : ''}`} aria-hidden="true" />
+      <span className={`etape-point ${etape >= 2 ? 'etape-point-fait' : ''}`} aria-hidden="true" />
+      <span className="etape-libelle">
+        Étape {etape} sur 2 — {libelles[etape - 1]}
+      </span>
     </div>
   );
 }
 
 /** Message d'erreur lisible sous un champ (rouge, pastille « ! », role="alert"). */
-function MessageErreur({ message, id }: { message: string; id?: string }) {
+export function MessageErreur({ message, id }: { message: string; id?: string }) {
   return (
     <p className="message-erreur" role="alert" id={id}>
       <span className="message-erreur-icone" aria-hidden="true">!</span>
@@ -146,7 +239,7 @@ interface ChampSaisieProps {
  *  lettres (mot + couleur, jamais la couleur seule). Utilisé par les
  *  écrans de connexion : e-mail admin, identifiant boutique, téléphone
  *  terrain, code personnel. */
-function ChampSaisie(props: ChampSaisieProps) {
+export function ChampSaisie(props: ChampSaisieProps) {
   const erreurId = `${props.id}-erreur`;
   const aideId = `${props.id}-aide`;
   const decritPar = [props.aide ? aideId : '', props.erreur ? erreurId : ''].filter(Boolean).join(' ') || undefined;
@@ -189,7 +282,7 @@ function ChampSaisie(props: ChampSaisieProps) {
   );
 }
 
-function PiedConnexion({ magasin }: { magasin: Magasin }) {
+export function PiedConnexion({ magasin }: { magasin: Magasin }) {
   return (
     <>
       <div className="carte">
@@ -210,7 +303,7 @@ function PiedConnexion({ magasin }: { magasin: Magasin }) {
         </label>
       </div>
       <p className="etiquette centre">
-        Version 0.4.0 — écrans métier boutiquier · Français simple · Prix en FCFA, toujours datés ·
+        Version 0.9.3 — connexion et inscription · Français simple · Prix en FCFA, toujours datés ·
         Aucune carte bancaire · Loi malienne n° 2013-015 (APDP)
       </p>
     </>
@@ -234,9 +327,9 @@ function CarteComptesTest({
       )}
       <ul className="liste-simple">
         {comptes.map((c) => (
-          <li key={c.telephoneLocal}>
+          <li key={c.telephoneLocal} className="compte-test">
             <div className="ligne">
-              <span>
+              <span className="compte-test-identifiant">
                 {c.email ?? `+223 ${c.telephoneLocal.replace(/(\d{2})(?=\d)/g, '$1 ')}`}
               </span>
               <button
@@ -308,11 +401,11 @@ function EtapeCode({
         sansEffacer
       />
       <button type="button" className="btn btn-primaire" onClick={valider} disabled={code.length !== 4 || enCours}>
-        Se connecter
+        {enCours ? 'Connexion en cours…' : 'Se connecter'}
       </button>
       <button
         type="button"
-        className="btn btn-secondaire espacement-haut"
+        className="btn-lien espacement-haut"
         onClick={() => {
           setCode('');
           setErreur('');
@@ -403,11 +496,11 @@ function CodePersonnelCases({
       </div>
       {erreur && <MessageErreur message={erreur} />}
       <button type="button" className="btn btn-primaire" onClick={valider} disabled={code.length !== 4 || enCours}>
-        Se connecter
+        {enCours ? 'Connexion en cours…' : 'Se connecter'}
       </button>
       <button
         type="button"
-        className="btn btn-secondaire espacement-haut"
+        className="btn-lien espacement-haut"
         onClick={() => {
           setChiffres(['', '', '', '']);
           setErreur('');
@@ -416,11 +509,7 @@ function CodePersonnelCases({
       >
         {libelleRetour}
       </button>
-      <button
-        type="button"
-        className="btn btn-secondaire espacement-haut"
-        onClick={() => setInfoOublie(true)}
-      >
+      <button type="button" className="btn-lien espacement-haut" onClick={() => setInfoOublie(true)}>
         Code oublié ?
       </button>
       {infoOublie && (
@@ -433,44 +522,91 @@ function CodePersonnelCases({
   );
 }
 
-/* --- Écran d'entrée : choix de l'espace ------------------------------------- */
+/* --- Écran d'entrée : choix de l'espace (design v3) -------------------------
+   Quatre cartes de rôle (icône SVG + nom + description), même langage que
+   les cartes produit v3. Les libellés accessibles restent exactement les
+   noms de rôle (aria-label) : les tests et les lecteurs d'écran voient
+   « Admin », « Ma boutique », « Livreur », « Animateur ». */
 export function EcranEntree({
   magasin,
   onChoisir,
+  onRevoirPresentation,
 }: {
   magasin: Magasin;
   onChoisir: (choix: ChoixEntree) => void;
+  onRevoirPresentation?: () => void;
 }) {
   return (
-    <div className="page">
-      <EnTete />
+    <div className="page connexion">
+      <HeroConnexion />
       <div className="bandeau-exemple">
         Démonstration — données EXEMPLE. Aucune donnée réelle. Choisissez votre espace pour vous connecter.
       </div>
+      <StatutConnexion enLigne={magasin.enLigne} />
       <h1>Connexion</h1>
       <p className="etiquette">Bienvenue sur Koroboro Boutiki — qui êtes-vous ? Choisissez votre espace.</p>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <button type="button" className="btn btn-primaire" onClick={() => onChoisir('admin')}>
-          Admin
-          <span style={{ display: 'block', fontWeight: 400, fontSize: 15 }}>
-            Espace Admin — pour l’équipe Koroboro Boutiki
+      <div className="roles-liste">
+        <button
+          type="button"
+          className="role-carte role-carte-principale"
+          aria-label="Admin — Espace Admin"
+          onClick={() => onChoisir('admin')}
+        >
+          <span className="role-icone" aria-hidden="true">
+            <IconeRole role="admin" />
           </span>
-        </button>
-        <button type="button" className="btn btn-primaire" onClick={() => onChoisir('boutique')}>
-          Ma boutique
-          <span style={{ display: 'block', fontWeight: 400, fontSize: 15 }}>
-            Ma boutique — pour les gérants de boutique
+          <span className="role-texte">
+            <span className="role-titre">Admin</span>
+            <span className="role-desc">Espace Admin — pour l’équipe Koroboro Boutiki</span>
           </span>
+          <span className="role-chevron" aria-hidden="true">›</span>
         </button>
-        <div style={{ display: 'flex', gap: 12 }}>
-          <button type="button" className="btn btn-secondaire" style={{ flex: 1 }} onClick={() => onChoisir('livreur')}>
-            Livreur
-          </button>
-          <button type="button" className="btn btn-secondaire" style={{ flex: 1 }} onClick={() => onChoisir('animateur')}>
-            Animateur
-          </button>
-        </div>
+        <button
+          type="button"
+          className="role-carte role-carte-principale"
+          aria-label="Ma boutique"
+          onClick={() => onChoisir('boutique')}
+        >
+          <span className="role-icone" aria-hidden="true">
+            <IconeRole role="boutique" />
+          </span>
+          <span className="role-texte">
+            <span className="role-titre">Ma boutique</span>
+            <span className="role-desc">Ma boutique — pour les gérants de boutique</span>
+          </span>
+          <span className="role-chevron" aria-hidden="true">›</span>
+        </button>
       </div>
+      <div className="roles-grille">
+        <button type="button" className="role-carte" aria-label="Livreur" onClick={() => onChoisir('livreur')}>
+          <span className="role-icone" aria-hidden="true">
+            <IconeRole role="livreur" />
+          </span>
+          <span className="role-texte">
+            <span className="role-titre">Livreur</span>
+            <span className="role-desc">Tournées et livraisons</span>
+          </span>
+          <span className="role-chevron" aria-hidden="true">›</span>
+        </button>
+        <button type="button" className="role-carte" aria-label="Animateur" onClick={() => onChoisir('animateur')}>
+          <span className="role-icone" aria-hidden="true">
+            <IconeRole role="animateur" />
+          </span>
+          <span className="role-texte">
+            <span className="role-titre">Animateur</span>
+            <span className="role-desc">Visites de quartier</span>
+          </span>
+          <span className="role-chevron" aria-hidden="true">›</span>
+        </button>
+      </div>
+      <button type="button" className="btn-lien espacement-haut" onClick={() => onChoisir('inscription')}>
+        Pas encore de compte ? Créer un compte
+      </button>
+      {onRevoirPresentation && (
+        <button type="button" className="btn-lien" onClick={onRevoirPresentation}>
+          Revoir la présentation
+        </button>
+      )}
       <PiedConnexion magasin={magasin} />
     </div>
   );
@@ -534,13 +670,15 @@ export function EcranConnexionAdmin({
   }
 
   return (
-    <div className="page">
-      <EnTete />
+    <div className="page connexion">
+      <HeroConnexion />
       <div className="bandeau-exemple">
         Démonstration — données EXEMPLE. Aucune donnée réelle.
       </div>
+      <StatutConnexion enLigne={magasin.enLigne} />
+      <IndicateurEtapes etape={etape === 'email' ? 1 : 2} libelles={['E-mail', 'Code personnel']} />
       {etape === 'email' && (
-        <>
+        <div className="connexion-carte">
           <h1>Espace Admin</h1>
           <p className="etiquette">Koroboro Boutiki — Administration · Connexion par e-mail professionnel uniquement.</p>
           <ChampSaisie
@@ -565,18 +703,20 @@ export function EcranConnexionAdmin({
           <button type="button" className="btn btn-primaire" onClick={verifierEmail} disabled={email.trim() === ''}>
             Continuer
           </button>
-          <button type="button" className="btn btn-secondaire espacement-haut" onClick={onRetour}>
+          <button type="button" className="btn-lien espacement-haut" onClick={onRetour}>
             Retour à l’accueil
           </button>
-        </>
+        </div>
       )}
       {etape === 'code' && (
-        <EtapeCode
-          description={`E-mail ${normaliserEmail(email)}`}
-          onVerifier={verifierCode}
-          onRetour={() => setEtape('email')}
-          libelleRetour="Changer d’e-mail"
-        />
+        <div className="connexion-carte">
+          <EtapeCode
+            description={`E-mail ${normaliserEmail(email)}`}
+            onVerifier={verifierCode}
+            onRetour={() => setEtape('email')}
+            libelleRetour="Changer d’e-mail"
+          />
+        </div>
       )}
       <CarteComptesTest
         comptes={COMPTES_TEST.filter((c) => c.role === 'admin')}
@@ -632,7 +772,14 @@ export function EcranConnexionBoutique({
       const local = normaliserTelephone(saisie);
       const compte = comptesBoutiquier.find((c) => c.telephoneLocal === local);
       if (!compte || compte.role !== 'boutiquier') {
-        setErreur('Numéro inconnu en démonstration, ou ce compte n’est pas un compte boutique. Utilisez un compte de test ci-dessous (données EXEMPLE).');
+        // v0.9.3 (D46) : le numéro peut correspondre à une demande
+        // d'inscription en attente ou refusée — on l'affiche au lieu du
+        // message générique « numéro inconnu ».
+        const statutDemande = messageStatutDemande(magasin, local);
+        setErreur(
+          statutDemande ??
+            'Numéro inconnu en démonstration, ou ce compte n’est pas un compte boutique. Utilisez un compte de test ci-dessous (données EXEMPLE).',
+        );
         return;
       }
     } else {
@@ -698,13 +845,15 @@ export function EcranConnexionBoutique({
   }
 
   return (
-    <div className="page">
-      <EnTete />
+    <div className="page connexion">
+      <HeroConnexion />
       <div className="bandeau-exemple">
         Démonstration — données EXEMPLE. Aucune donnée réelle.
       </div>
+      <StatutConnexion enLigne={magasin.enLigne} />
+      <IndicateurEtapes etape={etape === 'identifiant' ? 1 : 2} libelles={['Identifiant', 'Code personnel']} />
       {etape === 'identifiant' && (
-        <>
+        <div className="connexion-carte">
           <h1>Ma boutique</h1>
           <p className="etiquette">
             Koroboro Boutiki — Espace boutique · Commandez pour votre boutique, sans vous déplacer.
@@ -760,33 +909,35 @@ export function EcranConnexionBoutique({
           <button type="button" className="btn btn-primaire" onClick={verifierIdentifiant} disabled={identifiant.trim() === ''}>
             Continuer
           </button>
-          <button type="button" className="btn btn-secondaire espacement-haut" onClick={onRetour}>
+          <button type="button" className="btn-lien espacement-haut" onClick={onRetour}>
             Retour à l’accueil
           </button>
           <p className="etiquette centre espacement-haut">
             Fonctionne hors ligne après la première connexion.
           </p>
-        </>
+        </div>
       )}
       {etape === 'code' && (
-        <CodePersonnelCases
-          description={
-            methode === 'email'
-              ? `E-mail ${normaliserEmail(identifiant)}`
-              : `Numéro +223 ${normaliserTelephone(identifiant).replace(/(\d{2})(?=\d)/g, '$1 ')}`
-          }
-          onVerifier={verifierCode}
-          onRetour={() => setEtape('identifiant')}
-          libelleRetour="Changer d’identifiant"
-        />
+        <div className="connexion-carte">
+          <CodePersonnelCases
+            description={
+              methode === 'email'
+                ? `E-mail ${normaliserEmail(identifiant)}`
+                : `Numéro +223 ${normaliserTelephone(identifiant).replace(/(\d{2})(?=\d)/g, '$1 ')}`
+            }
+            onVerifier={verifierCode}
+            onRetour={() => setEtape('identifiant')}
+            libelleRetour="Changer d’identifiant"
+          />
+        </div>
       )}
       <div className="carte espacement-haut">
         <h3 style={{ marginTop: 0 }}>Comptes de test (démonstration)</h3>
         <p className="etiquette">Code personnel : {CODE_DEV} (EXEMPLE).</p>
         <ul className="liste-simple">
-          <li>
+          <li className="compte-test">
             <div className="ligne">
-              <span>+223 00 00 00 01</span>
+              <span className="compte-test-identifiant">+223 00 00 00 01</span>
               <button
                 type="button"
                 className="btn btn-secondaire btn-petit"
@@ -801,9 +952,9 @@ export function EcranConnexionBoutique({
             </div>
             <div className="etiquette">Boutiquier — Boutique Exemple #104 (Kalaban Coura)</div>
           </li>
-          <li>
+          <li className="compte-test">
             <div className="ligne">
-              <span>boutiquier@koroboro.example</span>
+              <span className="compte-test-identifiant">boutiquier@koroboro.example</span>
               <button
                 type="button"
                 className="btn btn-secondaire btn-petit"
@@ -819,9 +970,9 @@ export function EcranConnexionBoutique({
             <div className="etiquette">Boutiquier — par e-mail personnel (EXEMPLE)</div>
           </li>
           {magasin.etat.comptesAjoutes.map((c) => (
-            <li key={c.telephoneLocal}>
+            <li key={c.telephoneLocal} className="compte-test">
               <div className="ligne">
-                <span>+223 {c.telephoneLocal.replace(/(\d{2})(?=\d)/g, '$1 ')}</span>
+                <span className="compte-test-identifiant">+223 {c.telephoneLocal.replace(/(\d{2})(?=\d)/g, '$1 ')}</span>
                 <button
                   type="button"
                   className="btn btn-secondaire btn-petit"
@@ -860,15 +1011,30 @@ export function EcranConnexionTerrain({
 
   const titre = role === 'livreur' ? 'Livreur' : 'Animateur';
 
+  /** Compte de démonstration : graine + comptes créés par l'admin à
+   *  l'approbation d'une demande d'inscription (v0.9.3, D46). */
+  function comptePour(numeroLocal: string) {
+    return (
+      COMPTES_TEST.find((c) => c.telephoneLocal === numeroLocal) ??
+      magasin.etat.comptesTerrainAjoutes.find((c) => c.telephoneLocal === numeroLocal && c.role === role)
+    );
+  }
+
   function verifierTelephone() {
     if (estEmail(telephone.trim())) {
       setErreur(ERREUR_TERRAIN_EMAIL);
       return;
     }
     const local = normaliserTelephone(telephone);
-    const compte = COMPTES_TEST.find((c) => c.telephoneLocal === local);
+    const compte = comptePour(local);
     if (!compte || compte.role !== role) {
-      setErreur('Numéro inconnu en démonstration pour ce rôle. Utilisez un compte de test ci-dessous (données EXEMPLE).');
+      // v0.9.3 (D46) : le numéro peut correspondre à une demande
+      // d'inscription en attente ou refusée.
+      const statutDemande = messageStatutDemande(magasin, local);
+      setErreur(
+        statutDemande ??
+          'Numéro inconnu en démonstration pour ce rôle. Utilisez un compte de test ci-dessous (données EXEMPLE).',
+      );
       return;
     }
     setErreur('');
@@ -878,7 +1044,7 @@ export function EcranConnexionTerrain({
   async function verifierCode(code: string): Promise<string | null> {
     // v0.9.1 (D42) : chaque livreur a SON code personnel — le code d'un
     // autre livreur (y compris le 1234 de Moussa) est refusé ici.
-    const compte = COMPTES_TEST.find((c) => c.telephoneLocal === normaliserTelephone(telephone));
+    const compte = comptePour(normaliserTelephone(telephone));
     return verifierCodePartage({
       magasin,
       methode: 'telephone',
@@ -895,13 +1061,15 @@ export function EcranConnexionTerrain({
   }
 
   return (
-    <div className="page">
-      <EnTete />
+    <div className="page connexion">
+      <HeroConnexion />
       <div className="bandeau-exemple">
         Démonstration — données EXEMPLE. Aucune donnée réelle.
       </div>
+      <StatutConnexion enLigne={magasin.enLigne} />
+      <IndicateurEtapes etape={etape === 'telephone' ? 1 : 2} libelles={['Téléphone', 'Code personnel']} />
       {etape === 'telephone' && (
-        <>
+        <div className="connexion-carte">
           <h1>{titre}</h1>
           <p className="etiquette">Koroboro Boutiki — {titre} · Connexion par numéro de téléphone.</p>
           <ChampSaisie
@@ -928,19 +1096,21 @@ export function EcranConnexionTerrain({
           <button type="button" className="btn btn-primaire" onClick={verifierTelephone} disabled={telephone.trim() === ''}>
             Continuer
           </button>
-          <button type="button" className="btn btn-secondaire espacement-haut" onClick={onRetour}>
+          <button type="button" className="btn-lien espacement-haut" onClick={onRetour}>
             Retour à l’accueil
           </button>
-        </>
+        </div>
       )}
       {etape === 'code' && (
-        <EtapeCode
-          description={`Numéro +223 ${normaliserTelephone(telephone).replace(/(\d{2})(?=\d)/g, '$1 ')}`}
-          onVerifier={verifierCode}
-          onRetour={() => setEtape('telephone')}
-          libelleRetour="Changer de numéro"
-          indiceCode="hors ligne, utilisez votre code personnel (EXEMPLE — voir les comptes de test ci-dessous)"
-        />
+        <div className="connexion-carte">
+          <EtapeCode
+            description={`Numéro +223 ${normaliserTelephone(telephone).replace(/(\d{2})(?=\d)/g, '$1 ')}`}
+            onVerifier={verifierCode}
+            onRetour={() => setEtape('telephone')}
+            libelleRetour="Changer de numéro"
+            indiceCode="hors ligne, utilisez votre code personnel (EXEMPLE — voir les comptes de test ci-dessous)"
+          />
+        </div>
       )}
       <CarteComptesTest
         comptes={COMPTES_TEST.filter((c) => c.role === role)}

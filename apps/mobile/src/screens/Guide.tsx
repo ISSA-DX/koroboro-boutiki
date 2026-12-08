@@ -8,6 +8,7 @@
 
 import { useState } from 'react';
 import type { Role } from '../data/seed';
+import { HeroConnexion } from './Connexion';
 
 export const CLE_GUIDE_VU = 'koroboro-boutiki-guide-vu-v1';
 
@@ -184,53 +185,45 @@ export function GuideRole({ role, onTerminer }: { role: 'admin' | 'boutiquier' |
   const dernier = index === etapes.length - 1;
 
   return (
-    <div className="page guide" style={{ textAlign: 'center', paddingTop: 32 }}>
-      <img
-        src="/logo-koroboro-boutiki.png"
-        alt="Logo Koroboro Boutiki"
-        style={{ width: 160, maxWidth: '60%', margin: '0 auto', borderRadius: 16 }}
-      />
-      <div style={{ margin: '24px 0 8px' }}>
-        <IconeGuide nom={etape.icone} />
-      </div>
-      <h1 style={{ fontSize: 28 }}>{etape.titre}</h1>
-      <p style={{ fontSize: 19, lineHeight: 1.5 }}>{etape.texte}</p>
-      <div style={{ display: 'flex', gap: 8, justifyContent: 'center', margin: '24px 0' }} aria-label={`Écran ${index + 1} sur ${etapes.length}`}>
-        {etapes.map((_, i) => (
-          <span
-            key={i}
-            style={{
-              width: 12,
-              height: 12,
-              borderRadius: '50%',
-              background: i === index ? '#14532d' : '#d9d9d9',
-              display: 'inline-block',
-            }}
-          />
-        ))}
-      </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {index > 0 && (
-          <button type="button" className="btn btn-secondaire" onClick={() => setIndex(index - 1)}>
-            Précédent
+    <div className="page guide">
+      <HeroConnexion />
+      <div className="guide-carte">
+        <div className="guide-etape-entete">
+          <span className="guide-etape-numero" aria-hidden="true">
+            {index + 1}
+          </span>
+          <IconeGuide nom={etape.icone} />
+        </div>
+        <h1>{etape.titre}</h1>
+        <p className="guide-texte">{etape.texte}</p>
+        <div className="guide-points" aria-label={`Écran ${index + 1} sur ${etapes.length}`}>
+          {etapes.map((_, i) => (
+            <span key={i} className={`guide-point ${i === index ? 'guide-point-actif' : ''}`} />
+          ))}
+        </div>
+        <div className="guide-actions">
+          {index > 0 && (
+            <button type="button" className="btn btn-secondaire" onClick={() => setIndex(index - 1)}>
+              Précédent
+            </button>
+          )}
+          {!dernier ? (
+            <button type="button" className="btn btn-primaire" onClick={() => setIndex(index + 1)}>
+              Suivant
+            </button>
+          ) : (
+            <button type="button" className="btn btn-primaire" onClick={onTerminer}>
+              Commencer
+            </button>
+          )}
+          <button type="button" className="btn btn-secondaire" onClick={onTerminer}>
+            Passer le guide
           </button>
-        )}
-        {!dernier ? (
-          <button type="button" className="btn btn-primaire" onClick={() => setIndex(index + 1)}>
-            Suivant
-          </button>
-        ) : (
-          <button type="button" className="btn btn-primaire" onClick={onTerminer}>
-            Commencer
-          </button>
-        )}
-        <button type="button" className="btn btn-secondaire" onClick={onTerminer}>
-          Passer le guide
-        </button>
+        </div>
+        <p className="etiquette">
+          Écran {index + 1} sur {etapes.length} · Vous pourrez revoir ce guide depuis le menu.
+        </p>
       </div>
-      <p className="etiquette" style={{ marginTop: 16 }}>
-        Écran {index + 1} sur {etapes.length} · Vous pourrez revoir ce guide depuis le menu.
-      </p>
     </div>
   );
 }
