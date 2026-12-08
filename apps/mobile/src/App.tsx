@@ -28,10 +28,19 @@ import {
   type ChoixEntree,
 } from './screens/Connexion';
 import { GuideRole, guideVu, marquerGuideVu, oublierGuideVu } from './screens/Guide';
+import { EcranInscription } from './screens/Inscription';
+import {
+  EcranPresentation,
+  EcranSplash,
+  marquerPresentationVue,
+  oublierPresentationVue,
+  presentationVue,
+} from './screens/Demarrage';
 import {
   AccueilAdmin,
   BoutiquesAdmin,
   CommandesAdmin,
+  DemandesInscriptionAdmin,
   FinancesAdmin,
   FournisseursAdmin,
   MenuAdmin,
@@ -93,6 +102,25 @@ export default function App() {
   const [ouvrirAllocation, setOuvrirAllocation] = useState(false);
   // Écran de connexion choisi sur l'écran d'entrée (v0.3.0).
   const [choix, setChoix] = useState<ChoixEntree | null>(null);
+  // Première ouverture (v0.9.3, D46) : splash puis présentation (3 écrans),
+  // une seule fois. Le splash ne s'affiche que quand la présentation n'a
+  // pas encore été vue ; ensuite, l'app ouvre directement la connexion.
+  const [presentationFaite, setPresentationFaite] = useState(presentationVue());
+  const [demarrageTermine, setDemarrageTermine] = useState(false);
+  useEffect(() => {
+    if (presentationVue()) return;
+    const minuteur = window.setTimeout(() => setDemarrageTermine(true), 1500);
+    return () => window.clearTimeout(minuteur);
+  }, []);
+  function terminerPresentation() {
+    marquerPresentationVue();
+    setPresentationFaite(true);
+  }
+  function revoirPresentation() {
+    oublierPresentationVue();
+    setPresentationFaite(false);
+    setDemarrageTermine(true);
+  }
   // Guide revu à la demande (bouton « Revoir le guide »).
   const [revoirGuide, setRevoirGuide] = useState(false);
   // Le guide vient d'être terminé : localStorage seul ne déclenche pas de
@@ -152,6 +180,14 @@ export default function App() {
     window.setTimeout(() => onde.remove(), 750);
   }
 
+  // Première ouverture (v0.9.3, D46) : splash puis présentation, avant la
+  // connexion. Une fois la présentation vue, l'app ouvre directement la
+  // connexion.
+  if (!role && !presentationFaite) {
+    if (!demarrageTermine) return <EcranSplash />;
+    return <EcranPresentation onTerminer={terminerPresentation} />;
+  }
+
   // Connexion par espace (v0.3.0) : écran d'entrée, puis l'écran de
   // connexion propre à chaque rôle. Un compte = une personne = un rôle
   // (CDC §7.3).
@@ -165,7 +201,10 @@ export default function App() {
     if (choix === 'livreur' || choix === 'animateur') {
       return <EcranConnexionTerrain magasin={magasin} role={choix} onRetour={() => setChoix(null)} />;
     }
-    return <EcranEntree magasin={magasin} onChoisir={setChoix} />;
+    if (choix === 'inscription') {
+      return <EcranInscription magasin={magasin} onRetour={() => setChoix(null)} />;
+    }
+    return <EcranEntree magasin={magasin} onChoisir={setChoix} onRevoirPresentation={revoirPresentation} />;
   }
 
   // Guide de première ouverture (v0.3.0, v0.6.0 : le livreur a son guide) : une fois par rôle, re-voyable.
@@ -202,7 +241,7 @@ export default function App() {
   const onglets = ONGLETS[role];
   // Sous-écrans admin accessibles depuis le menu (hors barre de navigation,
   // spec v2 : 5 destinations max + tiroir/menu).
-  const ongletsAdminCaches = ['finances', 'fournisseurs', 'notifications', 'promotions', 'paiements'];
+  const ongletsAdminCaches = ['finances', 'fournisseurs', 'notifications', 'promotions', 'paiements', 'demandes'];
   const idsAutorises =
     role === 'admin'
       ? [...onglets.map((o) => o.id), ...ongletsAdminCaches]
@@ -342,6 +381,7 @@ export default function App() {
           {role === 'admin' && ongletActif === 'notifications' && <NotificationsAdmin magasin={magasin} />}
           {role === 'admin' && ongletActif === 'promotions' && <PromotionsAdmin magasin={magasin} />}
           {role === 'admin' && ongletActif === 'paiements' && <PaiementsAdmin magasin={magasin} />}
+          {role === 'admin' && ongletActif === 'demandes' && <DemandesInscriptionAdmin magasin={magasin} />}
           {role === 'admin' && ongletActif === 'menu' && <MenuAdmin magasin={magasin} onNaviguer={setOnglet} onRevoirGuide={revoirLeGuide} />}
 
           {role === 'livreur' && ongletActif === 'tournee' && <TourneeLivreur magasin={magasin} />}
