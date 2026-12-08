@@ -10,8 +10,16 @@ espèces ou en mobile money).
 Voir `DECISIONS.md` pour les décisions du projet (dont le contournement de la
 règle J+90 décidé par Issa le 2026-12-05, et D16 phase finale).
 
-Version : **0.9.2** (mobile `package.json`, `android/app/build.gradle`
-`versionName "0.9.2"`, `versionCode 14`, `applicationId com.koroboro.boutiki`).
+Version : **0.9.3** (mobile `package.json`, `android/app/build.gradle`
+`versionName "0.9.3"`, `versionCode 15`, `applicationId com.koroboro.boutiki`).
+
+## Nouveautés 0.9.3 (2026-12-08, D46 — connexion, démarrage et inscription refaits, demande d'Issa)
+
+- **Connexion « comme une vraie app »** : hero avec le logo Koroboro, cartes de rôle avec icône SVG + description (Admin, Ma boutique, Livreur, Animateur), indicateur « Étape 1 sur 2 / 2 sur 2 », carte de formulaire, pastille « En ligne / Hors ligne », état de chargement « Connexion en cours… ». Aucun changement de comportement : admin e-mail uniquement, boutique téléphone ou e-mail, livreur/animateur téléphone + code personnel.
+- **Première ouverture après installation** : splash avec le logo (1,5 s), puis 3 écrans de présentation (ce que fait l'app, pour qui, comment ça marche) avec « Passer » et « Commencer » ; la présentation n'apparaît qu'une fois, re-voyable depuis la connexion (« Revoir la présentation »).
+- **Inscription d'un nouveau compte** : boutiquier (nom, gérant, téléphone, quartier, repère, moyen de paiement par défaut — mêmes champs que la création admin D41), livreur / animateur (nom, téléphone, quartier) ; pas d'auto-inscription admin. Chaque inscription crée une demande en attente : l'admin la vérifie dans « Comptes en attente » (toutes les informations saisies), approuve (une seule approbation suffit — le compte devient connectable) ou refuse avec un motif obligatoire, visible par le demandeur à sa prochaine connexion. Tant que l'admin n'a pas approuvé : « Votre compte est en attente de vérification par l'admin ».
+- **Guides par rôle restylés** dans le même langage (hero, carte d'étape, pastille numérotée) ; contenu inchangé.
+- **Tests** : mobile 231/231, serveur 95/95, build web 0 erreur. Détail : `VERIFICATION-093-CONNEXION.md` et `DECISIONS.md` § D46.
 
 ## Nouveautés 0.9.2 (2026-12-08, D45 — carte produit refaite, demande d'Issa)
 
