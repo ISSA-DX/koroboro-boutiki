@@ -26,7 +26,8 @@ import {
 } from '../data/seed';
 import type { DemandeInscription, TypeMoyenDefaut } from '../data/seed';
 import type { useMagasin } from '../lib/store';
-import { ChampSaisie, HeroConnexion, IconeRole, MessageErreur, StatutConnexion } from './Connexion';
+import { AccentRole, CadreMotifsMali, ChampSaisie, HeroConnexion, IconeRole, MessageErreur, StatutConnexion } from './Connexion';
+import type { RoleConnexion } from './Connexion';
 import { Icone } from '../components/icones';
 
 type Magasin = ReturnType<typeof useMagasin>;
@@ -445,8 +446,15 @@ export function EcranInscription({
     setEtape('confirmee');
   }
 
+  // Créativité v2 — le thème suit le rôle choisi : le formulaire et la
+  // confirmation reprennent la couleur du rôle (boutique terracotta,
+  // livreur ambre, animateur vert) ; le choix du rôle reste ambre.
+  const roleChoisi = etape === 'confirmee' ? demande?.role : etape === 'boutiquier' || etape === 'livreur' || etape === 'animateur' ? etape : undefined;
+  const roleTheme: RoleConnexion | undefined =
+    roleChoisi === 'boutiquier' ? 'boutique' : roleChoisi === 'livreur' || roleChoisi === 'animateur' ? roleChoisi : undefined;
+
   return (
-    <div className="page connexion">
+    <CadreMotifsMali role={roleTheme}>
       <HeroConnexion />
       <div className="bandeau-exemple">
         Démonstration — données EXEMPLE. Aucune donnée réelle.
@@ -461,7 +469,7 @@ export function EcranInscription({
           <div className="roles-liste">
             <button
               type="button"
-              className="role-carte role-carte-principale"
+              className="role-carte role-carte-principale role-boutique"
               aria-label="Ma boutique — créer un compte boutique"
               onClick={() => setEtape('boutiquier')}
             >
@@ -473,12 +481,13 @@ export function EcranInscription({
                 <span className="role-desc">Je gère une boutique de quartier</span>
               </span>
               <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
+              <AccentRole role="boutique" />
             </button>
           </div>
           <div className="roles-grille">
             <button
               type="button"
-              className="role-carte"
+              className="role-carte role-livreur"
               aria-label="Livreur — créer un compte livreur"
               onClick={() => setEtape('livreur')}
             >
@@ -493,7 +502,7 @@ export function EcranInscription({
             </button>
             <button
               type="button"
-              className="role-carte"
+              className="role-carte role-animateur"
               aria-label="Animateur — créer un compte animateur"
               onClick={() => setEtape('animateur')}
             >
@@ -527,6 +536,6 @@ export function EcranInscription({
       {etape === 'confirmee' && demande && <ConfirmationDemande demande={demande} onRetour={onRetour} />}
       {/* v0.9.4 : pas de pied de connexion pendant l'inscription (ni carte
           hors-ligne, ni version) — l'écran se termine sur l'action. */}
-    </div>
+    </CadreMotifsMali>
   );
 }
