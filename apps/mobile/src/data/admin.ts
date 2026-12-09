@@ -678,6 +678,31 @@ export function alertesRuptureParQuartier(
   return [...parQuartier.values()];
 }
 
+/** Alertes rupture dédupliquées par produit (0.9.4, correctif final avant
+ *  publication, vérification § 7.3) : le KPI « Alertes rupture » du tableau
+ *  de bord admin compte les produits DISTINCTS en rupture / à surveiller
+ *  sur tout le réseau, et non les combinaisons produit × quartier (13 à
+ *  surveiller / 3 en rupture avec la graine). Avec la graine : 6 produits
+ *  à surveiller, 1 en rupture (Thé Achoura (carton 20)). Le détail par
+ *  quartier (`alertesRuptureParQuartier`) reste utilisé tel quel pour la
+ *  section « Alertes rupture par quartier » du tableau de bord. */
+export interface AlertesDistinctes {
+  ruptures: string[];
+  aSurveiller: string[];
+}
+
+export function alertesRuptureDistinctes(
+  boutiques: { id: string; nom: string; quartier: string }[],
+): AlertesDistinctes {
+  const ruptures = new Set<string>();
+  const aSurveiller = new Set<string>();
+  alertesRuptureParQuartier(boutiques).forEach((a) => {
+    a.ruptures.forEach((n) => ruptures.add(n));
+    a.aSurveiller.forEach((n) => aSurveiller.add(n));
+  });
+  return { ruptures: [...ruptures], aSurveiller: [...aSurveiller] };
+}
+
 /** Taux de rupture du catalogue (références marquées en rupture / total). */
 export function tauxRupture(produits: Produit[]): number {
   if (produits.length === 0) return 0;
