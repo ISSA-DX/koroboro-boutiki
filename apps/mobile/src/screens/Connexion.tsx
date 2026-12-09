@@ -303,7 +303,7 @@ export function PiedConnexion({ magasin }: { magasin: Magasin }) {
         {horsLigne ? 'Revenir en ligne (démonstration)' : 'Simuler le mode hors ligne'}
       </button>
       <p className="etiquette centre">
-        Version 0.9.4 — connexion et inscription · Français simple · Prix en FCFA, toujours datés ·
+        Version 0.9.5 — connexion et inscription · Français simple · Prix en FCFA, toujours datés ·
         Aucune carte bancaire · Loi malienne n° 2013-015 (APDP)
       </p>
     </>
