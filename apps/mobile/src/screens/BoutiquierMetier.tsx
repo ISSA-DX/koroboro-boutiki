@@ -27,6 +27,7 @@ import { BandeauExemple, BarreSynchro, Compteur, JaugeStock, PastilleStock } fro
 import type { NavigationBoutiquier } from './Boutiquier';
 import { PastillePaiement, statutLabel } from './Boutiquier';
 import { ChoixPaiement, type MoyenPaiementMobile } from './Paiement';
+import { Icone } from '../components/icones';
 
 type Magasin = ReturnType<typeof useMagasin>;
 
@@ -44,7 +45,7 @@ function Synchro({ magasin }: { magasin: Magasin }) {
 function BoutonRetour({ nav, onglet }: { nav: NavigationBoutiquier; onglet: string }) {
   return (
     <button type="button" className="btn btn-secondaire btn-petit" onClick={() => nav.allerOnglet(onglet)} style={{ marginBottom: 12 }}>
-      ← Retour
+      <span className="icone-texte"><Icone nom="fleche-gauche" taille={18} /> Retour</span>
     </button>
   );
 }
@@ -89,7 +90,7 @@ export function ConfirmationCommande({
       style={{ background: '#14532d', color: '#fff', minHeight: '100vh', maxWidth: 'none' }}
     >
       <div style={{ maxWidth: 640, margin: '0 auto', paddingTop: 32, textAlign: 'center' }}>
-        <div style={{ fontSize: 64, lineHeight: 1 }} aria-hidden="true">✓</div>
+        <div style={{ textAlign: 'center' }} aria-hidden="true"><span className="succes-coche"><Icone nom="coche" taille={40} /></span></div>
         <h1 style={{ fontSize: 28, marginTop: 16 }}>
           {enAttenteInternet ? 'Commande enregistrée !' : 'Commande envoyée !'}
         </h1>
@@ -167,6 +168,8 @@ export function ConfirmationCommande({
               magasin={magasin}
               commandeId={commande.id}
               montant={commande.total}
+              integre
+              onVoirCommande={() => nav.allerOnglet('commandes')}
               moyenInitial={
                 ({ especes: 'ESPECES', orange_money: 'ORANGE_MONEY', moov_money: 'MOOV_MONEY', wave: 'WAVE', carte_bancaire: 'CARTE_BANCAIRE' } as Record<
                   MoyenPaiement,
@@ -179,11 +182,10 @@ export function ConfirmationCommande({
         <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <button
             type="button"
-            className="btn"
-            style={{ background: '#fff', color: '#14532d' }}
+            className="btn btn-ambre"
             onClick={() => nav.allerOnglet('commandes')}
           >
-            Voir ma commande
+            Voir mes commandes
           </button>
           <button
             type="button"
@@ -202,9 +204,19 @@ export function ConfirmationCommande({
 /* --- Mon stock de base (B20–B24, sans B25) ---------------------------------- */
 type FiltreStock = 'tout' | 'surveiller' | 'rupture' | 'peremption';
 
-export function MonStock({ magasin, nav }: { magasin: Magasin; nav: NavigationBoutiquier }) {
+export function MonStock({
+  magasin,
+  nav,
+  // 0.9.4 : l'inventaire peut ouvrir directement l'onglet « Mouvements »
+  // (« Voir l'historique des mouvements ») — paramètre transmis par App.tsx.
+  ongletInitial,
+}: {
+  magasin: Magasin;
+  nav: NavigationBoutiquier;
+  ongletInitial?: 'stock' | 'mouvements';
+}) {
   const [filtre, setFiltre] = useState<FiltreStock>('tout');
-  const [onglet, setOnglet] = useState<'stock' | 'mouvements'>('stock');
+  const [onglet, setOnglet] = useState<'stock' | 'mouvements'>(ongletInitial ?? 'stock');
   const [produitSelectionne, setProduitSelectionne] = useState<string | null>(null);
   const [modeDetail, setModeDetail] = useState<TypeMouvement>('compte');
   const [message, setMessage] = useState('');
@@ -310,7 +322,8 @@ export function MonStock({ magasin, nav }: { magasin: Magasin; nav: NavigationBo
 
           {visibles.length === 0 && <p>Aucun produit dans cette liste.</p>}
           {visibles.map(({ produit: p, stock, suggeree }) => (
-            <div className="carte" key={p.id}>
+            <div key={p.id}>
+            <div className="carte">
               <div className="ligne">
                 <strong>{p.nom}</strong>
                 <PastilleStock produit={p} stock={stock} />
@@ -332,24 +345,21 @@ export function MonStock({ magasin, nav }: { magasin: Magasin; nav: NavigationBo
               {/* 3 actions en pile (design v2, détail produit) : vendre, ajouter
                   au panier, compter. Même logique métier que partout ailleurs. */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
-                <button type="button" className="btn btn-ambre" onClick={() => nav.aller({ vue: 'inventaire' })}>
-                  ＋ Vendre ce produit
+                <button type="button" className="btn btn-ambre" onClick={() => nav.aller({ vue: 'inventaire', produitId: p.id })}>
+                  <Icone nom="plus" taille={20} /> Vendre ce produit
                 </button>
                 <button
                   type="button"
                   className="btn btn-primaire"
+                  disabled={suggeree <= 0}
                   onClick={() => {
-                    if (suggeree <= 0) {
-                      setMessage(`Stock suffisant pour ${REGLES.couvertureJours} jours : rien à ajouter pour ${p.nom}.`);
-                      return;
-                    }
                     const copie = { ...magasin.etat.panier };
                     copie[p.id] = Math.max(copie[p.id] ?? 0, suggeree);
                     magasin.mettreAJour({ panier: copie });
                     setMessage(`${suggeree} ${p.nom} ajouté(s) au panier — vérifiez les quantités au catalogue avant d’envoyer.`);
                   }}
                 >
-                  Ajouter au panier{suggeree > 0 ? ` (${suggeree})` : ''}
+                  {suggeree > 0 ? `Ajouter au panier (${suggeree})` : 'Stock suffisant'}
                 </button>
                 <button
                   type="button"
@@ -363,17 +373,20 @@ export function MonStock({ magasin, nav }: { magasin: Magasin; nav: NavigationBo
                 </button>
               </div>
             </div>
+            {/* 0.9.4 : le panneau « Compter ce produit » s'ouvre juste sous
+                la carte touchée — plus en bas de liste, invisible sans
+                défiler (même correctif D36 que l'inventaire). */}
+            {selection?.produit.id === p.id && (
+              <DetailProduit
+                magasin={magasin}
+                produit={selection.produit}
+                stock={selection.stock}
+                modeInitial={modeDetail}
+                onFermer={() => setProduitSelectionne(null)}
+              />
+            )}
+            </div>
           ))}
-
-          {selection && (
-            <DetailProduit
-              magasin={magasin}
-              produit={selection.produit}
-              stock={selection.stock}
-              modeInitial={modeDetail}
-              onFermer={() => setProduitSelectionne(null)}
-            />
-          )}
         </>
       )}
 
@@ -452,7 +465,14 @@ function DetailProduit({
   }
 
   return (
-    <div className="carte carte-ambre espacement-haut">
+    <div
+      className={`carte espacement-haut${pastilleStock(produit, stock).niveau === 'ambre' ? ' carte-ambre' : ''}`}
+      style={
+        pastilleStock(produit, stock).niveau === 'rouge'
+          ? { background: '#fef2f2', border: '1px solid #fecaca' }
+          : undefined
+      }
+    >
       <h3 style={{ marginTop: 0 }}>{produit.nom}</h3>
       <div className="ligne">
         <span>Stock actuel</span>
@@ -526,7 +546,7 @@ function DetailProduit({
         </p>
       )}
       {erreur && (
-        <div className="bandeau-exemple" role="alert">{erreur}</div>
+        <div className="bandeau-erreur" role="alert">{erreur}</div>
       )}
       {confirmation ? (
         <div className="carte" style={{ marginBottom: 0 }}>
@@ -774,11 +794,11 @@ export function Reception({
           </div>
         </div>
         <div className="ligne"><span>Paiement</span><PastillePaiement paiement={commande.paiement} /></div>
-        <p className="etiquette">Livrée le {commande.creeLe} · Livreur : {commande.livreur}</p>
+        <p className="etiquette">Livrée le {commande.creeLe} · Livreur : {commande.livreur || 'Non assigné'}</p>
       </div>
       {toutConforme && (
         <div className="bandeau-info" style={{ fontWeight: 700 }}>
-          ✓ Tout est conforme — laissez les quantités telles quelles et confirmez.
+          <span className="icone-texte"><Icone nom="coche" taille={16} /> Tout est conforme</span> — laissez les quantités telles quelles et confirmez.
         </div>
       )}
 
@@ -826,14 +846,14 @@ export function Reception({
             <p style={{ marginTop: 10 }}>
               Manquant : <strong style={{ color: manquant > 0 ? '#b91c1c' : '#14532d' }}>{manquant}</strong>
               {abime > 0 && <span> · Abîmé : <strong style={{ color: '#b91c1c' }}>{abime}</strong></span>}
-              {ligneConforme && <span style={{ color: '#14532d', fontWeight: 700 }}> · ✓ Tout est conforme</span>}
+              {ligneConforme && <span style={{ color: '#14532d', fontWeight: 700 }}> · <span className="icone-texte"><Icone nom="coche" taille={16} /> Tout est conforme</span></span>}
             </p>
           </div>
         );
       })}
 
       {erreur && (
-        <div className="bandeau-exemple" role="alert">{erreur}</div>
+        <div className="bandeau-erreur" role="alert">{erreur}</div>
       )}
       <button type="button" className="btn btn-primaire" onClick={confirmerReception}>
         Confirmer la réception détaillée
@@ -855,9 +875,11 @@ export function NotificationsBoutiquier({ magasin, nav }: { magasin: Magasin; na
       <h1>Notifications</h1>
       <p className="etiquette">Prix publiés, livraisons, alertes de stock. Données EXEMPLE.</p>
       {magasin.etat.notifications.length > 0 && (
-        <button type="button" className="btn btn-secondaire" onClick={magasin.marquerNotificationsLues}>
-          Tout marquer comme lu
-        </button>
+        <div style={{ textAlign: 'right' }}>
+          <button type="button" className="btn-lien" onClick={magasin.marquerNotificationsLues}>
+            Tout marquer comme lu
+          </button>
+        </div>
       )}
       <div className="espacement-haut">
         {magasin.etat.notifications.length === 0 && (

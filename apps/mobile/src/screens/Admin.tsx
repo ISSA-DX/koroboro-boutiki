@@ -46,6 +46,7 @@ import { appelApi } from '../lib/api';
 import type { useMagasin } from '../lib/store';
 import { formaterDate } from '../lib/store';
 import { fusionnerCommandes, useAdmin } from '../lib/adminStore';
+import { Icone, PointStatut, type NomIcone } from '../components/icones';
 import type { ArretTournee, TourneeCreee } from '../lib/adminStore';
 import type { Allocation } from '../data/admin';
 import {
@@ -62,6 +63,7 @@ import {
   SEUILS_J90,
   STOCKS_DECLARES,
   achatCommande,
+  alertesRuptureDistinctes,
   alertesRuptureParQuartier,
   encaisseCommande,
   inventaireBoutique,
@@ -82,6 +84,7 @@ import { chargeParLivreur, livreursEligibles, messagesPourCommande, resumePilota
 import { GraphiquesAdmin } from '../components/GraphiquesAdmin';
 import { CartesPilotageAdmin, VueReseauAdmin } from '../components/VueReseauAdmin';
 import { resumeCredit } from '../lib/tableau-bord-admin';
+import { datesRemiseParDefaut } from '../lib/promotions';
 import { ventesParBoutique } from '../lib/graphiques-admin';
 import { estVisible } from '../lib/catalogue';
 import { AjoutProduitAdmin, ModifierProduitAdmin, PorteeProduit, ProduitsRetiresAdmin, RetraitProduitAdmin } from './AdminCatalogue';
@@ -132,8 +135,8 @@ function Kpi(props: {
   valeur: string;
   sous: string;
   alerte?: boolean;
-  /** Icône affichée dans la pastille (ex. « ⌂ », « ⚠ ») — style SerQ, 0.8.0. */
-  icone?: string;
+  /** Icône affichée dans la pastille (nom du système d'icônes SVG 0.9.4, ex. « maison », « alerte »). */
+  icone?: NomIcone;
   /** Couleur d'accent de la carte : vert (défaut), or, rouge, bleu. */
   ton?: 'vert' | 'or' | 'rouge' | 'bleu';
 }) {
@@ -141,7 +144,7 @@ function Kpi(props: {
     <div className={`carte admin-kpi${props.ton ? ` ton-${props.ton}` : ''}`} style={{ marginBottom: 0 }}>
       {props.icone && (
         <span className="admin-kpi-icone" aria-hidden="true">
-          {props.icone}
+          <Icone nom={props.icone} taille={24} />
         </span>
       )}
       <div className="admin-kpi-label">{props.label}</div>
@@ -619,9 +622,9 @@ function DonutSanteStock({ boutiques, commandes, magasin }: { boutiques: Boutiqu
         <text x="70" y="86" textAnchor="middle" style={{ fontSize: 12, fill: '#525252' }}>en stock / {total}</text>
       </svg>
       <div className="donut-legende">
-        <span><span style={{ color: '#16a34a' }}>●</span> En stock : {ok}</span>
-        <span><span style={{ color: '#f59e0b' }}>●</span> À surveiller : {aSurveiller}</span>
-        <span><span style={{ color: '#b91c1c' }}>●</span> En rupture : {ruptures}</span>
+        <span><span style={{ color: '#16a34a' }}><PointStatut /></span> En stock : {ok}</span>
+        <span><span style={{ color: '#f59e0b' }}><PointStatut /></span> À surveiller : {aSurveiller}</span>
+        <span><span style={{ color: '#b91c1c' }}><PointStatut /></span> En rupture : {ruptures}</span>
       </div>
       <p className="etiquette">Sur les stocks déclarés des {boutiques.length} boutiques (EXEMPLE).</p>
     </div>
@@ -727,11 +730,14 @@ function StockTempsReelAdmin({
 export function AccueilAdmin({
   magasin,
   onNaviguer,
-  onAjouterProduit,
 }: {
   magasin: Magasin;
   onNaviguer?: (onglet: string) => void;
-  /** Raccourci « + Ajouter un produit » (0.5.0) : ouvre le formulaire d'ajout. */
+  /** Raccourci « + Ajouter un produit » (0.5.0) — 0.9.4 : retiré du
+   *  tableau de bord (« À traiter » réduit à 2 boutons, maquette 02) ;
+   *  le bouton « + » de la barre basse est lui aussi supprimé (correctif
+   *  final avant publication, audit § 2.2) ; l'ajout reste disponible
+   *  via le bouton collant de l'onglet Produits. Prop conservée pour l'API. */
   onAjouterProduit?: () => void;
 }) {
   const admin = useAdmin();
@@ -752,8 +758,13 @@ export function AccueilAdmin({
   const actives = boutiquesFiltrees.filter((b) => statutBoutique(b, admin) === 'active').length;
   const enAttenteBoutiques = boutiquesFiltrees.length - actives;
   const alertes = alertesRuptureParQuartier(boutiquesFiltrees);
-  const nbRuptures = alertes.reduce((s, a) => s + a.ruptures.length, 0);
-  const nbASurveiller = alertes.reduce((s, a) => s + a.aSurveiller.length, 0);
+  // 0.9.4 (correctif final, § 7.3) : le KPI compte les produits DISTINCTS
+  // (6 à surveiller / 1 en rupture avec la graine), pas les combinaisons
+  // produit × quartier (13 / 3). Le détail par quartier ci-dessous garde
+  // `alertes` tel quel.
+  const alertesDistinctes = alertesRuptureDistinctes(boutiquesFiltrees);
+  const nbRuptures = alertesDistinctes.ruptures.length;
+  const nbASurveiller = alertesDistinctes.aSurveiller.length;
   const livrees = commandesFiltrees.filter((c) => c.statut === 'livree');
   const margeJour = livrees.reduce((s, c) => s + margeCommande(c), 0);
   const especesLivrees = livrees.filter((c) => c.paiement === 'especes');
@@ -799,6 +810,8 @@ export function AccueilAdmin({
   return (
     <div className="page espace-admin">
       <Synchro magasin={magasin} />
+      {/* 0.9.4 : héro compact (titre 24 px, padding vertical réduit,
+          maquette 02) — classe `.espace-admin > h1` du noyau (theme.css). */}
       <h1>Tableau de bord</h1>
       <p className="etiquette">Pilote — données EXEMPLE · Semaine {LISTE_PRIX.valideDu} → {LISTE_PRIX.valideAu}.</p>
       {/* 0.8.0 (D34) : filtre par quartier, façon SerQ — tout le tableau de bord suit. */}
@@ -829,6 +842,13 @@ export function AccueilAdmin({
           Nouvelles commandes reçues{' '}
           <span className={`pastille ${enAttente.length > 0 ? 'pastille-ambre' : 'pastille-ok'}`}>{enAttente.length}</span>
         </h3>
+        {/* 0.9.4 : seules les commandes en attente de la graine sont
+            affichées (EXEMPLE) — KB-2026-0007 / KB-2026-0008 de la
+            maquette 02 ne sont pas dans la graine : ce sont les deux
+            commandes admin KB-2026-0202 / KB-2026-0203 qui s'affichent
+            (badge 2). Ne pas inventer de commande pour retrouver le
+            badge 3 de la maquette. */}
+        <p className="etiquette" style={{ marginTop: 0 }}>Commandes en attente de validation — données EXEMPLE.</p>
         {enAttente.length === 0 ? (
           <p className="etiquette" style={{ margin: 0 }}>Aucune commande en attente : tout a été pris en compte.</p>
         ) : (
@@ -845,7 +865,7 @@ export function AccueilAdmin({
                 </div>
                 <button
                   type="button"
-                  className="btn btn-primaire btn-petit"
+                  className="btn btn-secondaire btn-petit"
                   style={{ marginTop: 8 }}
                   disabled={!magasin.enLigne}
                   onClick={() => prendreActe(c.id)}
@@ -866,40 +886,40 @@ export function AccueilAdmin({
       {onNaviguer && (
         <div className="carte admin-a-traiter">
           <h3 style={{ marginTop: 0 }}>À traiter aujourd’hui</h3>
+          {/* 0.9.4 (maquette 02) : 2 boutons seulement — une seule action
+              primaire par carte. « Dossiers en attente » n'apparaît que
+              s'il y a un dossier à traiter. Les raccourcis Stock,
+              Finances et « + Ajouter un produit » restent dans la
+              navigation (barre basse, onglets, Menu). */}
           <div className="pile-actions">
             <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('commandes')}>
               Valider les commandes ({enAttente.length})
             </button>
-            <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('boutiques')}>
-              Stock et allocations par boutique
-            </button>
-            <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('finances')}>
-              Finances et critères J+90
-            </button>
             {enAttenteBoutiques > 0 && (
               <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('boutiques')}>
-                Voir les dossiers en attente ({enAttenteBoutiques})
+                Dossiers en attente ({enAttenteBoutiques})
               </button>
             )}
-            {/* 0.5.0 : raccourci vers le formulaire d'ajout de produit. */}
-            <button
-              type="button"
-              className="btn btn-secondaire"
-              onClick={() => (onAjouterProduit ? onAjouterProduit() : onNaviguer('prix'))}
-            >
-              + Ajouter un produit
-            </button>
           </div>
         </div>
       )}
       <div className="grille-kpi">
-        <Kpi label="Boutiques actives" valeur={`${actives} / ${boutiquesFiltrees.length}`} sous={`${enAttenteBoutiques} dossier(s) en attente`} icone="⌂" ton="vert" />
-        <Kpi label="Alertes rupture" valeur={`${nbASurveiller} produit(s) à surveiller`} sous={`${nbRuptures} en rupture de stock`} alerte={nbRuptures > 0} icone="⚠" ton={nbRuptures > 0 ? 'rouge' : 'vert'} />
-        <Kpi label="Marge du jour" valeur={fcfa(margeJour)} sous="Ventes livrées moins achats (EXEMPLE)" icone="↗" ton="vert" />
-        <Kpi label="Écart d’encaissement (espèces)" valeur={fcfa(ecart)} sous={ecart === 0 ? 'Aucun écart — tout est encaissé.' : 'À vérifier avec le livreur.'} alerte={ecart !== 0} icone="≠" ton={ecart !== 0 ? 'rouge' : 'vert'} />
-        <Kpi label="Écarts de réception" valeur={`${litigesOuverts} litige(s) ouvert(s)`} sous="Manquants ou abîmés signalés par les boutiquiers" alerte={litigesOuverts > 0} icone="✚" ton={litigesOuverts > 0 ? 'rouge' : 'vert'} />
-        <Kpi label="Ventes 14 j — Total réseau" valeur={fcfa(ventes14j.totalValeurFcfa)} sous={`${ventes14j.totalUnites} unités vendues (EXEMPLE)`} icone="▦" ton="bleu" />
-        <Kpi label="Crédit clients dû" valeur={fcfa(creditReseau.totalDu)} sous={`${creditReseau.nbClients} client(s) à crédit (EXEMPLE)`} icone="✎" ton="or" />
+        <Kpi label="Boutiques actives" valeur={`${actives} / ${boutiquesFiltrees.length}`} sous={`${enAttenteBoutiques} dossier(s) en attente`} icone="maison" ton="vert" />
+        {/* 0.9.4 : la valeur est un vrai nombre (contrat §4.1) — le nombre
+            réel calculé par le magasin. Sur la graine : 13 produit(s) à
+            surveiller (même produit compté dans chaque quartier) dont
+            3 en rupture (Thé Achoura dans les 3 quartiers) — pas le
+            « 3 · 1 en rupture » de la maquette 02, chiffre du brief et
+            non de la graine. */}
+        <Kpi label="Alertes rupture" valeur={`${nbASurveiller}`} sous={`produit(s) à surveiller · ${nbRuptures} en rupture`} alerte={nbRuptures > 0} icone="alerte" ton={nbRuptures > 0 ? 'rouge' : 'vert'} />
+        <Kpi label="Marge du jour" valeur={fcfa(margeJour)} sous="Ventes livrées moins achats (EXEMPLE)" icone="hausse" ton="vert" />
+        <Kpi label="Écart d’encaissement (espèces)" valeur={fcfa(ecart)} sous={ecart === 0 ? 'Aucun écart — tout est encaissé.' : 'À vérifier avec le livreur.'} alerte={ecart !== 0} icone="ecart" ton={ecart !== 0 ? 'rouge' : 'vert'} />
+        <Kpi label="Écarts de réception" valeur={`${litigesOuverts}`} sous="litige(s) ouvert(s) — manquants ou abîmés signalés par les boutiquiers" alerte={litigesOuverts > 0} icone="colis" ton={litigesOuverts > 0 ? 'rouge' : 'vert'} />
+        <Kpi label="Ventes 14 j — Total réseau" valeur={fcfa(ventes14j.totalValeurFcfa)} sous={`${ventes14j.totalUnites} unités vendues (EXEMPLE)`} icone="grille" ton="bleu" />
+        {/* 0.9.4 (maquette 02) : 8ᵉ KPI — complète la grille 2 colonnes.
+            Valeur = le vrai nombre de commandes en attente du magasin. */}
+        <Kpi label="Commandes en attente" valeur={`${enAttente.length}`} sous="En attente de validation (EXEMPLE)" icone="liste" ton="bleu" />
+        <Kpi label="Crédit clients dû" valeur={fcfa(creditReseau.totalDu)} sous={`${creditReseau.nbClients} client(s) à crédit (EXEMPLE)`} icone="crayon" ton="or" />
       </div>
 
       {/* 0.8.0 (D34) : vue réseau façon SerQ — donut par type, statuts, top boutiques, récapitulatif à partager. */}
@@ -929,8 +949,10 @@ export function AccueilAdmin({
           « Ventes & stock » (vues A + E + D, défaut D). */}
       <GraphiquesAdmin magasin={magasin} commandes={commandesFiltrees} boutiques={boutiquesFiltrees} />
 
-      {/* 0.8.0 (D34) : cartes de pilotage — tournée du jour, crédit clients, équipe terrain. */}
-      <CartesPilotageAdmin magasin={magasin} commandes={commandesFiltrees} onNaviguer={onNaviguer} />
+      {/* 0.9.4 : les cartes de pilotage suivent le filtre par quartier
+          (audit B §14.6) — le crédit affiché est celui des boutiques
+          filtrées, pas de tout le réseau. */}
+      <CartesPilotageAdmin magasin={magasin} commandes={commandesFiltrees} boutiques={boutiquesFiltrees} onNaviguer={onNaviguer} />
 
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Alertes rupture par quartier</h3>
@@ -946,19 +968,34 @@ export function AccueilAdmin({
         <p className="etiquette">Seuils (EXEMPLE — à confirmer) : alerte à {REGLES.seuilAmbreJours} jours de stock, rupture à {REGLES.seuilRougeJours} jour.</p>
       </div>
 
-      <div className="carte">
-        <h3 style={{ marginTop: 0 }}>Règles du pilote (EXEMPLE — à confirmer)</h3>
-        <p>Fenêtre de commande : jusqu’à {REGLES.fermetureCommandeJour} {REGLES.fermetureCommandeHeure}</p>
-        <p>Jour de livraison : {REGLES.jourLivraison}</p>
-        <p>Commande minimale : {fcfa(REGLES.commandeMinimaleFcfa)}</p>
-        <p>Couverture cible : {REGLES.couvertureJours} jours · Fenêtre de consommation : {REGLES.fenetreConsommationJours} jours</p>
-      </div>
+      {/* 0.9.4 : « Règles du pilote » retirée du tableau de bord (maquette
+          02) — elle reste en finances et dans le Menu. */}
 
       {/* La déconnexion (gros bouton rouge, D22) est désormais en bas de
           CHAQUE page, pour tous les rôles : voir le pied de page d'App.tsx. */}
 
     </div>
   );
+}
+
+/* --- Dates de validité de la liste (0.9.4) ------------------------------------
+   Stockées en affichage français (« 05 déc. 2026 », comme LISTE_PRIX),
+   saisies en `type="date"` natif (AAAA-MM-JJ) : conversion aller-retour
+   ici, sans toucher au format stocké (journal, bon de préparation). */
+const MOIS_FR = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+
+function dateAffichageVersISO(affichage: string): string {
+  const m = affichage.trim().match(/^(\d{1,2})\s+([a-zéû.]+)\s+(\d{4})$/i);
+  if (!m) return '';
+  const mois = MOIS_FR.findIndex((x) => x.toLowerCase() === m[2].toLowerCase());
+  if (mois < 0) return '';
+  return `${m[3]}-${String(mois + 1).padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+}
+
+function dateISOversAffichage(iso: string): string {
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return iso;
+  return `${parseInt(m[3], 10)} ${MOIS_FR[parseInt(m[2], 10) - 1]} ${m[1]}`;
 }
 
 /* --- Commandes admin (A02/A03) + validation en masse + bon (A06/A07) ------ */
@@ -996,7 +1033,7 @@ export function CommandesAdmin({ magasin }: { magasin: Magasin }) {
   const totalCircuit =
     pilotage.enAttente + pilotage.validees + pilotage.assignees + pilotage.acceptees + pilotage.enRoute + pilotage.livrees + pilotage.partielles + pilotage.echecs;
   const [livreurChoisi, setLivreurChoisi] = useState<Record<string, string>>({});
-  const [jourAssignation, setJourAssignation] = useState('Aujourd’hui');
+  const [jourAssignation, setJourAssignation] = useState(JOURS_LIVRAISON_EXEMPLE[0]);
   const [filOuvert, setFilOuvert] = useState<string | null>(null);
 
   // Bon de préparation consolidé : commandes à préparer (en attente + confirmées).
@@ -1155,7 +1192,9 @@ export function CommandesAdmin({ magasin }: { magasin: Magasin }) {
               <div className="bandeau-info" style={{ marginTop: 12 }}>
                 <p><strong>Message WhatsApp prêt (numéro EXEMPLE) — copiez ce texte :</strong></p>
                 <p>{texteBon}</p>
-                <input type="text" readOnly value={texteBon} aria-label="Texte WhatsApp à copier" />
+                {/* 0.9.4 : le message long est lisible en entier (textarea,
+                    audit B §3.4) au lieu d'être tronqué dans un input. */}
+                <textarea readOnly value={texteBon} rows={4} aria-label="Texte WhatsApp à copier" />
                 <button type="button" className="btn btn-secondaire" onClick={copierBon}>Copier le texte</button>
                 {copieOk && <p><strong>Copié — collez-le dans WhatsApp.</strong></p>}
                 <p className="etiquette">Aucun numéro réel : l’envoi se fait depuis votre propre compte WhatsApp.</p>
@@ -1199,7 +1238,7 @@ export function CommandesAdmin({ magasin }: { magasin: Magasin }) {
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Validation en masse</h3>
         <p className="etiquette">{enAttente.length} commande(s) en attente de validation. Cochez une ou plusieurs commandes, puis validez ou refusez-les ensemble.</p>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+        <div className="rangee-actions" style={{ marginBottom: 12 }}>
           <button type="button" className="btn btn-secondaire btn-petit" onClick={toutCocher} disabled={enAttente.length === 0}>
             Tout cocher ({enAttente.length})
           </button>
@@ -1215,11 +1254,13 @@ export function CommandesAdmin({ magasin }: { magasin: Magasin }) {
             ))}
           </select>
         </label>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="pile-actions">
           <button type="button" className="btn btn-primaire" onClick={validerSelection} disabled={!magasin.enLigne || selection.length === 0}>
             Valider la sélection ({selection.length})
           </button>
-          <button type="button" className="btn btn-secondaire" onClick={refuserSelection} disabled={!magasin.enLigne || selection.length === 0}>
+          {/* 0.9.4 : un refus est un refus — danger doux (contrat §4.1),
+              pas un secondaire neutre. */}
+          <button type="button" className="btn btn-danger-doux" onClick={refuserSelection} disabled={!magasin.enLigne || selection.length === 0}>
             Refuser la sélection ({selection.length})
           </button>
         </div>
@@ -1237,7 +1278,7 @@ export function CommandesAdmin({ magasin }: { magasin: Magasin }) {
                   checked={selection.includes(c.id)}
                   onChange={() => basculerSelection(c.id)}
                   aria-label={`Cocher la commande ${c.id}`}
-                  style={{ minHeight: 24, width: 24 }}
+                  style={{ minHeight: 44, width: 44 }}
                 />
               )}
               <strong>{c.id}</strong>
@@ -1280,12 +1321,16 @@ export function CommandesAdmin({ magasin }: { magasin: Magasin }) {
           {(c.statut === 'confirmee' || c.statut === 'preparee') && (
             <div style={{ marginTop: 8 }}>
               <label htmlFor={`jour-${c.id}`}>Jour de la tournée</label>
-              <input
+              {/* 0.9.4 : liste fermée (audit B §3.6) — plus de texte libre. */}
+              <select
                 id={`jour-${c.id}`}
-                type="text"
                 value={jourAssignation}
                 onChange={(e) => setJourAssignation(e.target.value)}
-              />
+              >
+                {JOURS_LIVRAISON_EXEMPLE.map((j) => (
+                  <option key={j} value={j}>{j}</option>
+                ))}
+              </select>
               <label htmlFor={`livreur-${c.id}`}>Assigner à un livreur (tournée {jourAssignation})</label>
               <select
                 id={`livreur-${c.id}`}
@@ -1546,11 +1591,11 @@ export function PrixAdmin({
         <h3 style={{ marginTop: 0 }}>Dates de validité de la liste ({LISTE_PRIX.id})</h3>
         <label>
           Du
-          <input type="text" value={validiteDu} onChange={(e) => setValiditeDu(e.target.value)} />
+          <input type="date" value={dateAffichageVersISO(validiteDu)} onChange={(e) => setValiditeDu(dateISOversAffichage(e.target.value))} />
         </label>
         <label>
           Au
-          <input type="text" value={validiteAu} onChange={(e) => setValiditeAu(e.target.value)} />
+          <input type="date" value={dateAffichageVersISO(validiteAu)} onChange={(e) => setValiditeAu(dateISOversAffichage(e.target.value))} />
         </label>
         <button type="button" className="btn btn-secondaire" onClick={modifierValidite}>
           Modifier la validité
@@ -1565,7 +1610,7 @@ export function PrixAdmin({
         <p className="etiquette">Le boutiquier voit les noms et les prix de vente, sans prix d’achat ni marge.</p>
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 12 }}>
+      <div className="pile-actions" style={{ marginBottom: 12 }}>
         <button type="button" className="btn btn-primaire" disabled={!magasin.enLigne} onClick={publier}>
           Publier la liste de la semaine
         </button>
@@ -1649,7 +1694,7 @@ export function PrixAdmin({
                 <span className="etiquette">{p.categorie} · {p.formatLivraison} · {p.id}</span>
                 <span className="pastilles">
                   <PorteeProduit produit={p} boutiques={magasin.boutiques} />
-                  {p.ajouteParAdmin && <span className="pastille pastille-ok">Ajouté par l’admin</span>}
+                  {p.ajouteParAdmin && <span className="pastille pastille-gris">Ajouté par l’admin</span>}
                   {enRupture && <span className="pastille pastille-rouge">Rupture</span>}
                   {modifie && <span className="pastille pastille-ambre">Brouillon modifié</span>}
                   {promo && <span className="pastille pastille-ok">Promo {libellePromotion(promo)}</span>}
@@ -1916,7 +1961,7 @@ export function TourneesAdmin({ magasin }: { magasin: Magasin }) {
                   checked={selection.includes(c.id)}
                   onChange={() => basculerCommande(c.id)}
                   aria-label={`Inclure la commande ${c.id} dans la tournée`}
-                  style={{ minHeight: 24, width: 24 }}
+                  style={{ minHeight: 44, width: 44 }}
                 />
                 <strong>{c.id}</strong>
               </span>
@@ -1956,8 +2001,8 @@ export function TourneesAdmin({ magasin }: { magasin: Magasin }) {
                     <div className="ligne">
                       <span>{c?.boutiqueNom ?? id} ({c?.quartier ?? ''})</span>
                       <span style={{ display: 'flex', gap: 4 }}>
-                        <button type="button" className="btn btn-secondaire btn-petit" disabled={index === 0} onClick={() => deplacer(id, -1)} aria-label="Monter cet arrêt">↑</button>
-                        <button type="button" className="btn btn-secondaire btn-petit" disabled={index === liste.length - 1} onClick={() => deplacer(id, 1)} aria-label="Descendre cet arrêt">↓</button>
+                        <button type="button" className="btn btn-secondaire btn-petit" disabled={index === 0} onClick={() => deplacer(id, -1)} aria-label="Monter cet arrêt"><Icone nom="chevron-haut" taille={20} /></button>
+                        <button type="button" className="btn btn-secondaire btn-petit" disabled={index === liste.length - 1} onClick={() => deplacer(id, 1)} aria-label="Descendre cet arrêt"><Icone nom="chevron-bas" taille={20} /></button>
                       </span>
                     </div>
                   </li>
@@ -2093,7 +2138,7 @@ export function BoutiquesAdmin({
       <div className="page espace-admin">
         <Synchro magasin={magasin} />
         <button type="button" className="btn btn-secondaire" onClick={() => { setSelectionnee(null); setMessage(null); }}>
-          ← Retour à la liste des boutiques
+          <span className="icone-texte"><Icone nom="fleche-gauche" taille={18} /> Retour à la liste des boutiques</span>
         </button>
         <h1 style={{ marginTop: 16 }}>Fiche boutique — {b.nom}</h1>
         <p className="etiquette">Données EXEMPLE — aucune donnée réelle.</p>
@@ -2214,7 +2259,9 @@ export function BoutiquesAdmin({
         }}
         actions={(b) => (
           <>
-            <button type="button" className="btn btn-primaire btn-petit" onClick={() => setSelectionnee(b.id)}>
+            {/* 0.9.4 : une seule primaire par carte — « Voir la fiche » est
+                secondaire, « Approuver » seul est primaire. */}
+            <button type="button" className="btn btn-secondaire btn-petit" onClick={() => setSelectionnee(b.id)}>
               Voir la fiche boutique
             </button>
             {statutBoutique(b, admin) === 'en_attente' && (
@@ -2398,7 +2445,7 @@ export function CreationBoutiquierAdmin({ magasin }: { magasin: Magasin }) {
         </>
       )}
       {erreur && (
-        <div className="bandeau-exemple" role="alert">{erreur}</div>
+        <div className="bandeau-erreur" role="alert">{erreur}</div>
       )}
       {message && <div className="bandeau-info">{message}</div>}
       <button type="button" className="btn btn-primaire" onClick={creer}>
@@ -2468,7 +2515,7 @@ export function MoyenDefautFicheAdmin({ magasin, boutique }: { magasin: Magasin;
         <p className="etiquette">Aucun moyen enregistré pour cette boutique — seul « Espèces » est disponible.</p>
       )}
       {erreur && (
-        <div className="bandeau-exemple" role="alert">{erreur}</div>
+        <div className="bandeau-erreur" role="alert">{erreur}</div>
       )}
       {message && <div className="bandeau-info">{message}</div>}
     </div>
@@ -2662,7 +2709,7 @@ export function FournisseursAdmin({ magasin }: { magasin: Magasin }) {
       <h2>Grossistes (EXEMPLE)</h2>
       {FOURNISSEURS_EXEMPLE.map((f) => (
         <div className="carte" key={f.id}>
-          <div className="ligne"><strong>{f.nom}</strong><span className="pastille pastille-ok">Fournisseur</span></div>
+          <div className="ligne"><strong>{f.nom}</strong><span className="pastille pastille-gris">Fournisseur</span></div>
           <p className="etiquette">{f.zone} · {f.specialite}</p>
           <p className="etiquette">Contact : {f.telephone}</p>
         </div>
@@ -2691,7 +2738,9 @@ export function FournisseursAdmin({ magasin }: { magasin: Magasin }) {
           <p>{l.produit} — commande {l.commandeId}</p>
           <p className="etiquette">{l.boutiqueNom} · {l.quartier} · {l.date}</p>
           <p className="etiquette">Attendu : {l.attendu} · Reçu conforme : {l.recu} · Abîmé : {l.abime} · Manquant : {l.manquant}</p>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {/* 0.9.4 : un seul patron de rangée d'actions (.rangee-actions),
+              audit B §8.2. */}
+          <div className="rangee-actions">
             {l.statut === 'signale' && (
               <button type="button" className="btn btn-primaire btn-petit" disabled={!magasin.enLigne} onClick={() => changerStatut(l, 'remplace')}>
                 Marquer remplacé
@@ -2769,8 +2818,11 @@ export function NotificationsAdmin({ magasin }: { magasin: Magasin }) {
       {affichees.length === 0 && <p>Aucune notification dans cette catégorie.</p>}
       {affichees.map((n) => {
         const lue = admin.etat.notifsLues.includes(n.id);
+        // 0.9.4 : plus d'opacité sur les lues (contraste ~3,5:1, audit B
+        // §9.1) — le gras seul marque la non-lecture, la bordure verte
+        // marque la nouveauté.
         return (
-          <div className="carte" key={n.id} style={lue ? { opacity: 0.75 } : { border: '2px solid #14532d' }}>
+          <div className="carte" key={n.id} style={lue ? undefined : { border: '2px solid #14532d' }}>
             <div className="ligne">
               <span className={`pastille ${n.type === 'ecart' || n.type === 'litige' ? 'pastille-rouge' : n.type === 'stock' ? 'pastille-ambre' : 'pastille-ok'}`}>
                 {NOTIF_TYPE_LABEL[n.type]}
@@ -2924,11 +2976,13 @@ export function DemandesInscriptionAdmin({ magasin }: { magasin: Magasin }) {
               placeholder="Ex. informations incomplètes"
             />
           </div>
-          <div className="ligne">
+          {/* 0.9.4 : .pile-actions (audit B §10.1) — « Refuser » est un
+              danger doux (audit B §10.3), « Approuver » seul est primaire. */}
+          <div className="pile-actions">
             <button type="button" className="btn btn-primaire" disabled={!magasin.enLigne} onClick={() => approuver(d)}>
               Approuver
             </button>
-            <button type="button" className="btn btn-secondaire" onClick={() => refuser(d)}>
+            <button type="button" className="btn btn-danger-doux" onClick={() => refuser(d)}>
               Refuser
             </button>
           </div>
@@ -2980,49 +3034,51 @@ export function MenuAdmin({
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Finances &amp; marges</h3>
         <p className="etiquette">Marge par commande et globale, recettes par moyen de paiement, coûts, prélèvement État 1 %, rapprochement des encaissements, critères d’arrêt J+90.</p>
-        <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('finances')}>
+        {/* 0.9.4 : une seule primaire par carte, et seulement quand la
+            carte porte une alerte (audit B §11.1) — sinon secondaire. */}
+        <button type="button" className={`btn ${ecart !== 0 ? 'btn-primaire' : 'btn-secondaire'}`} onClick={() => onNaviguer('finances')}>
           Ouvrir les finances{ecart !== 0 ? ` — écart ${fcfa(ecart)} à vérifier` : ''}
         </button>
       </div>
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Promotions</h3>
         <p className="etiquette">Remises en % ou en montant fixe, par produit et par période — appliquées dans le catalogue, le panier et la confirmation du boutiquier.</p>
-        <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('promotions')}>
+        <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('promotions')}>
           Ouvrir les promotions ({admin.etat.promotions.filter((p) => p.actif).length} active(s))
         </button>
       </div>
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Paiements &amp; registre</h3>
         <p className="etiquette">Moyens de paiement enregistrés (masqués), règlements reçus sur le compte entreprise, registre des transactions avec journal d’audit.</p>
-        <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('paiements')}>
+        <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('paiements')}>
           Ouvrir les paiements
         </button>
       </div>
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Fournisseurs &amp; litiges</h3>
         <p className="etiquette">Grossistes du pilote et registre des litiges (colis abîmé ou manquant) issus des réceptions.</p>
-        <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('fournisseurs')}>
+        <button type="button" className={`btn ${litigesOuverts > 0 ? 'btn-primaire' : 'btn-secondaire'}`} onClick={() => onNaviguer('fournisseurs')}>
           Ouvrir fournisseurs &amp; litiges ({litigesOuverts} ouvert(s))
         </button>
       </div>
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Notifications</h3>
         <p className="etiquette">Nouvelles commandes, alertes stock, écarts, diagnostics remontés du terrain.</p>
-        <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('notifications')}>
+        <button type="button" className={`btn ${nonLues > 0 ? 'btn-primaire' : 'btn-secondaire'}`} onClick={() => onNaviguer('notifications')}>
           Ouvrir les notifications ({nonLues} non lue(s))
         </button>
       </div>
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Commandes en attente</h3>
         <p className="etiquette">{enAttente} commande(s) en attente de validation.</p>
-        <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('commandes')}>
+        <button type="button" className={`btn ${enAttente > 0 ? 'btn-primaire' : 'btn-secondaire'}`} onClick={() => onNaviguer('commandes')}>
           Voir les commandes
         </button>
       </div>
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Comptes en attente</h3>
         <p className="etiquette">{enAttenteDemandes} demande(s) d’inscription en attente de vérification.</p>
-        <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('demandes')}>
+        <button type="button" className={`btn ${enAttenteDemandes > 0 ? 'btn-primaire' : 'btn-secondaire'}`} onClick={() => onNaviguer('demandes')}>
           Voir les comptes en attente ({enAttenteDemandes})
         </button>
       </div>
@@ -3034,7 +3090,7 @@ export function MenuAdmin({
         <p>Seuils d’alerte stock : {REGLES.seuilAmbreJours} jours (ambre) / {REGLES.seuilRougeJours} jour (rouge)</p>
       </div>
       {onRevoirGuide && (
-        <button type="button" className="btn btn-secondaire" onClick={onRevoirGuide}>
+        <button type="button" className="btn btn-lien" onClick={onRevoirGuide}>
           Revoir le guide
         </button>
       )}
@@ -3057,7 +3113,10 @@ export function PromotionsAdmin({ magasin }: { magasin: Magasin }) {
   const [type, setType] = useState<TypePromotion>('pourcentage');
   const [valeur, setValeur] = useState('10');
   const [debut, setDebut] = useState(jourISO());
-  const [fin, setFin] = useState('2026-12-12');
+  // 0.9.4 : fin par défaut = début + 30 jours (règle déjà énoncée pour
+  // les remises) — plus de « 2026-12-12 » figée, date du passé dès le
+  // lendemain de la démo (audit B §12.1).
+  const [fin, setFin] = useState(datesRemiseParDefaut().fin);
   const [message, setMessage] = useState('');
   const [erreur, setErreur] = useState('');
 
@@ -3179,10 +3238,10 @@ export function PromotionsAdmin({ magasin }: { magasin: Magasin }) {
           onChange={(e) => setValeur(e.target.value)}
           placeholder={type === 'pourcentage' ? 'Ex. 10' : 'Ex. 500'}
         />
-        <label htmlFor="promo-debut">Début (AAAA-MM-JJ)</label>
-        <input id="promo-debut" type="text" value={debut} onChange={(e) => setDebut(e.target.value)} placeholder="Ex. 2026-12-05" />
-        <label htmlFor="promo-fin">Fin (AAAA-MM-JJ)</label>
-        <input id="promo-fin" type="text" value={fin} onChange={(e) => setFin(e.target.value)} placeholder="Ex. 2026-12-12" />
+        <label htmlFor="promo-debut">Début</label>
+        <input id="promo-debut" type="date" value={debut} onChange={(e) => setDebut(e.target.value)} />
+        <label htmlFor="promo-fin">Fin</label>
+        <input id="promo-fin" type="date" value={fin} onChange={(e) => setFin(e.target.value)} />
         {produit && (
           <p className="etiquette">
             Prix actuel : {fcfa(produit.prixVente)} → prix remisé :{' '}
@@ -3192,7 +3251,7 @@ export function PromotionsAdmin({ magasin }: { magasin: Magasin }) {
           </p>
         )}
         {erreur && (
-          <div className="bandeau-exemple" role="alert">{erreur}</div>
+          <div className="bandeau-erreur" role="alert">{erreur}</div>
         )}
         {message && <div className="bandeau-info">{message}</div>}
         <button type="button" className="btn btn-primaire" onClick={() => void creerPromotion()}>
@@ -3211,8 +3270,11 @@ export function PromotionsAdmin({ magasin }: { magasin: Magasin }) {
                 <span><strong>{prod?.nom ?? p.produitId}</strong> — {libellePromotion(p)}</span>
                 <span className={`pastille ${p.actif ? 'pastille-ok' : 'pastille-ambre'}`}>{p.actif ? 'Active' : 'Désactivée'}</span>
               </div>
-              <p className="etiquette">
-                Du {p.debut} au {p.fin} · Créée le {p.creeLe} par {p.creePar}
+              <p className="etiquette" style={{ marginBottom: 0 }}>
+                Du {p.debut} au {p.fin}
+              </p>
+              <p className="etiquette" style={{ marginTop: 0 }}>
+                Créée le {p.creeLe} par {p.creePar}
               </p>
               <button type="button" className="btn btn-secondaire btn-petit" onClick={() => void basculerPromotion(p)}>
                 {p.actif ? 'Désactiver' : 'Réactiver'}
@@ -3271,16 +3333,30 @@ export function PaiementsAdmin({ magasin }: { magasin: Magasin }) {
   const moyensParBoutique = magasin.etat.moyensEnregistres;
   const registre = magasin.etat.registreTransactions;
   const recus = registre.filter((t) => t.statut === 'PAYE' || t.statut === 'SIMULATION_PAYE');
-  const totalRecu = recus.reduce((s, t) => s + t.montant, 0);
-  const recusParMoyen: Record<string, number> = {};
-  recus.forEach((t) => {
-    recusParMoyen[t.moyen] = (recusParMoyen[t.moyen] ?? 0) + t.montant;
+  // 0.9.4 (audit B §13.1) : payé et simulation ne sont JAMAIS mélangés
+  // dans un seul total — deux totaux, deux ventilations par moyen, et
+  // par boutique. Une transaction est une simulation si son drapeau
+  // l'indique ou si son statut est SIMULATION_PAYE.
+  const estSimulation = (t: TransactionRegistre) => t.simulation || t.statut === 'SIMULATION_PAYE';
+  const recusPayes = recus.filter((t) => !estSimulation(t));
+  const recusSimulation = recus.filter((t) => estSimulation(t));
+  const totalPaye = recusPayes.reduce((s, t) => s + t.montant, 0);
+  const totalSimulation = recusSimulation.reduce((s, t) => s + t.montant, 0);
+  const recusPayesParMoyen: Record<string, number> = {};
+  recusPayes.forEach((t) => {
+    recusPayesParMoyen[t.moyen] = (recusPayesParMoyen[t.moyen] ?? 0) + t.montant;
   });
-  const recusParBoutique: Record<string, { nom: string; montant: number }> = {};
+  const recusSimulationParMoyen: Record<string, number> = {};
+  recusSimulation.forEach((t) => {
+    recusSimulationParMoyen[t.moyen] = (recusSimulationParMoyen[t.moyen] ?? 0) + t.montant;
+  });
+  const recusParBoutique: Record<string, { nom: string; paye: number; simulation: number }> = {};
   recus.forEach((t) => {
     const cle = t.boutiqueId ?? 'sans-boutique';
-    const precedent = recusParBoutique[cle] ?? { nom: t.boutiqueNom ?? 'Caisse du livreur', montant: 0 };
-    recusParBoutique[cle] = { nom: precedent.nom, montant: precedent.montant + t.montant };
+    const precedent = recusParBoutique[cle] ?? { nom: t.boutiqueNom ?? 'Caisse du livreur', paye: 0, simulation: 0 };
+    if (estSimulation(t)) precedent.simulation += t.montant;
+    else precedent.paye += t.montant;
+    recusParBoutique[cle] = precedent;
   });
 
   /** Moyen serveur -> moyen mobile (registre tiré du serveur). */
@@ -3393,7 +3469,7 @@ export function PaiementsAdmin({ magasin }: { magasin: Magasin }) {
           que le boutiquier verra.
         </p>
         {erreurDemandes && (
-          <div className="bandeau-exemple" role="alert">{erreurDemandes}</div>
+          <div className="bandeau-erreur" role="alert">{erreurDemandes}</div>
         )}
         {messageDemandes && <div className="bandeau-info">{messageDemandes}</div>}
         {demandesEnAttente.length === 0 && <p>Aucune demande en attente.</p>}
@@ -3409,11 +3485,18 @@ export function PaiementsAdmin({ magasin }: { magasin: Magasin }) {
                 Moyen actuel : {boutique?.moyenPaiementDefaut.labelMasque ?? '—'} · Nouveau moyen demandé : {d.labelMasque}
                 {d.reseau ? ` · ${d.reseau}` : ''}
               </p>
-              <button type="button" className="btn btn-primaire btn-petit" onClick={() => traiterDemande(d.id, 'appliquer')}>
-                Appliquer
-              </button>{' '}
-              {demandeRefusId === d.id ? (
-                <>
+              <div className="rangee-actions">
+                <button type="button" className="btn btn-primaire btn-petit" onClick={() => traiterDemande(d.id, 'appliquer')}>
+                  Appliquer
+                </button>
+                {demandeRefusId !== d.id && (
+                  <button type="button" className="btn btn-danger-doux btn-petit" onClick={() => setDemandeRefusId(d.id)}>
+                    Refuser
+                  </button>
+                )}
+              </div>
+              {demandeRefusId === d.id && (
+                <div style={{ marginTop: 8 }}>
                   <label htmlFor={`motif-refus-${d.id}`}>Motif du refus</label>
                   <input
                     id={`motif-refus-${d.id}`}
@@ -3422,17 +3505,17 @@ export function PaiementsAdmin({ magasin }: { magasin: Magasin }) {
                     onChange={(e) => setMotifRefus(e.target.value)}
                     placeholder="Ex. Compte non vérifié — envoyez un justificatif"
                   />
-                  <button type="button" className="btn btn-primaire btn-petit" onClick={() => traiterDemande(d.id, 'refuser')}>
-                    Confirmer le refus
-                  </button>{' '}
-                  <button type="button" className="btn btn-secondaire btn-petit" onClick={() => { setDemandeRefusId(null); setMotifRefus(''); }}>
-                    Annuler
-                  </button>
-                </>
-              ) : (
-                <button type="button" className="btn btn-secondaire btn-petit" onClick={() => setDemandeRefusId(d.id)}>
-                  Refuser
-                </button>
+                  <div className="rangee-actions" style={{ marginTop: 8 }}>
+                    {/* 0.9.4 : un refus confirmé est un danger (rouge),
+                        pas un primaire vert (audit B §13.2). */}
+                    <button type="button" className="btn btn-danger btn-petit" onClick={() => traiterDemande(d.id, 'refuser')}>
+                      Confirmer le refus
+                    </button>
+                    <button type="button" className="btn btn-secondaire btn-petit" onClick={() => { setDemandeRefusId(null); setMotifRefus(''); }}>
+                      Annuler
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
           );
@@ -3459,21 +3542,38 @@ export function PaiementsAdmin({ magasin }: { magasin: Magasin }) {
 
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Règlements reçus sur le compte entreprise</h3>
-        <div className="ligne"><span>Total reçu (payé + simulation)</span><strong>{fcfa(totalRecu)}</strong></div>
-        {Object.entries(recusParMoyen).map(([moyen, montant]) => (
+        <div className="ligne"><span>Reçu (payé)</span><strong>{fcfa(totalPaye)}</strong></div>
+        <div className="ligne"><span>Simulation</span><strong>{fcfa(totalSimulation)}</strong></div>
+        <p className="etiquette">
+          Payé et simulation sont séparés : aucun vrai paiement n’est effectué en démonstration
+          (SIMULATION). Les paiements en espèces « En attente » ne sont pas dans ces totaux : ils
+          n’arrivent sur le compte qu’une fois encaissés par le livreur et remis à l’admin.
+        </p>
+        <h3 style={{ marginTop: 16 }}>Payé, par moyen</h3>
+        {Object.entries(recusPayesParMoyen).map(([moyen, montant]) => (
           <div className="ligne" key={moyen}>
             <span>{moyen === 'especes' ? 'Espèces' : moyen === 'orange_money' ? 'Orange Money' : moyen === 'moov_money' ? 'Moov Money' : moyen === 'wave' ? 'Wave' : 'Carte bancaire'}</span>
             <strong>{fcfa(montant)}</strong>
           </div>
         ))}
+        {Object.keys(recusPayesParMoyen).length === 0 && <p className="etiquette">Aucun règlement payé pour le moment.</p>}
+        <h3 style={{ marginTop: 16 }}>Simulation, par moyen</h3>
+        {Object.entries(recusSimulationParMoyen).map(([moyen, montant]) => (
+          <div className="ligne" key={moyen}>
+            <span>{moyen === 'especes' ? 'Espèces' : moyen === 'orange_money' ? 'Orange Money' : moyen === 'moov_money' ? 'Moov Money' : moyen === 'wave' ? 'Wave' : 'Carte bancaire'}</span>
+            <strong>{fcfa(montant)}</strong>
+          </div>
+        ))}
+        {Object.keys(recusSimulationParMoyen).length === 0 && <p className="etiquette">Aucune simulation pour le moment.</p>}
         <h3 style={{ marginTop: 16 }}>Par boutique</h3>
         {Object.entries(recusParBoutique).map(([id, v]) => (
-          <div className="ligne" key={id}><span>{v.nom}</span><strong>{fcfa(v.montant)}</strong></div>
+          <div key={id}>
+            <div className="ligne"><span>{v.nom} — payé</span><strong>{fcfa(v.paye)}</strong></div>
+            {v.simulation > 0 && (
+              <div className="ligne"><span>{v.nom} — simulation</span><strong>{fcfa(v.simulation)}</strong></div>
+            )}
+          </div>
         ))}
-        <p className="etiquette">
-          Les paiements en espèces « En attente » ne sont pas dans ce total : ils n’arrivent
-          sur le compte qu’une fois encaissés par le livreur et remis à l’admin.
-        </p>
       </div>
 
       <div className="carte">
@@ -3482,7 +3582,7 @@ export function PaiementsAdmin({ magasin }: { magasin: Magasin }) {
           Actualiser (serveur)
         </button>
         {erreur && (
-          <div className="bandeau-exemple espacement-haut" role="alert">{erreur}</div>
+          <div className="bandeau-erreur espacement-haut" role="alert">{erreur}</div>
         )}
         {message && <div className="bandeau-info espacement-haut">{message}</div>}
         {registre.length === 0 && <p>Aucune transaction pour le moment.</p>}

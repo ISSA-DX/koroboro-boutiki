@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Connexion — Koroboro Boutiki (v0.9.3, design v3 « connexion pro »)
+// Connexion — Koroboro Boutiki (v0.9.4, design v3 « connexion pro »)
 // ---------------------------------------------------------------------------
 // Design v3 (D46) : la connexion ressemble à une vraie app — hero avec le
 // logo, cartes de rôle avec icône SVG + description, indicateur d'étape,
@@ -28,6 +28,7 @@ import type { Role } from '../data/seed';
 import type { useMagasin } from '../lib/store';
 import { ErreurApi } from '../lib/api';
 import { demoAutorisee } from '../lib/demo';
+import { Icone, PointStatut } from '../components/icones';
 import {
   roleDeSession,
   verifierCode as verifierCodeServeur,
@@ -175,7 +176,7 @@ export function HeroConnexion() {
         <img src="/logo-koroboro-boutiki.png" alt="Logo Koroboro Boutiki — Approvisionnement et gestion" />
       </div>
       <p className="connexion-hero-nom">Koroboro Boutiki</p>
-      <p className="connexion-hero-slogan">Une seule source pour approvisionner les boutiques de quartier.</p>
+      <p className="connexion-hero-slogan">La boutique de quartier, bien livrée.</p>
     </div>
   );
 }
@@ -185,7 +186,7 @@ export function HeroConnexion() {
 export function StatutConnexion({ enLigne }: { enLigne: boolean }) {
   return (
     <p className={`statut-ligne ${enLigne ? 'statut-en-ligne' : 'statut-hors-ligne'}`} role="status">
-      <span aria-hidden="true">●</span> {enLigne ? 'En ligne' : 'Hors ligne — connexion par code de démonstration'}
+      <PointStatut /> {enLigne ? 'En ligne' : 'Hors ligne — connexion par code de démonstration'}
     </p>
   );
 }
@@ -270,7 +271,7 @@ export function ChampSaisie(props: ChampSaisieProps) {
             aria-label="Effacer la saisie"
             onClick={() => props.onChanger('')}
           >
-            ×
+            <Icone nom="croix" taille={20} />
           </button>
         )}
       </div>
@@ -283,27 +284,26 @@ export function ChampSaisie(props: ChampSaisieProps) {
 }
 
 export function PiedConnexion({ magasin }: { magasin: Magasin }) {
+  // v0.9.4 (maquette 12) : la bascule hors-ligne est un lien discret en bas
+  // d'écran, pas une grosse carte avec case à cocher.
+  const horsLigne = magasin.etat.horsLigneForce;
   return (
     <>
-      <div className="carte">
-        <h3 style={{ marginTop: 0 }}>Hors ligne d’abord</h3>
-        <p className="etiquette">
-          L’application fonctionne sans réseau pour consulter le catalogue,
-          préparer une commande et tenir le cahier de crédit. Les actions faites
-          hors ligne sont mises en file et envoyées dès le retour du réseau.
-        </p>
-        <label>
-          <input
-            type="checkbox"
-            checked={magasin.etat.horsLigneForce}
-            onChange={(e) => magasin.mettreAJour({ horsLigneForce: e.target.checked })}
-            style={{ minHeight: 24, width: 24, marginRight: 8 }}
-          />
-          Simuler le mode hors ligne (pour essayer la file d’attente)
-        </label>
-      </div>
+      <p className="etiquette">
+        L’application fonctionne sans réseau pour consulter le catalogue,
+        préparer une commande et tenir le cahier de crédit. Les actions faites
+        hors ligne sont mises en file et envoyées dès le retour du réseau.
+      </p>
+      <button
+        type="button"
+        className="btn-lien"
+        aria-pressed={horsLigne}
+        onClick={() => magasin.mettreAJour({ horsLigneForce: !horsLigne })}
+      >
+        {horsLigne ? 'Revenir en ligne (démonstration)' : 'Simuler le mode hors ligne'}
+      </button>
       <p className="etiquette centre">
-        Version 0.9.3 — connexion et inscription · Français simple · Prix en FCFA, toujours datés ·
+        Version 0.9.4 — connexion et inscription · Français simple · Prix en FCFA, toujours datés ·
         Aucune carte bancaire · Loi malienne n° 2013-015 (APDP)
       </p>
     </>
@@ -349,8 +349,11 @@ function CarteComptesTest({
   );
 }
 
-/** Étape « code personnel » partagée par les trois écrans de connexion. */
-function EtapeCode({
+// v0.9.4 (maquette 12) : 4 grandes cases à auto-avance pour TOUS les rôles
+// (admin, boutique, livreur, animateur) — taper un chiffre passe à la case
+// suivante, retour arrière sur une case vide recule d'une case. Même
+// vérification partout (serveur en ligne, code de démonstration hors ligne).
+function CodePersonnelCases({
   description,
   onVerifier,
   onRetour,
@@ -358,82 +361,16 @@ function EtapeCode({
   /** Texte affiché après « En ligne, le code est vérifié par le serveur ; »
    *  quand le code de démonstration n'est pas unique (livreurs, v0.9.1, D42). */
   indiceCode,
+  /** Message affiché par « Code oublié ? » — par défaut le parcours terrain
+   *  (animateur puis admin) ; l'admin a son propre message. */
+  messageOublie,
 }: {
   description: string;
   onVerifier: (code: string) => Promise<string | null>;
   onRetour: () => void;
   libelleRetour: string;
   indiceCode?: string;
-}) {
-  const [code, setCode] = useState('');
-  const [erreur, setErreur] = useState('');
-  const [enCours, setEnCours] = useState(false);
-
-  async function valider() {
-    setEnCours(true);
-    const message = await onVerifier(code.trim());
-    setEnCours(false);
-    if (message) setErreur(message);
-  }
-
-  return (
-    <>
-      <h1>Votre code personnel</h1>
-      <p className="etiquette">
-        {description} · Code à 4 chiffres. En ligne, le code est vérifié par le
-        serveur{demoAutorisee() ? ` ; ${indiceCode ?? `hors ligne, le code de démonstration est ${CODE_DEV}`}` : ''}.
-      </p>
-      <ChampSaisie
-        id="code"
-        label="Code à 4 chiffres"
-        erreur={erreur}
-        valeur={code}
-        onChanger={(v) => {
-          setCode(v.replace(/\D/g, '').slice(0, 4));
-          if (erreur) setErreur('');
-        }}
-        type="password"
-        inputMode="numeric"
-        maxLength={4}
-        placeholder="••••"
-        autoComplete="one-time-code"
-        styleEntree={{ textAlign: 'center', fontSize: 24, letterSpacing: 8 }}
-        sansEffacer
-      />
-      <button type="button" className="btn btn-primaire" onClick={valider} disabled={code.length !== 4 || enCours}>
-        {enCours ? 'Connexion en cours…' : 'Se connecter'}
-      </button>
-      <button
-        type="button"
-        className="btn-lien espacement-haut"
-        onClick={() => {
-          setCode('');
-          setErreur('');
-          onRetour();
-        }}
-      >
-        {libelleRetour}
-      </button>
-    </>
-  );
-}
-
-/** Étape « code personnel » BOUTIQUE (design v2) : 4 grandes cases à
- *  auto-avance — taper un chiffre passe à la case suivante, retour arrière
- *  sur une case vide recule d'une case. Même vérification que EtapeCode
- *  (serveur en ligne, code de démonstration hors ligne), mêmes messages.
- *  Les écrans admin et terrain gardent EtapeCode (champ unique) — ils ne
- *  sont pas retouchés par le redesign boutiquier. */
-function CodePersonnelCases({
-  description,
-  onVerifier,
-  onRetour,
-  libelleRetour,
-}: {
-  description: string;
-  onVerifier: (code: string) => Promise<string | null>;
-  onRetour: () => void;
-  libelleRetour: string;
+  messageOublie?: string;
 }) {
   const [chiffres, setChiffres] = useState<string[]>(['', '', '', '']);
   const [erreur, setErreur] = useState('');
@@ -473,7 +410,7 @@ function CodePersonnelCases({
       <h1>Votre code personnel</h1>
       <p className="etiquette">
         {description} · Code à 4 chiffres. En ligne, le code est vérifié par le
-        serveur{demoAutorisee() ? ` ; hors ligne, le code de démonstration est ${CODE_DEV}` : ''}.
+        serveur{demoAutorisee() ? ` ; ${indiceCode ?? `hors ligne, le code de démonstration est ${CODE_DEV}`}` : ''}.
       </p>
       <div className="code-cases" role="group" aria-label="Code à 4 chiffres">
         {chiffres.map((c, i) => (
@@ -514,8 +451,8 @@ function CodePersonnelCases({
       </button>
       {infoOublie && (
         <div className="bandeau-info espacement-haut">
-          Code oublié : votre animateur de quartier vérifie votre identité, puis l’admin
-          réinitialise votre code.
+          {messageOublie ??
+            'Code oublié : votre animateur vérifie votre identité, puis l’admin réinitialise votre code.'}
         </div>
       )}
     </>
@@ -559,7 +496,7 @@ export function EcranEntree({
             <span className="role-titre">Admin</span>
             <span className="role-desc">Espace Admin — pour l’équipe Koroboro Boutiki</span>
           </span>
-          <span className="role-chevron" aria-hidden="true">›</span>
+          <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
         </button>
         <button
           type="button"
@@ -574,7 +511,7 @@ export function EcranEntree({
             <span className="role-titre">Ma boutique</span>
             <span className="role-desc">Ma boutique — pour les gérants de boutique</span>
           </span>
-          <span className="role-chevron" aria-hidden="true">›</span>
+          <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
         </button>
       </div>
       <div className="roles-grille">
@@ -586,7 +523,7 @@ export function EcranEntree({
             <span className="role-titre">Livreur</span>
             <span className="role-desc">Tournées et livraisons</span>
           </span>
-          <span className="role-chevron" aria-hidden="true">›</span>
+          <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
         </button>
         <button type="button" className="role-carte" aria-label="Animateur" onClick={() => onChoisir('animateur')}>
           <span className="role-icone" aria-hidden="true">
@@ -596,7 +533,7 @@ export function EcranEntree({
             <span className="role-titre">Animateur</span>
             <span className="role-desc">Visites de quartier</span>
           </span>
-          <span className="role-chevron" aria-hidden="true">›</span>
+          <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
         </button>
       </div>
       <button type="button" className="btn-lien espacement-haut" onClick={() => onChoisir('inscription')}>
@@ -710,21 +647,26 @@ export function EcranConnexionAdmin({
       )}
       {etape === 'code' && (
         <div className="connexion-carte">
-          <EtapeCode
+          <CodePersonnelCases
             description={`E-mail ${normaliserEmail(email)}`}
             onVerifier={verifierCode}
             onRetour={() => setEtape('email')}
             libelleRetour="Changer d’e-mail"
+            messageOublie="Code oublié : contactez l’équipe Koroboro Boutiki, qui réinitialise votre code après vérification de votre identité."
           />
         </div>
       )}
-      <CarteComptesTest
-        comptes={COMPTES_TEST.filter((c) => c.role === 'admin')}
-        onUtiliser={(c) => {
-          setEmail(c.email ?? '');
-          setErreur('');
-        }}
-      />
+      {/* v0.9.4 (maquette 12) : la carte des comptes de test n'apparaît qu'à
+          l'étape identifiant, jamais à l'étape du code. */}
+      {etape === 'email' && (
+        <CarteComptesTest
+          comptes={COMPTES_TEST.filter((c) => c.role === 'admin')}
+          onUtiliser={(c) => {
+            setEmail(c.email ?? '');
+            setErreur('');
+          }}
+        />
+      )}
       <PiedConnexion magasin={magasin} />
     </div>
   );
@@ -931,6 +873,7 @@ export function EcranConnexionBoutique({
           />
         </div>
       )}
+      {etape === 'identifiant' && (
       <div className="carte espacement-haut">
         <h3 style={{ marginTop: 0 }}>Comptes de test (démonstration)</h3>
         <p className="etiquette">Code personnel : {CODE_DEV} (EXEMPLE).</p>
@@ -990,6 +933,7 @@ export function EcranConnexionBoutique({
           ))}
         </ul>
       </div>
+      )}
       <PiedConnexion magasin={magasin} />
     </div>
   );
@@ -1103,22 +1047,24 @@ export function EcranConnexionTerrain({
       )}
       {etape === 'code' && (
         <div className="connexion-carte">
-          <EtapeCode
+          <CodePersonnelCases
             description={`Numéro +223 ${normaliserTelephone(telephone).replace(/(\d{2})(?=\d)/g, '$1 ')}`}
             onVerifier={verifierCode}
             onRetour={() => setEtape('telephone')}
             libelleRetour="Changer de numéro"
-            indiceCode="hors ligne, utilisez votre code personnel (EXEMPLE — voir les comptes de test ci-dessous)"
+            indiceCode="hors ligne, utilisez votre code personnel (EXEMPLE)"
           />
         </div>
       )}
-      <CarteComptesTest
-        comptes={COMPTES_TEST.filter((c) => c.role === role)}
-        onUtiliser={(c) => {
-          setTelephone(c.telephoneLocal);
-          setErreur('');
-        }}
-      />
+      {etape === 'telephone' && (
+        <CarteComptesTest
+          comptes={COMPTES_TEST.filter((c) => c.role === role)}
+          onUtiliser={(c) => {
+            setTelephone(c.telephoneLocal);
+            setErreur('');
+          }}
+        />
+      )}
       <PiedConnexion magasin={magasin} />
     </div>
   );

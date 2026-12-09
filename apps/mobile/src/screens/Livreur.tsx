@@ -58,6 +58,7 @@ import { useAdmin } from '../lib/adminStore';
 import { ALLOCATION_STATUT_LABEL } from '../data/admin';
 import type { Allocation } from '../data/admin';
 import { BarreSynchro, FileActions } from '../components/ui';
+import { Icone } from '../components/icones';
 import { CarteLivraison } from '../components/CarteLivraison';
 import type { ArretCarte } from '../components/CarteLivraison';
 import { FilMessages } from '../components/FilMessages';
@@ -172,7 +173,9 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
   // v0.9.0 (circuit livreur, D39) : file de réception des commandes
   // assignées, échec de livraison structuré, itinéraire dans l'app.
   const commandesRecues = commandesRecuesLivreur(magasin.etat.commandes, tournee.livreur);
-  const [motifRefus, setMotifRefus] = useState('Tournée déjà pleine');
+  // v0.9.4 : motif de refus par commande (un seul état partagé changeait
+  // le motif sur toutes les cartes à la fois).
+  const [motifRefus, setMotifRefus] = useState<Record<string, string>>({});
   const [echecOuvert, setEchecOuvert] = useState<string | null>(null);
   const [motifEchec, setMotifEchec] = useState<MotifEchecLivraison>('Client absent');
   const [noteEchec, setNoteEchec] = useState('');
@@ -511,15 +514,20 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
       <div className="page">
         <Synchro magasin={magasin} />
         <button type="button" className="btn btn-secondaire" onClick={() => setArretOuvert(null)}>
-          ← Retour à la tournée
+          <span className="icone-texte"><Icone nom="fleche-gauche" taille={18} /> Retour à la tournée</span>
         </button>
         <h1>Arrêt {indexArret + 1} — {a.boutiqueNom}</h1>
+        {/* v0.9.4 (maquette 11) : le message de confirmation est juste sous
+            le titre de l'arrêt, là où le livreur le voit sans scroller. */}
+        {message && <div className="bandeau-info">{message}</div>}
         <p className="etiquette">
           {boutique?.adresse ?? a.quartier} · {a.quartier} · Commande {a.commandeId}
         </p>
         {boutique && (
           <p>
-            <a href={lienAppel(boutique.telephone)}>📞 Appeler {boutique.telephone}</a>
+            <a className="btn btn-secondaire" href={lienAppel(boutique.telephone)}>
+              Appeler {boutique.telephone}
+            </a>
           </p>
         )}
         <div className="ligne">
@@ -535,7 +543,17 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
           <h2 style={{ marginTop: 0 }}>Mon trajet</h2>
           <p>
             <strong>1 · Retrait au stock central</strong>{' '}
-            <span className="pastille pastille-ambre">
+            <span
+              className={`pastille ${
+                commande &&
+                (commande.statut === 'en_route' ||
+                  commande.statut === 'livree' ||
+                  commande.statut === 'livree_partielle' ||
+                  commande.statut === 'receptionnee')
+                  ? 'pastille-ok'
+                  : 'pastille-ambre'
+              }`}
+            >
               {commande && (commande.statut === 'en_route' || commande.statut === 'livree' || commande.statut === 'livree_partielle' || commande.statut === 'receptionnee')
                 ? 'Colis retirés'
                 : 'À retirer'}
@@ -628,10 +646,18 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
                   className="btn btn-secondaire"
                   aria-pressed={etats[idx] === etat}
                   disabled={Boolean(livraison || signalement) || commande?.statut === 'acceptee'}
-                  style={etats[idx] === etat ? { background: '#14532d', color: '#fff', borderColor: '#14532d' } : undefined}
+                  style={
+                    etats[idx] === etat
+                      ? {
+                          background: etat === 'livre' ? '#14532d' : etat === 'manquant' ? '#b45309' : '#b91c1c',
+                          color: '#fff',
+                          borderColor: etat === 'livre' ? '#14532d' : etat === 'manquant' ? '#b45309' : '#b91c1c',
+                        }
+                      : undefined
+                  }
                   onClick={() => marquerLigne(a.commandeId, idx, etat)}
                 >
-                  {etat === 'livre' ? '✓ Livré' : etat === 'manquant' ? 'Manquant' : 'Abîmé'}
+                  {etat === 'livre' ? (<><Icone nom="coche" taille={18} /> Livré</>) : etat === 'manquant' ? 'Manquant' : 'Abîmé'}
                 </button>
               ))}
             </div>
@@ -748,7 +774,7 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
                 </button>
               </>
             )}
-            <div className="espacement-haut">
+            <div className="pile-actions espacement-haut">
               <button
                 type="button"
                 className="btn btn-secondaire"
@@ -856,7 +882,6 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
           onEnvoyer={(texte) => magasin.envoyerMessageLivraison(a.commandeId, 'livreur', tournee.livreur, texte)}
           enLigne={magasin.enLigne}
         />
-        {message && <div className="bandeau-info">{message}</div>}
       </div>
     );
   }
@@ -910,7 +935,7 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
       {/* v0.9.1 (visibilité, D40) : la section est TOUJOURS visible, même
           vide — en 0.9.0 elle n'apparaissait que si une commande était
           assignée, donc l'écran semblait inchangé à l'ouverture. */}
-      <div className="carte carte-verte">
+      <div className="carte carte-verte" id="ancre-commandes-recues">
         <div className="ligne">
           <h2 style={{ marginTop: 0 }}>
             Commandes reçues{commandesRecues.length > 0 ? ` (${commandesRecues.length})` : ''}
@@ -963,7 +988,11 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
                   )}
                 </div>
                 <label htmlFor={`refus-${c.id}`}>Motif du refus</label>
-                <select id={`refus-${c.id}`} value={motifRefus} onChange={(e) => setMotifRefus(e.target.value)}>
+                <select
+                  id={`refus-${c.id}`}
+                  value={motifRefus[c.id] ?? 'Tournée déjà pleine'}
+                  onChange={(e) => setMotifRefus((anc) => ({ ...anc, [c.id]: e.target.value }))}
+                >
                   <option value="Tournée déjà pleine">Tournée déjà pleine</option>
                   <option value="Quartier hors de ma zone">Quartier hors de ma zone</option>
                   <option value="Moto en panne">Moto en panne</option>
@@ -973,7 +1002,7 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
                   type="button"
                   className="btn btn-secondaire"
                   onClick={() => {
-                    const erreur = magasin.refuserCommandeLivreur(c.id, motifRefus);
+                    const erreur = magasin.refuserCommandeLivreur(c.id, motifRefus[c.id] ?? 'Tournée déjà pleine');
                     setMessage(erreur ?? `Commande ${c.id} refusée — retour à l’admin pour réassignation.`);
                   }}
                 >
@@ -992,7 +1021,7 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
           inchangé. L'aperçu est compact : la carte + le prochain arrêt, sans
           la liste des arrêts (les arrêts sont listés comme cartes juste
           en dessous). La carte complète reste dans le détail d'un arrêt. */}
-      <div className="carte">
+      <div className="carte" id="ancre-carte-tournee">
         <div className="ligne">
           <h2 style={{ marginTop: 0 }}>Carte de ma tournée</h2>
           <span className="pastille pastille-nouveau">Nouveau</span>
@@ -1038,15 +1067,42 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
         </div>
       ) : (
         <div className="carte carte-verte">
-          <div className="ligne"><span>Progression</span><strong>{nbLivres} arrêt(s) sur {arretsTournee.length} livré(s){nbProblemes > 0 ? ` · ${nbProblemes} problème(s)` : ''}</strong></div>
+          {/* v0.9.4 (maquette 03) : progression lisible — arrêt en cours en
+              pastille, livrés en gras sur leur propre ligne, au-dessus de la barre. */}
+          <div className="ligne">
+            <span>Progression</span>
+            <span className="pastille pastille-ambre">
+              Arrêt {prochainArret ? arretsTournee.indexOf(prochainArret) + 1 : arretsTournee.length} sur {arretsTournee.length}
+            </span>
+          </div>
+          <p style={{ margin: '4px 0 8px' }}>
+            <strong>
+              {nbLivres} arrêt(s) sur {arretsTournee.length} livré(s)
+              {nbProblemes > 0 ? ` · ${nbProblemes} problème(s)` : ''}
+            </strong>
+          </p>
           <div className="barre-vente" role="progressbar" aria-valuenow={nbLivres} aria-valuemin={0} aria-valuemax={arretsTournee.length} aria-label="Progression de la tournée">
             <div className="remplissage-vente" style={{ width: `${(nbLivres / arretsTournee.length) * 100}%` }} />
           </div>
           <div className="ligne"><span>Espèces à encaisser</span><strong>{fcfa(totalEspecesAEncaisser)}</strong></div>
-          <div className="ligne"><span>Espèces déjà encaissées</span><strong>{fcfa(totalEspecesEncaissees)}</strong></div>
           <div className="ligne"><span>Déjà payé par mobile money (rien à encaisser)</span><strong>{fcfa(totalMobileMoney)}</strong></div>
-          <div className="ligne"><span>Total de la tournée</span><span className="total">{fcfa(totalEspecesAEncaisser + totalEspecesEncaissees + totalMobileMoney)}</span></div>
-          <div className="ligne"><span>Mes gains du jour</span><strong>{nbLivres} livraison(s) · {fcfa(totalEspecesEncaissees)} en espèces · {fcfa(totalMobileMoney)} par mobile money</strong></div>
+          <h2 style={{ color: '#fff', marginTop: 16 }}>Mes encaissements du jour</h2>
+          <div className="ligne"><span>Espèces encaissées</span><strong>{fcfa(totalEspecesEncaissees)}</strong></div>
+          <div className="ligne">
+            <span>Total du jour</span>
+            <strong>
+              {fcfa(
+                totalEspecesEncaissees +
+                  livraisons.filter((l) => l.moyen !== 'especes').reduce((s, l) => s + l.montantAttendu, 0),
+              )}
+            </strong>
+          </div>
+          <h2 style={{ color: '#fff', marginTop: 16 }}>Total des commandes de la tournée</h2>
+          <div className="ligne">
+            <span>Total des commandes</span>
+            <span className="total">{fcfa(totalEspecesAEncaisser + totalEspecesEncaissees + totalMobileMoney)}</span>
+          </div>
+          <p className="especes-a-remettre">dont espèces à remettre : {fcfa(totalEspecesEncaissees)}</p>
         </div>
       )}
 
@@ -1336,11 +1392,15 @@ export function HistoriqueLivreur({ magasin }: { magasin: Magasin }) {
         ))
       )}
 
-      <h2>Mes signalements</h2>
-      {magasin.etat.signalements.length === 0 ? (
+      <h2>Mes signalements — {tournee.livreur}</h2>
+      {/* v0.9.4 (audit C §1.2, D42) : un livreur ne voit que SES
+          signalements — les anciennes entrées sans livreur restent visibles. */}
+      {magasin.etat.signalements.filter((s) => !s.livreur || s.livreur === tournee.livreur).length === 0 ? (
         <p className="etiquette">Aucun problème signalé.</p>
       ) : (
-        magasin.etat.signalements.map((s) => (
+        magasin.etat.signalements
+          .filter((s) => !s.livreur || s.livreur === tournee.livreur)
+          .map((s) => (
           <div className="carte" key={s.id}>
             <div className="ligne"><strong>{s.motif}</strong><span className="pastille pastille-rouge">Problème</span></div>
             <p>{s.boutiqueNom} · Commande {s.commandeId}</p>

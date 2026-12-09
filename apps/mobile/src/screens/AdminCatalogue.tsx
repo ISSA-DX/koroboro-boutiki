@@ -124,23 +124,21 @@ export function SectionRemiseProduit({
           </label>
           <div className="deux-colonnes">
             <label htmlFor={`${idPrefix}-remise-debut`}>
-              Début (AAAA-MM-JJ)
+              Début
               <input
                 id={`${idPrefix}-remise-debut`}
-                type="text"
+                type="date"
                 value={saisie.debut}
                 onChange={(e) => onChange({ ...saisie, debut: e.target.value })}
-                placeholder="Ex. 2026-12-08"
               />
             </label>
             <label htmlFor={`${idPrefix}-remise-fin`}>
-              Fin (AAAA-MM-JJ)
+              Fin
               <input
                 id={`${idPrefix}-remise-fin`}
-                type="text"
+                type="date"
                 value={saisie.fin}
                 onChange={(e) => onChange({ ...saisie, fin: e.target.value })}
-                placeholder="Ex. 2027-01-07"
               />
             </label>
           </div>
@@ -553,12 +551,14 @@ export function AjoutProduitAdmin({
           basse et du bouton « + » central qui dépasse de 22 px. */}
       <div className="barre-action-ajout">
         {erreur && <p className="texte-erreur" role="alert">{erreur}</p>}
-        <button type="button" className="btn btn-primaire" onClick={enregistrer}>
-          Ajouter le produit
-        </button>
-        <button type="button" className="btn btn-secondaire espacement-haut" onClick={() => { setOuvert(false); effacerErreur(); setConfirmation(null); }}>
-          Annuler
-        </button>
+        <div className="pile-actions">
+          <button type="button" className="btn btn-primaire" onClick={enregistrer}>
+            Ajouter le produit
+          </button>
+          <button type="button" className="btn btn-secondaire" onClick={() => { setOuvert(false); effacerErreur(); setConfirmation(null); }}>
+            Annuler
+          </button>
+        </div>
       </div>
     </div>
   );
