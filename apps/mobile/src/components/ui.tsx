@@ -1,6 +1,7 @@
 import type { Produit } from '../data/seed';
 import { LISTE_PRIX, pastilleStock } from '../data/seed';
 import { fcfa } from '../lib/format';
+import { PointStatut } from './icones';
 
 /** Bandeau « EXEMPLE » affiché partout où un prix apparaît (règle CDC n° 6). */
 export function BandeauExemple() {
@@ -23,11 +24,11 @@ export function BarreSynchro(props: {
   return (
     <div className={`barre-synchro ${enLigne ? 'en-ligne' : 'hors-ligne'}`}>
       <span>
-        {enLigne ? '● En ligne' : '● Hors ligne'}
+        {enLigne ? <><PointStatut /> En ligne</> : <><PointStatut /> Hors ligne</>}
         {derniereSynchro ? ` · Dernière synchro : ${derniereSynchro}` : ' · Jamais synchronisé'}
         {enAttente > 0 ? ` · ${enAttente} action(s) en attente d’envoi` : ''}
       </span>
-      {enLigne && <button type="button" onClick={onSynchroniser}>Synchroniser</button>}
+      {enLigne && <button type="button" className="btn-synchro" onClick={onSynchroniser}>Synchroniser</button>}
     </div>
   );
 }
