@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
-import type { PointerEvent as PointerEventReact } from 'react';
+import type { CSSProperties, PointerEvent as PointerEventReact } from 'react';
 import type { Role } from './data/seed';
 import { TOURNEE } from './data/seed';
 import { nomUtilisateurConnecte, useMagasin } from './lib/store';
@@ -632,35 +632,69 @@ export default function App() {
       )}
       <div className="ondes" aria-hidden="true" ref={ondesRef} />
 
-      {/* 0.9.5 : en-tête courte — hamburger + logo + pastille de rôle.
-          La barre de puces 0.9.4 est supprimée : la navigation vit dans
-          le tiroir latéral (voir plus bas). Pas d'en-tête ici sur la
-          connexion / présentation / inscription (ces écrans quittent App
-          avant ce rendu). Les lignes du tiroir portent
-          aria-label="Section …" pour ne pas entrer en collision avec les
-          requêtes de test getByRole('button', { name: 'Commandes' }). */}
-      <header className="entete-app">
+      {/* 0.9.6 : en-tête courte — logo à gauche, pastille de rôle, hamburger
+          à droite (Variante A approuvée 2026-12-10). La barre de puces 0.9.4
+          est supprimée : la navigation vit dans le tiroir latéral (voir plus
+          bas). Pas d'en-tête ici sur la connexion / présentation /
+          inscription (ces écrans quittent App avant ce rendu). Les lignes
+          du tiroir portent aria-label="Section …" pour ne pas entrer en
+          collision avec les requêtes de test getByRole('button', { name:
+          'Commandes' }). */}
+      <header className={`entete-app${tiroirOuvert ? ' tiroir-ouvert' : ''}`}>
         <div className="entete-ligne">
-          <button type="button" className="btn-hamburger" aria-label="Ouvrir le menu" onClick={() => setTiroirOuvert(true)}>
-            <Icone nom="hamburger" taille={26} />
-          </button>
           <button type="button" className="entete-accueil" onClick={allerAccueil} aria-label="Retour à l'accueil">
             <img src="/images/logo-symbole.png" alt="" style={{ width: 32, height: 32, borderRadius: 8 }} />
             <strong>Koroboro Boutiki</strong>
           </button>
           <span className="role">{LIBELLE_ROLE[role]}</span>
+          {/* Créativité v2 — le hamburger se transforme en × quand le
+              tiroir s'ouvre (et redevient trois barres à la fermeture) :
+              c'est lui qui ferme le tiroir, il n'y a plus de × dans le
+              tiroir. SVG trois barres (pas de glyphe) comme en 0.9.6. */}
+          <button
+            type="button"
+            className={`btn-hamburger${tiroirOuvert ? ' ouvert' : ''}`}
+            aria-label={tiroirOuvert ? 'Fermer le menu' : 'Ouvrir le menu'}
+            onClick={() => setTiroirOuvert((ouvert) => !ouvert)}
+          >
+            <svg viewBox="0 0 26 19" aria-hidden="true">
+              <rect className="barre" x="0" y="0" width="26" height="3" rx="1.5" />
+              <rect className="barre" x="0" y="8" width="26" height="3" rx="1.5" />
+              <rect className="barre" x="0" y="16" width="26" height="3" rx="1.5" />
+            </svg>
+          </button>
         </div>
       </header>
 
-      {/* 0.9.5 : tiroir hamburger — panneau latéral gauche (300 px) par-
-          dessus l'écran grisé. Fermeture : le ×, le voile, ou le tap sur
-          un axe (qui navigue puis ferme). La déconnexion reste le grand
-          bouton rouge en bas de page — elle n'entre PAS dans le tiroir
-          (règle dure : un seul bouton de déconnexion). */}
+      {/* 0.9.6 : tiroir hamburger — panneau latéral droit (300 px) par-
+          dessus l'écran grisé (Variante A : le tiroir glisse depuis la
+          droite). Créativité v2 : le tiroir démarre SOUS l'en-tête (64 px
+          + zone sûre) pour que la × du hamburger reste visible et
+          cliquable quand le tiroir est ouvert. Fermeture : la × du
+          hamburger, le voile, ou le tap sur un axe (qui navigue puis
+          ferme). La déconnexion reste le grand bouton rouge en bas de
+          page — elle n'entre PAS dans le tiroir (règle dure : un seul
+          bouton de déconnexion). */}
       {tiroirOuvert && (
         <>
           <div className="voile" aria-hidden="true" onClick={() => setTiroirOuvert(false)} />
           <aside className="tiroir-menu" aria-label="Menu de navigation">
+            {/* Créativité v2 — fine bande bogolan au-dessus de l'identité. */}
+            <div className="tiroir-bandeau" aria-hidden="true">
+              <svg>
+                <defs>
+                  <pattern id="motif-bogolan-fin" width="60" height="12" patternUnits="userSpaceOnUse">
+                    <rect width="60" height="12" fill="#1e3a8a" />
+                    <polygon points="0,12 6,2 12,12" fill="#f5f0e6" />
+                    <polygon points="16,12 21,4 26,12" fill="#f59e0b" />
+                    <polygon points="34,1 39,6 34,11 29,6" fill="#f59e0b" />
+                    <circle cx="48" cy="6" r="2" fill="#f5f0e6" />
+                    <polygon points="52,12 56,3 60,12" fill="#f5f0e6" />
+                  </pattern>
+                </defs>
+                <rect width="100%" height="12" fill="url(#motif-bogolan-fin)" />
+              </svg>
+            </div>
             <div className="tiroir-entete">
               <img src="/images/logo-symbole.png" alt="" />
               <div className="tiroir-identite">
@@ -683,12 +717,9 @@ export default function App() {
                         : `Quartier ${QUARTIER}`}
                 </span>
               </div>
-              <button type="button" className="btn-fermer" aria-label="Fermer le menu" onClick={() => setTiroirOuvert(false)}>
-                <Icone nom="croix" taille={24} />
-              </button>
             </div>
             <nav className="tiroir-liste">
-              {MENU_TIROIR[role].map((axe) => {
+              {MENU_TIROIR[role].map((axe, index) => {
                 // 0.9.5 : une seule ligne active — l'ancre touchée si
                 // elle l'a été, sinon l'onglet courant ; les lignes de
                 // détail ne sont jamais actives (le parent l'est, § 2.4).
@@ -702,6 +733,7 @@ export default function App() {
                     key={axe.label}
                     type="button"
                     className={`tiroir-item${actif ? ' actif' : ''}`}
+                    style={{ '--i': index } as CSSProperties}
                     aria-label={`Section ${axe.label}`}
                     aria-current={actif ? 'true' : undefined}
                     onClick={() => {
@@ -721,7 +753,7 @@ export default function App() {
               })}
             </nav>
             <div className="tiroir-pied">
-              Koroboro Boutiki · v0.9.5
+              Koroboro Boutiki · v0.9.6
               <br />
               Démo hors ligne — paiements simulés
             </div>
