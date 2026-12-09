@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // ---------------------------------------------------------------------------
-// Tests du menu hamburger 0.9.5 (maquettes approuvées 2026-12-09) —
+// Tests du menu hamburger 0.9.6 (maquettes approuvées 2026-12-09) —
 // remplace menu-haut-094.test.tsx : la barre de puces est supprimée, la
-// navigation vit dans le tiroir latéral gauche (300 px) ouvert par le
+// navigation vit dans le tiroir latéral droit (300 px) ouvert par le
 // bouton hamburger de l'en-tête.
 // ---------------------------------------------------------------------------
 // - Hamburger présent et barre de puces absente sur les 4 rôles.
@@ -77,7 +77,7 @@ function ongletBasActif(label: string) {
   return within(nav).getByRole('button', { name: label }).classList.contains('actif');
 }
 
-describe('menu hamburger 0.9.5 : hamburger présent, puces absentes', () => {
+describe('menu hamburger 0.9.6 : hamburger présent, puces absentes', () => {
   test.each(['boutiquier', 'admin', 'livreur', 'animateur'] as const)(
     'hamburger dans l’en-tête, aucune barre de puces (%s)',
     (role) => {
@@ -100,7 +100,7 @@ describe('menu hamburger 0.9.5 : hamburger présent, puces absentes', () => {
   });
 });
 
-describe('menu hamburger 0.9.5 : axes par rôle', () => {
+describe('menu hamburger 0.9.6 : axes par rôle', () => {
   test.each([
     ['boutiquier', ['Accueil', 'Catalogue', 'Cahier', 'Commandes', 'Ma boutique', 'Inventaire', 'Mon stock', 'Notifications', 'Moyens de paiement']],
     ['admin', ['Tableau de bord', 'Commandes', 'Produits', 'Tournées', 'Boutiques', 'Finances', 'Fournisseurs', 'Promotions', 'Paiements', 'Comptes', 'Menu']],
@@ -128,7 +128,7 @@ describe('menu hamburger 0.9.5 : axes par rôle', () => {
     const tiroir = ouvrirTiroir();
     expect(within(tiroir).getByText(titre)).toBeTruthy();
     expect(within(tiroir).getByText(sousTitre)).toBeTruthy();
-    expect(within(tiroir).getByText(/Koroboro Boutiki · v0\.9\.5/)).toBeTruthy();
+    expect(within(tiroir).getByText(/Koroboro Boutiki · v0\.9\.6/)).toBeTruthy();
     expect(within(tiroir).getByText(/Démo hors ligne — paiements simulés/)).toBeTruthy();
   });
 
@@ -153,7 +153,7 @@ describe('menu hamburger 0.9.5 : axes par rôle', () => {
   });
 });
 
-describe('menu hamburger 0.9.5 : ouverture et fermeture', () => {
+describe('menu hamburger 0.9.6 : ouverture et fermeture', () => {
   test('le × ferme le tiroir', () => {
     connecterRole('boutiquier');
     render(<App />);
@@ -211,7 +211,7 @@ describe('menu hamburger 0.9.5 : ouverture et fermeture', () => {
   });
 });
 
-describe('menu hamburger 0.9.5 : vues de détail et ancres (PARENT_DETAIL)', () => {
+describe('menu hamburger 0.9.6 : vues de détail et ancres (PARENT_DETAIL)', () => {
   test('boutiquier : « Alertes » ouvre l’inventaire, parent Catalogue actif dans le tiroir et en bas', () => {
     connecterRole('boutiquier');
     render(<App />);
@@ -268,7 +268,7 @@ describe('menu hamburger 0.9.5 : vues de détail et ancres (PARENT_DETAIL)', () 
   });
 });
 
-describe('menu hamburger 0.9.5 : déconnexion et barre basse', () => {
+describe('menu hamburger 0.9.6 : déconnexion et barre basse', () => {
   test('un seul bouton « Se déconnecter », hors du tiroir', () => {
     connecterRole('boutiquier');
     render(<App />);
