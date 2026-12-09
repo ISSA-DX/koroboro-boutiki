@@ -1,8 +1,11 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { PointerEvent as PointerEventReact } from 'react';
 import type { Role } from './data/seed';
-import { useMagasin } from './lib/store';
+import { TOURNEE } from './data/seed';
+import { nomUtilisateurConnecte, useMagasin } from './lib/store';
 import { Feuille } from './components/ui';
+import { Icone } from './components/icones';
+import type { NomIcone } from './components/icones';
 import {
   AccueilBoutiquier,
   CahierBoutiquier,
@@ -51,7 +54,7 @@ import {
   TourneesAdmin,
 } from './screens/Admin';
 import { CaisseLivreur, FileLivreur, HistoriqueLivreur, TourneeLivreur } from './screens/Livreur';
-import { FileAnimateur, QuartierAnimateur, VisitesAnimateur } from './screens/Animateur';
+import { FileAnimateur, QuartierAnimateur, QUARTIER, VisitesAnimateur } from './screens/Animateur';
 
 /* --- Navigation par onglets -------------------------------------------------- */
 
@@ -228,7 +231,7 @@ function IconeNav({ id }: { id: string }) {
 }
 
 /* --- Onglet parent des vues de détail du boutiquier (0.9.4, § 2.4) --------
-   Le même calcul sert au menu haut et à la barre basse : en vue de détail,
+   Le même calcul sert au tiroir et à la barre basse : en vue de détail,
    c'est l'onglet parent qui est actif. */
 const PARENT_DETAIL: Record<string, string> = {
   confirmation: 'commandes',
@@ -241,22 +244,24 @@ const PARENT_DETAIL: Record<string, string> = {
   'moyens-paiement': 'boutique',
 };
 
-/* --- Menu haut par rôle (0.9.4, § 2.1) --------------------------------------
-   Destinations existantes uniquement, aucun nouvel écran.
+/* --- Tiroir hamburger par rôle (0.9.5, maquettes approuvées) ---------------
+   Remplace la barre de puces 0.9.4 : mêmes destinations, mêmes libellés,
+   même ordre — seule la présentation change (liste verticale dans un
+   tiroir latéral). Destinations existantes uniquement, aucun nouvel écran.
    - `onglet` : onglet (ou onglet parent) de l'axe.
    - `detailVue` : vue de détail boutiquier ouverte par l'axe.
    - `ancre` : identifiant d'élément vers lequel défiler (l'axe est actif
      quand il vient d'être touché ; à l'ouverture, c'est l'onglet parent
-     qui est actif — une seule puce ambre, maquettes 01/03/04 ;
+     qui est actif — une seule ligne ambre, maquettes 01/03/04 ;
      l'élément lui-même est ajouté par les tracks Livreur / Animateur). */
-interface AxeMenuHaut {
+interface AxeTiroir {
   label: string;
   onglet: string;
   detailVue?: 'inventaire' | 'stock' | 'notifications' | 'moyens-paiement';
   ancre?: string;
 }
 
-const MENU_HAUT: Record<Role, AxeMenuHaut[]> = {
+const MENU_TIROIR: Record<Role, AxeTiroir[]> = {
   boutiquier: [
     { label: 'Accueil', onglet: 'accueil' },
     { label: 'Catalogue', onglet: 'catalogue' },
@@ -298,16 +303,62 @@ const MENU_HAUT: Record<Role, AxeMenuHaut[]> = {
   ],
 };
 
+/* --- Icône du tiroir par axe (0.9.5, maquettes approuvées) -----------------
+   Une icône SVG du système partagé par libellé — les libellés sont
+   uniques par rôle sauf « Commandes » et « File », qui partagent la même
+   icône dans les deux rôles. Seules icônes nouvelles : hamburger, croix
+   (déjà dans le système) et % pour « Promotions ». */
+const ICONE_AXE: Record<string, NomIcone> = {
+  Accueil: 'maison',
+  'Tableau de bord': 'maison',
+  Catalogue: 'grille',
+  Cahier: 'crayon',
+  Commandes: 'liste',
+  'Commandes reçues': 'liste',
+  'Ma boutique': 'boutique',
+  Boutiques: 'boutique',
+  Inventaire: 'visites',
+  'Mon stock': 'colis',
+  Notifications: 'cloche',
+  'Moyens de paiement': 'carte',
+  Produits: 'etiquette',
+  Tournées: 'route',
+  Tournée: 'route',
+  'Carte de ma tournée': 'quartier',
+  Finances: 'caisse',
+  Fournisseurs: 'camion',
+  Promotions: 'pourcent',
+  Paiements: 'carte',
+  Comptes: 'utilisateur',
+  Menu: 'menu-points',
+  Caisse: 'caisse',
+  Historique: 'historique',
+  File: 'file',
+  Visites: 'visites',
+  Quartier: 'quartier',
+  Diagnostics: 'oeil',
+  'Aide à la commande': 'telephone',
+};
+
+/* --- Pastille de rôle dans l'en-tête (0.9.5, maquette 00) ------------------ */
+const LIBELLE_ROLE: Record<Role, string> = {
+  boutiquier: 'Boutiquier',
+  admin: 'Admin',
+  livreur: 'Livreur',
+  animateur: 'Animateur',
+};
+
 export default function App() {
   const magasin = useMagasin();
   const [onglet, setOnglet] = useState('accueil');
   const [ancreActive, setAncreActive] = useState<string | null>(null);
-  // 0.9.4 (track 5) : ancre du menu haut dernièrement touchée (livreur /
-  // animateur). Une seule puce ambre à la fois : à l'ouverture, c'est
-  // l'onglet parent qui est actif (maquettes 01/03/04) ; après un tap sur
-  // une ancre, c'est cette ancre qui l'est (tests menu-haut-094). Les
-  // puces de détail boutiquier (Inventaire, Mon stock…) ne sont jamais
-  // actives elles-mêmes : c'est leur parent (Catalogue) qui l'est (§ 2.4).
+  // 0.9.5 (ex-0.9.4, track 5) : ancre du tiroir dernièrement touchée
+  // (livreur / animateur). Une seule ligne ambre à la fois : à
+  // l'ouverture, c'est l'onglet parent qui est actif (maquettes
+  // 01/03/04) ; après un tap sur une ancre, c'est cette ancre qui l'est
+  // (tests menu-hamburger-095). Les lignes de détail boutiquier
+  // (Inventaire, Mon stock…) ne sont jamais actives elles-mêmes : c'est
+  // leur parent (Catalogue) qui l'est (§ 2.4).
   // 0.5.0 : intentions de navigation ponctuelles entre écrans admin —
   // « + Ajouter un produit » (tableau de bord → formulaire d'ajout ouvert)
   // et « Allouer le stock de départ » (catalogue → fiche boutique, formulaire
@@ -317,16 +368,13 @@ export default function App() {
   const [ouvrirAllocation, setOuvrirAllocation] = useState(false);
   // Écran de connexion choisi sur l'écran d'entrée (v0.3.0).
   const [choix, setChoix] = useState<ChoixEntree | null>(null);
-  // Première ouverture (v0.9.3, D46) : splash puis présentation (3 écrans),
-  // une seule fois. Le splash ne s'affiche que quand la présentation n'a
-  // pas encore été vue ; ensuite, l'app ouvre directement la connexion.
+  // Première ouverture (v0.9.3, D46) : splash animé puis présentation
+  // (3 écrans), une seule fois. Le splash ne s'affiche que quand la
+  // présentation n'a pas encore été vue ; ensuite, l'app ouvre directement
+  // la connexion. Le splash gère lui-même sa durée (v0.9.5 : 3,5 s +
+  // fondu de sortie 0,6 s, ou bouton « Passer ») et appelle onTerminer.
   const [presentationFaite, setPresentationFaite] = useState(presentationVue());
   const [demarrageTermine, setDemarrageTermine] = useState(false);
-  useEffect(() => {
-    if (presentationVue()) return;
-    const minuteur = window.setTimeout(() => setDemarrageTermine(true), 1500);
-    return () => window.clearTimeout(minuteur);
-  }, []);
   function terminerPresentation() {
     marquerPresentationVue();
     setPresentationFaite(true);
@@ -355,6 +403,10 @@ export default function App() {
   const [filtreInventaire, setFiltreInventaire] = useState<string | null>(null);
   // v0.7.0 : bottom sheet de confirmation de déconnexion.
   const [feuilleDeconnexion, setFeuilleDeconnexion] = useState(false);
+  // 0.9.5 : tiroir hamburger ouvert ou fermé. Il se ferme au tap sur un
+  // axe, sur le × ou sur le voile ; il se referme aussi à la déconnexion
+  // (sinon il se rouvrirait seul à la prochaine connexion).
+  const [tiroirOuvert, setTiroirOuvert] = useState(false);
   // v0.7.0 : fond Mali — couches pour la parallaxe au scroll, conteneur
   // des ondes dorées au tap.
   const couchesFond = useRef<(HTMLDivElement | null)[]>([]);
@@ -405,11 +457,11 @@ export default function App() {
     window.setTimeout(() => onde.remove(), 750);
   }
 
-  // Première ouverture (v0.9.3, D46) : splash puis présentation, avant la
-  // connexion. Une fois la présentation vue, l'app ouvre directement la
-  // connexion.
+  // Première ouverture (v0.9.3, D46) : splash animé puis présentation,
+  // avant la connexion. Une fois la présentation vue, l'app ouvre
+  // directement la connexion.
   if (!role && !presentationFaite) {
-    if (!demarrageTermine) return <EcranSplash />;
+    if (!demarrageTermine) return <EcranSplash onTerminer={() => setDemarrageTermine(true)} />;
     return <EcranPresentation onTerminer={terminerPresentation} />;
   }
 
@@ -485,7 +537,7 @@ export default function App() {
       : onglets.map((o) => o.id);
   const ongletActif = idsAutorises.includes(onglet) ? onglet : onglets[0].id;
   // 0.9.4 (§ 2.4) : en vue de détail boutiquier, c'est l'onglet parent
-  // (PARENT_DETAIL) qui est actif — même calcul pour le menu haut et la
+  // (PARENT_DETAIL) qui est actif — même calcul pour le tiroir et la
   // barre basse.
   const ongletEffectif =
     role === 'boutiquier' && detail ? (PARENT_DETAIL[detail.vue] ?? ongletActif) : ongletActif;
@@ -493,10 +545,11 @@ export default function App() {
   const ongletNavActif =
     role === 'admin' && ongletsAdminCaches.includes(ongletEffectif) ? 'menu' : ongletEffectif;
 
-  // 0.9.4 (§ 2.1) : navigation du menu haut — onglet, vue de détail ou
-  // ancre (défilement vers l'élément, ajouté par les tracks Livreur /
-  // Animateur ; sans l'élément, on reste sur l'onglet parent).
-  function allerAxe(axe: AxeMenuHaut) {
+  // 0.9.5 (§ 2.1, ex-0.9.4) : navigation du tiroir hamburger — onglet,
+  // vue de détail ou ancre (défilement vers l'élément, ajouté par les
+  // tracks Livreur / Animateur ; sans l'élément, on reste sur l'onglet
+  // parent).
+  function allerAxe(axe: AxeTiroir) {
     if (axe.ancre) {
       setDetail(null);
       setFiltreInventaire(null);
@@ -524,6 +577,7 @@ export default function App() {
 
   function seDeconnecter() {
     magasin.deconnecter();
+    setTiroirOuvert(false);
     setDetail(null);
     setFiltreInventaire(null);
     setAncreActive(null);
@@ -578,44 +632,102 @@ export default function App() {
       )}
       <div className="ondes" aria-hidden="true" ref={ondesRef} />
 
+      {/* 0.9.5 : en-tête courte — hamburger + logo + pastille de rôle.
+          La barre de puces 0.9.4 est supprimée : la navigation vit dans
+          le tiroir latéral (voir plus bas). Pas d'en-tête ici sur la
+          connexion / présentation / inscription (ces écrans quittent App
+          avant ce rendu). Les lignes du tiroir portent
+          aria-label="Section …" pour ne pas entrer en collision avec les
+          requêtes de test getByRole('button', { name: 'Commandes' }). */}
       <header className="entete-app">
-        <button type="button" className="entete-accueil" onClick={allerAccueil} aria-label="Retour à l'accueil">
-          <img src="/images/logo-symbole.png" alt="" style={{ width: 32, height: 32, borderRadius: 8 }} />
-          <strong>Koroboro Boutiki</strong>
-        </button>
-        {/* v0.4.2 (fusion PR #1) : plus de bouton d'en-tête — « Se déconnecter »
-            est en bas de chaque page, une seule fois (pied de page, D27). */}
-        {/* 0.9.4 (§ 2.1) : menu haut — barre de puces défilante, actif
-            ambre, synchronisé avec l'onglet courant et les vues de détail.
-            Pas de menu haut sur la connexion / présentation / inscription
-            (ces écrans quittent App avant ce rendu). Les puces portent
-            aria-label="Section …" pour ne pas entrer en collision avec les
-            requêtes de test getByRole('button', { name: 'Commandes' }). */}
-        <nav className="menu-haut" aria-label="Menu des sections">
-          {MENU_HAUT[role].map((axe) => {
-            // 0.9.4 (track 5) : une seule puce active — l'ancre touchée
-            // si elle l'a été, sinon l'onglet courant ; les puces de
-            // détail ne sont jamais actives (le parent l'est, § 2.4).
-            const actif = axe.ancre
-              ? ancreActive === axe.ancre
-              : axe.detailVue
-                ? false
-                : ongletEffectif === axe.onglet && ancreActive === null;
-            return (
-              <button
-                key={axe.label}
-                type="button"
-                className={`chip-menu${actif ? ' actif' : ''}`}
-                aria-label={`Section ${axe.label}`}
-                aria-current={actif ? 'true' : undefined}
-                onClick={() => allerAxe(axe)}
-              >
-                {axe.label}
-              </button>
-            );
-          })}
-        </nav>
+        <div className="entete-ligne">
+          <button type="button" className="btn-hamburger" aria-label="Ouvrir le menu" onClick={() => setTiroirOuvert(true)}>
+            <Icone nom="hamburger" taille={26} />
+          </button>
+          <button type="button" className="entete-accueil" onClick={allerAccueil} aria-label="Retour à l'accueil">
+            <img src="/images/logo-symbole.png" alt="" style={{ width: 32, height: 32, borderRadius: 8 }} />
+            <strong>Koroboro Boutiki</strong>
+          </button>
+          <span className="role">{LIBELLE_ROLE[role]}</span>
+        </div>
       </header>
+
+      {/* 0.9.5 : tiroir hamburger — panneau latéral gauche (300 px) par-
+          dessus l'écran grisé. Fermeture : le ×, le voile, ou le tap sur
+          un axe (qui navigue puis ferme). La déconnexion reste le grand
+          bouton rouge en bas de page — elle n'entre PAS dans le tiroir
+          (règle dure : un seul bouton de déconnexion). */}
+      {tiroirOuvert && (
+        <>
+          <div className="voile" aria-hidden="true" onClick={() => setTiroirOuvert(false)} />
+          <aside className="tiroir-menu" aria-label="Menu de navigation">
+            <div className="tiroir-entete">
+              <img src="/images/logo-symbole.png" alt="" />
+              <div className="tiroir-identite">
+                <strong>
+                  {role === 'boutiquier'
+                    ? (magasin.boutiques.find((b) => b.id === magasin.etat.boutiqueId)?.nom ?? 'Ma boutique')
+                    : role === 'admin'
+                      ? 'Espace admin'
+                      : role === 'livreur'
+                        ? (nomUtilisateurConnecte(magasin.etat) ?? TOURNEE.livreur)
+                        : 'Animateur'}
+                </strong>
+                <span>
+                  {role === 'boutiquier'
+                    ? `${magasin.boutiques.find((b) => b.id === magasin.etat.boutiqueId)?.quartier ?? 'Kalaban Coura'} · Boutiquier`
+                    : role === 'admin'
+                      ? 'Réseau pilote · Bamako'
+                      : role === 'livreur'
+                        ? 'Tournée du samedi · Kalaban Coura'
+                        : `Quartier ${QUARTIER}`}
+                </span>
+              </div>
+              <button type="button" className="btn-fermer" aria-label="Fermer le menu" onClick={() => setTiroirOuvert(false)}>
+                <Icone nom="croix" taille={24} />
+              </button>
+            </div>
+            <nav className="tiroir-liste">
+              {MENU_TIROIR[role].map((axe) => {
+                // 0.9.5 : une seule ligne active — l'ancre touchée si
+                // elle l'a été, sinon l'onglet courant ; les lignes de
+                // détail ne sont jamais actives (le parent l'est, § 2.4).
+                const actif = axe.ancre
+                  ? ancreActive === axe.ancre
+                  : axe.detailVue
+                    ? false
+                    : ongletEffectif === axe.onglet && ancreActive === null;
+                return (
+                  <button
+                    key={axe.label}
+                    type="button"
+                    className={`tiroir-item${actif ? ' actif' : ''}`}
+                    aria-label={`Section ${axe.label}`}
+                    aria-current={actif ? 'true' : undefined}
+                    onClick={() => {
+                      allerAxe(axe);
+                      setTiroirOuvert(false);
+                    }}
+                  >
+                    <span className="tiroir-icone" aria-hidden="true">
+                      <Icone nom={ICONE_AXE[axe.label]} taille={24} />
+                    </span>
+                    <span className="tiroir-libelle">{axe.label}</span>
+                    {axe.label === 'Notifications' && magasin.notificationsNonLues > 0 && (
+                      <span className="pastille-compte">{magasin.notificationsNonLues}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+            <div className="tiroir-pied">
+              Koroboro Boutiki · v0.9.5
+              <br />
+              Démo hors ligne — paiements simulés
+            </div>
+          </aside>
+        </>
+      )}
 
       {role === 'boutiquier' && detail?.vue === 'confirmation' && (
         <ConfirmationCommande magasin={magasin} commandeId={detail.commandeId} nav={nav} />
