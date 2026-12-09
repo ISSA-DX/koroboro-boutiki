@@ -13,6 +13,9 @@
   --vert-moyen: #16a34a;
   --ambre: #f59e0b;
   --ambre-clair: #fef3c7;
+  --indigo: #1e3a8a;
+  --terracotta: #c2410c;
+  --sable: #f5f0e6;
   --rouge: #b91c1c;
   --rouge-clair: #fee2e2;
   --fond: #ffffff;
@@ -402,6 +405,13 @@ fieldset.champ-erreur { border-color: var(--rouge); box-shadow: 0 0 0 3px rgba(1
 }
 
 /* --- v0.5.0 : en-tête compact, une seule déconnexion ------------------------ */
+/* Créativité v2 (0.9.6) : l'en-tête est collante pour rester visible
+   quand le tiroir s'ouvre — et elle passe au-dessus du voile (z-index 70)
+   et du tiroir (75) SEULEMENT quand le tiroir est ouvert (classe
+   .tiroir-ouvert) : le hamburger, devenu ×, reste alors visible et
+   cliquable. Tiroir fermé, l'en-tête n'a pas de z-index : le voile des
+   feuilles (bottom sheets) la couvre comme avant. Le fond vert profond
+   est déjà opaque : rien ne transparaît au défilement. */
 .entete-app {
   background: var(--vert-profond);
   color: var(--blanc);
@@ -410,7 +420,10 @@ fieldset.champ-erreur { border-color: var(--rouge); box-shadow: 0 0 0 3px rgba(1
   flex-direction: column;
   align-items: stretch;
   gap: 0;
+  position: sticky;
+  top: 0;
 }
+.entete-app.tiroir-ouvert { z-index: 80; }
 .entete-app .entete-accueil { align-self: flex-start; }
 .btn-deconnexion {
   /* D22 (v0.4.1) : gros bouton rouge, maintenant en bas de chaque page. */
@@ -1197,7 +1210,8 @@ html.gros-caracteres .btn, .gros-caracteres .btn { font-size: 19px; }
 .page.connexion { padding-top: 0; }
 .connexion-hero {
   margin: 0 -16px 16px; padding: calc(28px + env(safe-area-inset-top, 0px)) 20px 24px; text-align: center;
-  background: linear-gradient(160deg, #14532d 0%, #166534 55%, #15803d 100%);
+  /* Créativité v2 — la fin du dégradé suit la couleur du rôle (--hero-b). */
+  background: linear-gradient(160deg, #14532d 0%, #166534 55%, var(--hero-b, #15803d) 100%);
   border-radius: 0 0 28px 28px; color: #fff;
 }
 .connexion-hero-logo {
@@ -1260,11 +1274,27 @@ html.gros-caracteres .btn, .gros-caracteres .btn { font-size: 19px; }
 .roles-grille .role-desc { font-size: 12px; }
 .roles-grille .role-chevron { position: absolute; top: 12px; right: 12px; }
 .role-carte {
-  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 12px; width: 100%; text-align: left;
   background: #fff; border: 1.5px solid var(--bordure); border-radius: 18px;
   box-shadow: var(--ombre); padding: 14px; min-height: 72px; cursor: pointer;
 }
-.role-carte:active { transform: scale(0.98); border-color: var(--vert-profond); }
+/* Créativité v2 — la carte choisie se soulève (et sa bordure prend la
+   couleur du rôle) ; la phrase qui dit ce que le compte permet se
+   déplie au toucher / au clavier. Dans l'app, toucher une carte navigue
+   aussitôt : le déplié est transitoire sur l'écran d'entrée, et la phrase
+   est affichée en entier sur l'écran du rôle (.role-description). */
+.role-carte:active { transform: translateY(-3px); border-color: var(--accent); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.18); }
+.role-carte .role-detail {
+  flex-basis: 100%; max-height: 0; opacity: 0; overflow: hidden;
+  font-size: 13px; line-height: 1.4; color: var(--accent-fonce);
+  transition: max-height .3s ease, opacity .3s ease, margin .3s ease;
+}
+.role-carte:active .role-detail, .role-carte:focus-visible .role-detail {
+  max-height: 64px; opacity: 1; margin-top: 2px;
+}
+.roles-grille .role-carte .role-detail { flex-basis: auto; width: 100%; }
+/* Phrase du rôle sur l'écran de connexion du rôle (toujours visible). */
+.role-description { color: var(--accent-fonce); font-weight: 700; }
 .role-carte-principale { min-height: 84px; }
 .role-icone {
   flex-shrink: 0; width: 52px; height: 52px; border-radius: 50%;
@@ -1429,6 +1459,14 @@ html.gros-caracteres .btn, .gros-caracteres .btn { font-size: 19px; }
 }
 .entete-ligne img { width: 32px; height: 32px; border-radius: 8px; }
 .entete-ligne strong { font-size: 18px; font-weight: 800; letter-spacing: 0.01em; }
+/* Créativité v2 — à 360 px, « Koroboro Boutiki » tenait sur deux lignes
+   (en-tête de 74 px) : le tiroir, qui démarre sous l'en-tête (64 px),
+   chevauchait alors le bas de l'en-tête. À 380 px et moins, le nom passe
+   à 15 px pour tenir sur une ligne et garder l'en-tête à 64 px, quel que
+   soit le rôle (la pastille la plus longue est « BOUTIQUIER »). */
+@media (max-width: 380px) {
+  .entete-ligne strong { font-size: 15px; }
+}
 .entete-ligne .role {
   margin-left: auto; font-size: 11px; font-weight: 800; letter-spacing: 0.08em;
   text-transform: uppercase; color: #fbbf24;
@@ -1439,11 +1477,23 @@ html.gros-caracteres .btn, .gros-caracteres .btn { font-size: 19px; }
   width: 44px; height: 44px; min-height: 44px; border: none;
   background: transparent; color: #fff;
   display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 12px; flex-shrink: 0; margin-left: -10px;
+  border-radius: 12px; flex-shrink: 0; margin-left: 8px; margin-right: -10px;
 }
-.btn-hamburger svg { width: 26px; height: 26px; }
+.btn-hamburger svg { width: 26px; height: 19px; }
 .btn-hamburger:active { background: rgba(255, 255, 255, 0.12); }
 .btn-hamburger:focus-visible { outline: 3px solid var(--ambre); outline-offset: 2px; }
+/* Créativité v2 — les trois barres se transforment en × : la barre du
+   haut et celle du bas pivotent vers le centre, celle du milieu
+   s'efface. Le bouton reste un SVG (les tests l'exigent). */
+.btn-hamburger .barre {
+  fill: #fff;
+  transition: transform .35s cubic-bezier(.34, 1.56, .64, 1), opacity .25s ease;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.btn-hamburger.ouvert .barre:nth-child(1) { transform: translateY(8px) rotate(45deg); }
+.btn-hamburger.ouvert .barre:nth-child(2) { opacity: 0; transform: scaleX(.2); }
+.btn-hamburger.ouvert .barre:nth-child(3) { transform: translateY(-8px) rotate(-45deg); }
 
 /* Voile grisé derrière le tiroir : un tap ferme le menu. */
 .voile {
@@ -1453,31 +1503,33 @@ html.gros-caracteres .btn, .gros-caracteres .btn { font-size: 19px; }
 }
 @keyframes voile-fondu { from { opacity: 0; } to { opacity: 1; } }
 
-/* Tiroir : 300 px, toute la hauteur, liste verticale des axes. */
+/* Tiroir : 300 px (295 px à 360 px via 82 vw), liste verticale des axes.
+   0.9.6 (Variante A) : le tiroir est ancré à droite et glisse depuis la
+   droite ; l'ombre est à gauche, la barre active à droite. Créativité v2 :
+   le tiroir démarre SOUS l'en-tête (64 px + zone sûre — 10 px de marge
+   haute + 44 px de ligne + 10 px de marge basse) pour que la × du
+   hamburger reste visible et cliquable quand le tiroir est ouvert. */
 .tiroir-menu {
-  position: fixed; top: 0; left: 0; bottom: 0; width: 300px; max-width: 82vw; z-index: 75;
+  position: fixed; top: calc(64px + env(safe-area-inset-top, 0px)); right: 0; bottom: 0; width: 300px; max-width: 82vw; z-index: 75;
   background: #fff; display: flex; flex-direction: column;
-  box-shadow: 8px 0 32px rgba(0, 0, 0, 0.30);
+  box-shadow: -8px 0 32px rgba(0, 0, 0, 0.30);
   animation: tiroir-glisse 0.22s ease-out;
 }
-@keyframes tiroir-glisse { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+@keyframes tiroir-glisse { from { transform: translateX(100%); } to { transform: translateX(0); } }
+/* Créativité v2 — fine bande bogolan au-dessus de l'identité du tiroir. */
+.tiroir-bandeau { flex: none; height: 12px; }
+.tiroir-bandeau svg { display: block; width: 100%; height: 12px; }
 .tiroir-entete {
   background: var(--vert-profond); color: #fff;
   padding: 16px; display: flex; gap: 12px; align-items: flex-start;
   position: relative; flex-shrink: 0;
 }
 .tiroir-entete img { width: 40px; height: 40px; border-radius: 10px; flex-shrink: 0; }
-.tiroir-identite { flex: 1; min-width: 0; padding-right: 36px; }
+.tiroir-identite { flex: 1; min-width: 0; }
 .tiroir-identite strong { display: block; font-size: 17px; line-height: 1.25; }
 .tiroir-identite span { display: block; font-size: 13px; color: #bbf7d0; margin-top: 2px; }
-.btn-fermer {
-  position: absolute; top: 10px; right: 10px;
-  width: 44px; height: 44px; border: none; background: transparent; color: #fff;
-  display: flex; align-items: center; justify-content: center; border-radius: 12px;
-}
-.btn-fermer svg { width: 24px; height: 24px; }
-.btn-fermer:active { background: rgba(255, 255, 255, 0.12); }
-.btn-fermer:focus-visible { outline: 3px solid var(--ambre); outline-offset: 2px; }
+/* Créativité v2 — le × de fermeture a disparu du tiroir : c'est le
+   hamburger (devenu ×) qui ferme. Les règles .btn-fermer sont supprimées. */
 .tiroir-liste { flex: 1; overflow-y: auto; padding: 8px 0; }
 .tiroir-item {
   display: flex; align-items: center; gap: 12px;
@@ -1486,8 +1538,15 @@ html.gros-caracteres .btn, .gros-caracteres .btn { font-size: 19px; }
   font: inherit; text-align: left;
   color: var(--texte);
   font-size: 16px; font-weight: 700;
-  box-shadow: inset 4px 0 0 transparent;
+  box-shadow: inset -4px 0 0 transparent;
+  /* Créativité v2 — les lignes entrent en cascade (45 ms d'écart, dans
+     l'ordre du menu, --i posé en ligne par App.tsx). « backwards » plutôt
+     que « both » : une fois l'entrée terminée, le :active (scale 0.99)
+     reprend la main. */
+  animation: entree-item .38s cubic-bezier(.21, 1.02, .73, 1) backwards;
+  animation-delay: calc(var(--i, 0) * 45ms);
 }
+@keyframes entree-item { from { opacity: 0; transform: translateX(26px); } to { opacity: 1; transform: translateX(0); } }
 .tiroir-item .tiroir-icone {
   width: 40px; height: 40px; border-radius: 12px; flex-shrink: 0;
   background: var(--vert-clair); color: var(--vert-profond);
@@ -1501,7 +1560,7 @@ html.gros-caracteres .btn, .gros-caracteres .btn { font-size: 19px; }
 }
 .tiroir-item.actif {
   background: var(--ambre-clair); color: #92400e;
-  box-shadow: inset 4px 0 0 var(--ambre);
+  box-shadow: inset -4px 0 0 var(--ambre);
 }
 .tiroir-item.actif .tiroir-icone { background: var(--ambre); color: #1c1917; }
 .tiroir-item:active { transform: scale(0.99); }
@@ -1511,7 +1570,7 @@ html.gros-caracteres .btn, .gros-caracteres .btn { font-size: 19px; }
   font-size: 12px; color: var(--texte-secondaire); line-height: 1.5; flex-shrink: 0;
 }
 @media (prefers-reduced-motion: reduce) {
-  .voile, .tiroir-menu { animation: none; }
+  .voile, .tiroir-menu, .tiroir-menu .tiroir-item, .btn-hamburger .barre { animation: none; }
 }
 
 /* Page intégrée : page sans marge/padding, pour la confirmation imbriquée
@@ -1649,3 +1708,143 @@ html.gros-caracteres .btn, .gros-caracteres .btn { font-size: 19px; }
 .badge-photo svg { width: 10px; height: 10px; }
 /* Grand ✓ de confirmation : coche blanche dans un cercle bordure blanche. */
 .succes-coche { display: inline-flex; align-items: center; justify-content: center; width: 72px; height: 72px; border: 3px solid #fff; border-radius: 999px; color: #fff; }
+
+/* --- Connexion : géométrie du Mali (0.9.6, prototype approuvé 2026-12-10) --
+   Bandeau bogolan animé en haut, champ de losanges bambara / peulh en fond,
+   marches dogon sous le hero, silhouette de Djenné en pied de page, accent
+   géométrique propre à chaque rôle. Décoratif uniquement : le parcours de
+   connexion ne change pas. Animations légères (transform / opacité) pour les
+   téléphones modestes ; le bloc prefers-reduced-motion global en tête de
+   fichier les coupe toutes. */
+.page.connexion { position: relative; overflow: hidden; }
+/* Créativité v2 — thème adaptatif par rôle (data-role posé par
+   CadreMotifsMali) : la page reprend la couleur du rôle choisi — bandeau
+   du panneau de code, bouton « Se connecter », dégradé du hero, focus des
+   cases. Sans data-role (écran d'entrée, choix d'inscription) : ambre. */
+.page.connexion {
+  --accent: var(--ambre);
+  --accent-fonce: #b45309;
+  --accent-clair: var(--ambre-clair);
+  --hero-b: #15803d;
+}
+.page.connexion[data-role="admin"] { --accent: #1e3a8a; --accent-fonce: #172c6b; --accent-clair: #dbeafe; --hero-b: #1e3a8a; }
+.page.connexion[data-role="boutique"] { --accent: #c2410c; --accent-fonce: #9a3412; --accent-clair: #ffedd5; --hero-b: #9a3412; }
+.page.connexion[data-role="livreur"] { --accent: #d97706; --accent-fonce: #92400e; --accent-clair: #fef3c7; --hero-b: #92400e; }
+.page.connexion[data-role="animateur"] { --accent: #16a34a; --accent-fonce: #14532d; --accent-clair: #dcfce7; --hero-b: #16a34a; }
+.page.connexion > :not(.champ-motifs) { position: relative; z-index: 1; }
+
+/* Champ de motifs : frise bogolan, losanges, motifs flottants, onde au tap. */
+.champ-motifs { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 0; }
+.champ-motifs .frise {
+  position: absolute; top: 0; left: 0; width: 200%; height: 30px;
+  animation: defile-frise 26s linear infinite; will-change: transform;
+}
+/* -40 % = 2 périodes du motif bogolan (40 px) : la boucle est sans couture
+   (le prototype en -50 % sautait d'une demi-période à chaque tour). */
+@keyframes defile-frise { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-40%, 0, 0); } }
+.champ-motifs .losanges {
+  position: absolute; inset: 30px 0 0; width: calc(100% + 48px); height: calc(100% - 30px);
+  margin-left: -24px; opacity: .55;
+  /* Créativité v2 — le champ de losanges dérive lentement (±24 px) :
+     la largeur dépasse de 48 px pour ne jamais laisser de bord vide. */
+  animation: derive-losanges 48s ease-in-out infinite alternate;
+  will-change: transform;
+}
+@keyframes derive-losanges { from { transform: translate3d(-24px, 0, 0); } to { transform: translate3d(24px, 0, 0); } }
+/* Créativité v2 — formes pâles lointaines qui dérivent très lentement. */
+.motif-lointain {
+  position: absolute; opacity: .35; will-change: transform;
+  animation: derive-lointain var(--d, 38s) ease-in-out var(--dl, 0s) infinite alternate;
+}
+@keyframes derive-lointain {
+  from { transform: translate3d(0, 0, 0) rotate(0deg); }
+  to { transform: translate3d(28px, -14px, 0) rotate(10deg); }
+}
+.motif { position: absolute; will-change: transform; animation: flotte-motif var(--d, 10s) ease-in-out var(--dl, 0s) infinite alternate; }
+.motif-interieur { display: block; width: 100%; height: 100%; transition: transform .35s cubic-bezier(.34, 1.56, .64, 1); }
+.motif.pop .motif-interieur { transform: scale(1.45) rotate(18deg); }
+@keyframes flotte-motif {
+  from { transform: translate3d(0, 0, 0) rotate(0deg); }
+  50% { transform: translate3d(var(--dx, 6px), -12px, 0) rotate(var(--rot, 6deg)); }
+  to { transform: translate3d(calc(var(--dx, 6px) * -1), 6px, 0) rotate(calc(var(--rot, 6deg) * -1)); }
+}
+.onde-tap {
+  position: absolute; width: 12px; height: 12px; border-radius: 50%;
+  border: 3px solid rgba(245, 158, 11, .9); pointer-events: none; z-index: 5;
+  transform: translate(-50%, -50%) scale(1); opacity: 1;
+  animation: onde .9s ease-out forwards;
+}
+@keyframes onde {
+  from { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+  to { transform: translate(-50%, -50%) scale(9); opacity: 0; }
+}
+
+/* Marches de Djenné en bas du hero + séparateur en marches dogon. */
+.connexion-hero::after {
+  content: ""; display: block; height: 14px; margin: 14px -20px -20px; border-radius: 0 0 18px 18px;
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, .22) 0 14px, transparent 14px 28px),
+    linear-gradient(180deg, rgba(255, 255, 255, .10), rgba(255, 255, 255, 0));
+}
+.marches-connexion {
+  height: 12px; margin: 0 0 16px; border-radius: 6px;
+  background: repeating-linear-gradient(90deg,
+    var(--ambre) 0 12px, transparent 12px 24px,
+    var(--terracotta) 24px 30px, transparent 30px 42px);
+  opacity: .85;
+}
+
+/* Silhouette de la Grande Mosquée de Djenné en pied de page (vert profond,
+   comme le hero ; le prototype ne fixait pas de remplissage). Créativité
+   v2 — halo de soleil ambré au-dessus de la silhouette : le pied porte la
+   marge, la silhouette reste au-dessus du halo (position relative). */
+.pied-soleil { position: relative; margin: 20px 0 0; }
+.soleil {
+  position: absolute; left: 50%; bottom: 18px; width: 140px; height: 140px; margin-left: -70px;
+  border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, rgba(245, 158, 11, .5) 0%, rgba(245, 158, 11, .18) 45%, rgba(245, 158, 11, 0) 70%);
+  animation: halo-soleil 6s ease-in-out infinite alternate;
+}
+@keyframes halo-soleil { from { transform: scale(.92); opacity: .8; } to { transform: scale(1.08); opacity: 1; } }
+.silhouette-djenne { position: relative; opacity: .5; }
+.silhouette-djenne svg { display: block; width: 100%; height: 44px; }
+.silhouette-djenne svg path { fill: var(--vert-profond); }
+
+/* Accent géométrique de chaque rôle (cartes principales) : la carte doit être
+   positionnée pour ancrer l'accent. L'accent pivote au toucher (:active — la
+   carte navigue aussitôt, il n'y a pas d'état « sélectionné » dans le
+   parcours). Dans la grille (livreur / animateur), pas d'accent : la place
+   est prise par le chevron. */
+.role-carte { position: relative; }
+.role-accent { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; transition: transform .4s cubic-bezier(.34, 1.56, .64, 1); pointer-events: none; }
+.role-accent svg { display: block; width: 26px; height: 26px; }
+.role-carte:active .role-accent { transform: rotate(90deg) scale(1.25); }
+.roles-grille .role-accent { display: none; }
+
+/* Icône de rôle colorée par rôle (comme le prototype) : l'icône reste un
+   cercle dans l'app, seule la couleur change. */
+.role-admin .role-icone { background: var(--indigo); color: #fff; }
+.role-boutique .role-icone { background: var(--terracotta); color: #fff; }
+.role-livreur .role-icone { background: var(--ambre); color: #451a03; }
+.role-animateur .role-icone { background: var(--vert-moyen); color: #fff; }
+
+/* Panneau du code personnel : bordure ambre, il glisse depuis le bas. */
+.connexion-carte-code {
+  border: 2px solid var(--ambre);
+  box-shadow: 0 8px 22px rgba(245, 158, 11, .22);
+  animation: apparition-panneau .45s ease;
+}
+/* Créativité v2 — sur un écran de rôle, la bordure du panneau, le bouton
+   principal (« Se connecter », « Continuer », « Envoyer ma demande ») et
+   l'anneau de focus des cases reprennent la couleur du rôle. La règle de
+   base ci-dessus (ambre) reste pour l'écran sans rôle. */
+.page.connexion[data-role] .connexion-carte-code {
+  border-color: var(--accent);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.14);
+}
+.page.connexion[data-role] .btn-primaire { background: var(--accent); }
+.page.connexion[data-role] .code-case:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-clair); outline: none; }
+@keyframes apparition-panneau { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+
+/* Case du code remplie : bordure verte, fond vert clair. */
+.code-case.rempli { border-color: var(--vert-profond); background: var(--vert-clair); }

@@ -171,13 +171,17 @@ export function IconeRole({ role }: { role: 'admin' | 'boutique' | 'livreur' | '
  *  un h1) : le h1 reste celui de l'écran (ex. « Espace Admin »). */
 export function HeroConnexion() {
   return (
-    <div className="connexion-hero">
-      <div className="connexion-hero-logo">
-        <img src="/logo-koroboro-boutiki.png" alt="Logo Koroboro Boutiki — Approvisionnement et gestion" />
+    <>
+      <div className="connexion-hero">
+        <div className="connexion-hero-logo">
+          <img src="/logo-koroboro-boutiki.png" alt="Logo Koroboro Boutiki — Approvisionnement et gestion" />
+        </div>
+        <p className="connexion-hero-nom">Koroboro Boutiki</p>
+        <p className="connexion-hero-slogan">La boutique de quartier, bien livrée.</p>
       </div>
-      <p className="connexion-hero-nom">Koroboro Boutiki</p>
-      <p className="connexion-hero-slogan">La boutique de quartier, bien livrée.</p>
-    </div>
+      {/* 0.9.6 : séparateur en marches dogon sous le hero (prototype approuvé). */}
+      <div className="marches-connexion" aria-hidden="true" />
+    </>
   );
 }
 
@@ -283,12 +287,217 @@ export function ChampSaisie(props: ChampSaisieProps) {
   );
 }
 
+
+/* --- Géométrie du Mali (0.9.6, prototype de connexion approuvé 2026-12-10) :
+   bandeau bogolan animé en haut, champ de losanges bambara / peulh en fond,
+   marches dogon sous le hero, silhouette de Djenné en pied de page, accent
+   géométrique propre à chaque rôle. Tout est décoratif (aria-hidden) : le
+   parcours de connexion ne change pas. */
+
+/** Accent géométrique du rôle : triangle indigo (admin), losange terracotta
+    (boutique), chevron ambre (livreur), soleil vert (animateur). */
+export function AccentRole({ role }: { role: 'admin' | 'boutique' | 'livreur' | 'animateur' }) {
+  if (role === 'admin') {
+    return (
+      <span className="role-accent" aria-hidden="true">
+        <svg viewBox="0 0 26 26">
+          <polygon points="13,3 23,21 3,21" fill="none" stroke="#1e3a8a" strokeWidth="2.4" strokeLinejoin="round" />
+          <circle cx="13" cy="14" r="2.4" fill="#1e3a8a" />
+        </svg>
+      </span>
+    );
+  }
+  if (role === 'boutique') {
+    return (
+      <span className="role-accent" aria-hidden="true">
+        <svg viewBox="0 0 26 26">
+          <polygon points="13,2 24,13 13,24 2,13" fill="#c2410c" />
+        </svg>
+      </span>
+    );
+  }
+  if (role === 'livreur') {
+    return (
+      <span className="role-accent" aria-hidden="true">
+        <svg viewBox="0 0 26 26">
+          <polyline points="4,7 13,16 22,7" fill="none" stroke="#f59e0b" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </span>
+    );
+  }
+  return (
+    <span className="role-accent" aria-hidden="true">
+      <svg viewBox="0 0 26 26">
+        <circle cx="13" cy="13" r="5" fill="#16a34a" />
+        <g stroke="#16a34a" strokeWidth="2.2" strokeLinecap="round">
+          <line x1="13" y1="2" x2="13" y2="6" />
+          <line x1="13" y1="20" x2="13" y2="24" />
+          <line x1="2" y1="13" x2="6" y2="13" />
+          <line x1="20" y1="13" x2="24" y2="13" />
+          <line x1="5" y1="5" x2="8" y2="8" />
+          <line x1="18" y1="18" x2="21" y2="21" />
+          <line x1="21" y1="5" x2="18" y2="8" />
+          <line x1="8" y1="18" x2="5" y2="21" />
+        </g>
+      </svg>
+    </span>
+  );
+}
+
+/** Les 8 motifs flottants des bords de page (formes CSS, comme le prototype) :
+    position, taille, durée, délai, dérive et rotation propres à chacun. */
+const MOTIFS_FLOTTANTS: { style: CSSProperties; interieur: CSSProperties }[] = [
+  { style: { left: 6, top: 120, width: 16, height: 16, '--d': '9s', '--dx': '6px', '--rot': '8deg' } as CSSProperties,
+    interieur: { background: '#f59e0b', borderRadius: '50%', opacity: 0.55 } },
+  { style: { right: 6, top: 150, width: 18, height: 18, '--d': '11s', '--dl': '.6s', '--dx': '-6px', '--rot': '-10deg' } as CSSProperties,
+    interieur: { background: '#c2410c', borderRadius: '18%', transform: 'rotate(45deg)', opacity: 0.5 } },
+  { style: { left: 14, top: 330, width: 14, height: 14, '--d': '8s', '--dl': '1s', '--dx': '5px', '--rot': '12deg' } as CSSProperties,
+    interieur: { background: '#1e3a8a', clipPath: 'polygon(50% 0,100% 100%,0 100%)', opacity: 0.45 } },
+  { style: { right: 8, top: 360, width: 20, height: 20, '--d': '12s', '--dl': '.3s', '--dx': '-7px', '--rot': '6deg' } as CSSProperties,
+    interieur: { border: '3px solid #16a34a', borderRadius: '50%', opacity: 0.55 } },
+  { style: { left: 8, top: 560, width: 18, height: 18, '--d': '10s', '--dl': '1.4s', '--dx': '6px', '--rot': '-8deg' } as CSSProperties,
+    interieur: { background: '#d97706', borderRadius: '22%', opacity: 0.5 } },
+  { style: { right: 10, top: 600, width: 14, height: 14, '--d': '9s', '--dl': '.9s', '--dx': '-5px', '--rot': '10deg' } as CSSProperties,
+    interieur: { background: '#f59e0b', borderRadius: '50%', opacity: 0.5 } },
+  { style: { left: 20, top: 720, width: 12, height: 12, '--d': '13s', '--dl': '.2s', '--dx': '5px', '--rot': '-6deg' } as CSSProperties,
+    interieur: { background: '#c2410c', clipPath: 'polygon(50% 0,100% 100%,0 100%)', opacity: 0.45 } },
+  { style: { right: 12, top: 760, width: 16, height: 16, '--d': '10s', '--dl': '1.1s', '--dx': '-6px', '--rot': '8deg' } as CSSProperties,
+    interieur: { background: '#1e3a8a', borderRadius: '18%', transform: 'rotate(45deg)', opacity: 0.4 } },
+];
+
+/** Champ de motifs du Mali : frise bogolan en haut, losanges bambara / peulh
+    en fond, motifs flottants sur les bords. */
+function MotifsMali() {
+  return (
+    <div className="champ-motifs" aria-hidden="true">
+      <svg className="frise" viewBox="0 0 200 26" preserveAspectRatio="none">
+        <defs>
+          <pattern id="motif-bogolan-app" width="40" height="26" patternUnits="userSpaceOnUse">
+            <rect width="40" height="26" fill="#1e3a8a" />
+            <polygon points="10,4 18,4 14,16" fill="#f59e0b" />
+            <polygon points="30,4 38,4 34,16" fill="#f5f0e6" />
+            <circle cx="20" cy="8" r="1.8" fill="#f5f0e6" />
+            <polygon points="4,20 8,22 12,20 16,22 20,20 24,22 28,20 32,22 36,20" fill="none" stroke="#f5f0e6" strokeWidth="1.6" />
+            <polygon points="28,24 32,22 36,24" fill="#c2410c" />
+          </pattern>
+        </defs>
+        <rect width="200" height="26" fill="url(#motif-bogolan-app)" />
+      </svg>
+      <svg className="losanges">
+        <defs>
+          <pattern id="motif-losanges-app" width="46" height="46" patternUnits="userSpaceOnUse">
+            <rect width="46" height="46" fill="none" />
+            <polygon points="23,4 42,23 23,42 4,23" fill="none" stroke="#d9c8a9" strokeWidth="1.2" />
+            <polygon points="23,16 31,23 23,30 15,23" fill="none" stroke="#d9c8a9" strokeWidth="0.8" />
+            <circle cx="23" cy="23" r="2" fill="#c2410c" />
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="url(#motif-losanges-app)" />
+      </svg>
+      {MOTIFS_FLOTTANTS.map((motif, i) => (
+        <span key={i} className="motif" style={motif.style}>
+          <span className="motif-interieur" style={motif.interieur} />
+        </span>
+      ))}
+      {/* Créativité v2 — formes pâles lointaines qui dérivent lentement
+          (losange terracotta, anneau indigo, triangle ambre). */}
+      <span className="motif-lointain" style={{ left: 30, top: 180, '--d': '38s' } as CSSProperties}>
+        <svg width="46" height="46" viewBox="0 0 46 46"><polygon points="23,3 43,23 23,43 3,23" fill="none" stroke="#c2410c" strokeWidth="1.5" /></svg>
+      </span>
+      <span className="motif-lointain" style={{ right: 30, top: 300, '--d': '44s', '--dl': '2s' } as CSSProperties}>
+        <svg width="34" height="34" viewBox="0 0 34 34"><circle cx="17" cy="17" r="14" fill="none" stroke="#1e3a8a" strokeWidth="1.5" /></svg>
+      </span>
+      <span className="motif-lointain" style={{ left: 60, top: 640, '--d': '34s', '--dl': '1s' } as CSSProperties}>
+        <svg width="38" height="38" viewBox="0 0 38 38"><polygon points="19,4 34,32 4,32" fill="none" stroke="#d97706" strokeWidth="1.5" /></svg>
+      </span>
+    </div>
+  );
+}
+
+/** Silhouette de la Grande Mosquée de Djenné (3 tours) en pied de page. */
+function SilhouetteDjenne() {
+  return (
+    <div className="silhouette-djenne" aria-hidden="true">
+      <svg viewBox="0 0 358 44">
+        <path d="M20 44V20h6v-6h6v6h6v-6h6v6h6v24z" />
+        <path d="M150 44V16h8v-6h8v6h8v-6h8v6h8v-6h8v6h8v28z" />
+        <path d="M308 44V20h6v-6h6v6h6v-6h6v6h6v24z" />
+      </svg>
+    </div>
+  );
+}
+
+/** Onde au toucher : un anneau ambre part du point touché et les motifs
+    proches « poppent » (comme l'explosion du lancement 0.9.5). */
+function ondeAuToucher(cadre: HTMLDivElement, x: number, y: number) {
+  const champ = cadre.querySelector('.champ-motifs');
+  if (!champ) return;
+  const onde = document.createElement('span');
+  onde.className = 'onde-tap';
+  onde.style.left = `${x}px`;
+  onde.style.top = `${y}px`;
+  champ.appendChild(onde);
+  window.setTimeout(() => onde.remove(), 950);
+  champ.querySelectorAll('.motif').forEach((motif) => {
+    const el = motif as HTMLElement;
+    const cx = el.offsetLeft + el.offsetWidth / 2;
+    const cy = el.offsetTop + el.offsetHeight / 2;
+    if (Math.hypot(cx - x, cy - y) < 110) {
+      el.classList.add('pop');
+      window.setTimeout(() => el.classList.remove('pop'), 600);
+    }
+  });
+}
+
+/** Rôle d'une page de connexion — porte le thème adaptatif (créativité v2). */
+export type RoleConnexion = 'admin' | 'boutique' | 'livreur' | 'animateur';
+
+/** Ce que chaque compte permet — phrase affichée sur la carte choisie
+ *  (au toucher / au clavier) et sur l'écran du rôle (créativité v2). */
+export const DESCRIPTION_ROLE: Record<RoleConnexion, string> = {
+  admin: 'Pilote tout le réseau : boutiques, produits, finances et tournées.',
+  boutique: 'Gère sa boutique : stock, ventes, commandes et crédit client.',
+  livreur: 'Livre les commandes du réseau, tournée par tournée.',
+  animateur: 'Visite les boutiques et aide les boutiquiers sur le terrain.',
+};
+
+/** Cadre des écrans de connexion / inscription : la page, son champ de
+    motifs, et l'onde au toucher. Respecte prefers-reduced-motion.
+    `role` colore la page à la couleur du rôle (créativité v2) via
+    l'attribut data-role ; sans rôle, la page reste ambre par défaut. */
+export function CadreMotifsMali({ children, role }: { children: ReactNode; role?: RoleConnexion }) {
+  const cadreRef = useRef<HTMLDivElement>(null);
+  return (
+    <div
+      className="page connexion"
+      data-role={role}
+      ref={cadreRef}
+      onPointerDown={(e) => {
+        const cadre = cadreRef.current;
+        if (!cadre) return;
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const rect = cadre.getBoundingClientRect();
+        ondeAuToucher(cadre, e.clientX - rect.left, e.clientY - rect.top);
+      }}
+    >
+      <MotifsMali />
+      {children}
+    </div>
+  );
+}
+
 export function PiedConnexion({ magasin }: { magasin: Magasin }) {
   // v0.9.4 (maquette 12) : la bascule hors-ligne est un lien discret en bas
   // d'écran, pas une grosse carte avec case à cocher.
   const horsLigne = magasin.etat.horsLigneForce;
   return (
     <>
+      {/* 0.9.6 : silhouette de la Grande Mosquée de Djenné en pied de page.
+          Créativité v2 : halo de soleil ambré au-dessus de la silhouette. */}
+      <div className="pied-soleil">
+        <div className="soleil" aria-hidden="true" />
+        <SilhouetteDjenne />
+      </div>
       <p className="etiquette">
         L’application fonctionne sans réseau pour consulter le catalogue,
         préparer une commande et tenir le cahier de crédit. Les actions faites
@@ -303,7 +512,7 @@ export function PiedConnexion({ magasin }: { magasin: Magasin }) {
         {horsLigne ? 'Revenir en ligne (démonstration)' : 'Simuler le mode hors ligne'}
       </button>
       <p className="etiquette centre">
-        Version 0.9.5 — connexion et inscription · Français simple · Prix en FCFA, toujours datés ·
+        Version 0.9.6 — connexion et inscription · Français simple · Prix en FCFA, toujours datés ·
         Aucune carte bancaire · Loi malienne n° 2013-015 (APDP)
       </p>
     </>
@@ -419,7 +628,7 @@ function CodePersonnelCases({
             ref={(el) => {
               refs.current[i] = el;
             }}
-            className="code-case"
+            className={c ? 'code-case rempli' : 'code-case'}
             type="password"
             inputMode="numeric"
             maxLength={1}
@@ -474,7 +683,7 @@ export function EcranEntree({
   onRevoirPresentation?: () => void;
 }) {
   return (
-    <div className="page connexion">
+    <CadreMotifsMali>
       <HeroConnexion />
       <div className="bandeau-exemple">
         Démonstration — données EXEMPLE. Aucune donnée réelle. Choisissez votre espace pour vous connecter.
@@ -485,7 +694,7 @@ export function EcranEntree({
       <div className="roles-liste">
         <button
           type="button"
-          className="role-carte role-carte-principale"
+          className="role-carte role-carte-principale role-admin"
           aria-label="Admin — Espace Admin"
           onClick={() => onChoisir('admin')}
         >
@@ -497,10 +706,12 @@ export function EcranEntree({
             <span className="role-desc">Espace Admin — pour l’équipe Koroboro Boutiki</span>
           </span>
           <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
+          <AccentRole role="admin" />
+          <span className="role-detail">{DESCRIPTION_ROLE.admin}</span>
         </button>
         <button
           type="button"
-          className="role-carte role-carte-principale"
+          className="role-carte role-carte-principale role-boutique"
           aria-label="Ma boutique"
           onClick={() => onChoisir('boutique')}
         >
@@ -512,10 +723,12 @@ export function EcranEntree({
             <span className="role-desc">Ma boutique — pour les gérants de boutique</span>
           </span>
           <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
+          <AccentRole role="boutique" />
+          <span className="role-detail">{DESCRIPTION_ROLE.boutique}</span>
         </button>
       </div>
       <div className="roles-grille">
-        <button type="button" className="role-carte" aria-label="Livreur" onClick={() => onChoisir('livreur')}>
+        <button type="button" className="role-carte role-livreur" aria-label="Livreur" onClick={() => onChoisir('livreur')}>
           <span className="role-icone" aria-hidden="true">
             <IconeRole role="livreur" />
           </span>
@@ -524,8 +737,9 @@ export function EcranEntree({
             <span className="role-desc">Tournées et livraisons</span>
           </span>
           <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
+          <span className="role-detail">{DESCRIPTION_ROLE.livreur}</span>
         </button>
-        <button type="button" className="role-carte" aria-label="Animateur" onClick={() => onChoisir('animateur')}>
+        <button type="button" className="role-carte role-animateur" aria-label="Animateur" onClick={() => onChoisir('animateur')}>
           <span className="role-icone" aria-hidden="true">
             <IconeRole role="animateur" />
           </span>
@@ -534,6 +748,7 @@ export function EcranEntree({
             <span className="role-desc">Visites de quartier</span>
           </span>
           <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
+          <span className="role-detail">{DESCRIPTION_ROLE.animateur}</span>
         </button>
       </div>
       <button type="button" className="btn-lien espacement-haut" onClick={() => onChoisir('inscription')}>
@@ -545,7 +760,7 @@ export function EcranEntree({
         </button>
       )}
       <PiedConnexion magasin={magasin} />
-    </div>
+    </CadreMotifsMali>
   );
 }
 
@@ -607,7 +822,7 @@ export function EcranConnexionAdmin({
   }
 
   return (
-    <div className="page connexion">
+    <CadreMotifsMali role="admin">
       <HeroConnexion />
       <div className="bandeau-exemple">
         Démonstration — données EXEMPLE. Aucune donnée réelle.
@@ -617,6 +832,7 @@ export function EcranConnexionAdmin({
       {etape === 'email' && (
         <div className="connexion-carte">
           <h1>Espace Admin</h1>
+          <p className="etiquette role-description">{DESCRIPTION_ROLE.admin}</p>
           <p className="etiquette">Koroboro Boutiki — Administration · Connexion par e-mail professionnel uniquement.</p>
           <ChampSaisie
             id="email-admin"
@@ -646,7 +862,7 @@ export function EcranConnexionAdmin({
         </div>
       )}
       {etape === 'code' && (
-        <div className="connexion-carte">
+        <div className="connexion-carte connexion-carte-code">
           <CodePersonnelCases
             description={`E-mail ${normaliserEmail(email)}`}
             onVerifier={verifierCode}
@@ -668,7 +884,7 @@ export function EcranConnexionAdmin({
         />
       )}
       <PiedConnexion magasin={magasin} />
-    </div>
+    </CadreMotifsMali>
   );
 }
 
@@ -787,7 +1003,7 @@ export function EcranConnexionBoutique({
   }
 
   return (
-    <div className="page connexion">
+    <CadreMotifsMali role="boutique">
       <HeroConnexion />
       <div className="bandeau-exemple">
         Démonstration — données EXEMPLE. Aucune donnée réelle.
@@ -797,6 +1013,7 @@ export function EcranConnexionBoutique({
       {etape === 'identifiant' && (
         <div className="connexion-carte">
           <h1>Ma boutique</h1>
+          <p className="etiquette role-description">{DESCRIPTION_ROLE.boutique}</p>
           <p className="etiquette">
             Koroboro Boutiki — Espace boutique · Commandez pour votre boutique, sans vous déplacer.
             Connectez-vous avec votre numéro de téléphone ou votre e-mail personnel.
@@ -860,7 +1077,7 @@ export function EcranConnexionBoutique({
         </div>
       )}
       {etape === 'code' && (
-        <div className="connexion-carte">
+        <div className="connexion-carte connexion-carte-code">
           <CodePersonnelCases
             description={
               methode === 'email'
@@ -935,7 +1152,7 @@ export function EcranConnexionBoutique({
       </div>
       )}
       <PiedConnexion magasin={magasin} />
-    </div>
+    </CadreMotifsMali>
   );
 }
 
@@ -1005,7 +1222,7 @@ export function EcranConnexionTerrain({
   }
 
   return (
-    <div className="page connexion">
+    <CadreMotifsMali role={role}>
       <HeroConnexion />
       <div className="bandeau-exemple">
         Démonstration — données EXEMPLE. Aucune donnée réelle.
@@ -1015,6 +1232,7 @@ export function EcranConnexionTerrain({
       {etape === 'telephone' && (
         <div className="connexion-carte">
           <h1>{titre}</h1>
+          <p className="etiquette role-description">{DESCRIPTION_ROLE[role]}</p>
           <p className="etiquette">Koroboro Boutiki — {titre} · Connexion par numéro de téléphone.</p>
           <ChampSaisie
             id="telephone-terrain"
@@ -1046,7 +1264,7 @@ export function EcranConnexionTerrain({
         </div>
       )}
       {etape === 'code' && (
-        <div className="connexion-carte">
+        <div className="connexion-carte connexion-carte-code">
           <CodePersonnelCases
             description={`Numéro +223 ${normaliserTelephone(telephone).replace(/(\d{2})(?=\d)/g, '$1 ')}`}
             onVerifier={verifierCode}
@@ -1066,7 +1284,7 @@ export function EcranConnexionTerrain({
         />
       )}
       <PiedConnexion magasin={magasin} />
-    </div>
+    </CadreMotifsMali>
   );
 }
 
