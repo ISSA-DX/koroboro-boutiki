@@ -146,7 +146,9 @@ function navBasse() {
   return screen.getByRole('navigation', { name: 'Navigation principale' });
 }
 
-function puceSection(label: string) {
+/** Ligne du tiroir hamburger (0.9.5) : ouvre le tiroir puis désigne la ligne. */
+function itemTiroir(label: string) {
+  fireEvent.click(screen.getByRole('button', { name: 'Ouvrir le menu' }));
   return screen.getByRole('button', { name: `Section ${label}` });
 }
 
@@ -278,7 +280,7 @@ describe('icônes 0.9.4 : paiements', () => {
   test('moyens de paiement (via l’app) : aucun glyphe-icône', () => {
     connecterRole('boutiquier');
     render(<App />);
-    fireEvent.click(puceSection('Moyens de paiement'));
+    fireEvent.click(itemTiroir('Moyens de paiement'));
     expect(screen.getByText('Mes moyens de paiement')).toBeTruthy();
     assertSansGlyphesIcones(document);
   });

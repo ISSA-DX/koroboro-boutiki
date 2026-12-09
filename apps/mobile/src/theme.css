@@ -1280,26 +1280,93 @@ html.gros-caracteres .btn, .gros-caracteres .btn { font-size: 19px; }
 .compte-test { padding: 10px 0; border-bottom: 1px solid #f0ede6; }
 .compte-test:last-child { border-bottom: none; }
 .compte-test-identifiant { font-weight: 800; overflow-wrap: anywhere; }
-/* --- Démarrage : splash + présentation (v0.9.3, D46) ----------------------- */
+/* --- Démarrage : splash animé + présentation (v0.9.5) ---------------------- */
+/* Vagues + formes flottantes (prototype approuvé 2026-12-09) : animations
+   transform / opacity uniquement (~12 formes, pas de canvas ni de vidéo),
+   pour les téléphones d'entrée de gamme des boutiquiers. */
 .demarrage {
-  min-height: 100dvh; display: flex; flex-direction: column; align-items: center;
-  justify-content: center; text-align: center; padding: calc(32px + env(safe-area-inset-top, 0px)) 24px 32px;
+  position: relative; min-height: 100dvh; overflow: hidden;
   background: linear-gradient(160deg, #14532d 0%, #166534 55%, #15803d 100%); color: #fff;
+  transition: opacity 0.6s ease, visibility 0s linear 0.6s;
 }
+.demarrage.sortie { opacity: 0; visibility: hidden; pointer-events: none; }
+/* Vagues : 3 couches SVG en bas d'écran, défilement horizontal en boucle. */
+.demarrage-vague { position: absolute; left: 0; width: 200%; height: 150px; will-change: transform; }
+.demarrage-vague svg { display: block; width: 100%; height: 100%; }
+.demarrage-vague-1 { bottom: -10px; opacity: 0.55; animation: defile-vague-demarrage 16s linear infinite; }
+.demarrage-vague-2 { bottom: 26px; opacity: 0.4; animation: defile-vague-demarrage 11s linear infinite reverse; }
+.demarrage-vague-3 { bottom: 62px; opacity: 0.28; animation: defile-vague-demarrage 8s linear infinite; }
+@keyframes defile-vague-demarrage { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-50%, 0, 0); } }
+/* Formes flottantes : l'animation est sur le conteneur, l'effet au toucher
+   (quand l'interaction sera branchée) est sur l'élément intérieur. */
+.demarrage-forme { position: absolute; will-change: transform; animation: flotte-demarrage var(--d, 9s) ease-in-out var(--dl, 0s) infinite alternate; }
+.demarrage-forme-interieur { display: block; width: 100%; height: 100%; transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.demarrage-forme.pop .demarrage-forme-interieur { transform: scale(1.35) translateY(-10px); }
+@keyframes flotte-demarrage {
+  from { transform: translate3d(0, 0, 0) rotate(0deg); }
+  50% { transform: translate3d(var(--dx, 8px), -18px, 0) rotate(var(--rot, 8deg)); }
+  to { transform: translate3d(calc(var(--dx, 8px) * -1), 8px, 0) rotate(calc(var(--rot, 8deg) * -1)); }
+}
+.demarrage-cercle { border-radius: 50%; }
+.demarrage-carre { border-radius: 22%; }
+.demarrage-triangle { clip-path: polygon(50% 0, 100% 100%, 0 100%); border-radius: 0; }
+.demarrage-losange { border-radius: 18%; transform: rotate(45deg); }
+.demarrage-anneau { border-radius: 50%; background: transparent !important; border: 3px solid rgba(255, 255, 255, 0.75); }
+/* Ondulation au toucher : code du prototype, NON utilisé — l'interaction
+   choisie par Issa (2026-12-10) est l'explosion de formes, ci-dessous. */
+.demarrage-onde-tap {
+  position: absolute; width: 12px; height: 12px; border-radius: 50%;
+  border: 3px solid rgba(245, 158, 11, 0.9); pointer-events: none; z-index: 3;
+  transform: translate(-50%, -50%) scale(1); opacity: 1;
+  animation: onde-demarrage 0.9s ease-out forwards;
+}
+@keyframes onde-demarrage { to { transform: translate(-50%, -50%) scale(14); opacity: 0; } }
+/* Explosion de formes au tap (choix d'Issa 2026-12-10) : 10 éclats qui
+   s'éloignent du point touché (vars --ex / --ey / --er) en 0,65 s puis
+   s'effacent ; retirés du DOM ensuite (voir interaction-lancement.tsx).
+   Transform / opacity uniquement, comme le reste du lancement. */
+.demarrage-explosion { position: absolute; z-index: 3; pointer-events: none; }
+.demarrage-explosion-forme {
+  position: absolute; left: 0; top: 0; display: block; will-change: transform, opacity;
+  transform: translate(-50%, -50%) scale(1) rotate(0deg); opacity: 1;
+  animation: explosion-demarrage 0.65s cubic-bezier(0.17, 0.67, 0.35, 1) forwards;
+}
+@keyframes explosion-demarrage {
+  to { transform: translate(calc(-50% + var(--ex, 60px)), calc(-50% + var(--ey, 60px))) scale(0.35) rotate(var(--er, 90deg)); opacity: 0; }
+}
+/* Bouton « Passer » (44 px, en haut à droite, au-dessus des vagues). */
+.demarrage-passer {
+  position: absolute; top: calc(14px + env(safe-area-inset-top, 0px)); right: 16px; z-index: 5;
+  min-height: 44px; padding: 0 16px; border: none; border-radius: 22px; cursor: pointer;
+  background: rgba(255, 255, 255, 0.16); color: #fff; font-size: 14px; font-weight: 700;
+}
+/* Contenu central : logo, nom, slogan, chargement. */
+.demarrage-contenu {
+  position: relative; z-index: 2; min-height: 100dvh; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; text-align: center;
+  padding: calc(32px + env(safe-area-inset-top, 0px)) 24px 32px;
+  animation: apparition-demarrage 0.8s ease-out both;
+}
+@keyframes apparition-demarrage { from { opacity: 0; transform: translateY(16px) scale(0.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
 .demarrage-logo {
   width: 220px; max-width: 80%; margin-bottom: 20px; padding: 12px 16px;
   background: #fff; border-radius: 20px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+  animation: balancement-demarrage 4.5s ease-in-out infinite alternate;
 }
 .demarrage-logo img { display: block; width: 100%; border-radius: 8px; }
+@keyframes balancement-demarrage { from { transform: translateY(0); } to { transform: translateY(-7px); } }
 .demarrage-nom { margin: 0 0 8px; font-size: 30px; font-weight: 800; }
 .demarrage-slogan { margin: 0 0 32px; font-size: 16px; line-height: 1.5; color: #dcfce7; max-width: 320px; }
-.demarrage-chargement { display: flex; align-items: center; gap: 10px; font-size: 14px; color: #dcfce7; }
-.demarrage-spinner {
-  width: 20px; height: 20px; border-radius: 50%;
-  border: 3px solid rgba(255, 255, 255, 0.35); border-top-color: #fff;
-  animation: rotation-demarrage 0.9s linear infinite;
+.demarrage-chargement { display: flex; flex-direction: column; align-items: center; gap: 10px; font-size: 14px; color: #dcfce7; }
+.demarrage-barre { width: 180px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.25); overflow: hidden; }
+.demarrage-barre span { display: block; height: 100%; width: 0; border-radius: 3px; background: #f59e0b; animation: remplissage-demarrage 3.2s linear 0.3s forwards; }
+@keyframes remplissage-demarrage { to { width: 100%; } }
+/* Mouvement réduit : toutes les animations du lancement sont coupées ;
+   la barre apparaît pleine (le minuteur de 3,5 s reste, « Passer » aussi). */
+@media (prefers-reduced-motion: reduce) {
+  .demarrage-vague, .demarrage-forme, .demarrage-logo, .demarrage-barre span, .demarrage-contenu, .demarrage-explosion-forme { animation: none !important; }
+  .demarrage-barre span { width: 100%; }
 }
-@keyframes rotation-demarrage { to { transform: rotate(360deg); } }
 .page.presentation { display: flex; flex-direction: column; min-height: 100dvh; padding-top: calc(16px + env(safe-area-inset-top, 0px)); }
 .presentation-passer { align-self: flex-end; width: auto; margin-left: auto; }
 .presentation-contenu { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px 8px; }
@@ -1347,41 +1414,114 @@ html.gros-caracteres .btn, .gros-caracteres .btn { font-size: 19px; }
    la classe n'existait pas — le boutiquier voyait toujours du vert. */
 .pastille-bleu { background: #dbeafe; color: #1d4ed8; }
 
-/* Menu haut : puces défilantes sous la ligne logo, dans l'en-tête sticky.
-   Actif ambre (maquette 01). */
-.menu-haut {
-  display: flex; gap: 8px; overflow-x: auto;
-  padding: 10px 0 10px;
-  scrollbar-width: none;
+/* --- 0.9.5 : menu hamburger + tiroir latéral (maquettes approuvées) ------
+   Remplace la barre de puces 0.9.4 (règles `.menu-haut` / `.chip-menu`
+   supprimées). En-tête courte : hamburger + logo + pastille de rôle.
+   Le tiroir glisse depuis la gauche par-dessus l'écran grisé (voile) ;
+   il passe au-dessus de l'en-tête sticky (z 20) et de la barre basse
+   (z 10), sous la feuille de confirmation (z 80). */
+
+/* En-tête : une seule ligne, hamburger 44 px à gauche, pastille de rôle
+   à droite (maquette 00). */
+.entete-ligne {
+  display: flex; align-items: center; gap: 8px;
+  padding-bottom: 10px;
 }
-.menu-haut::-webkit-scrollbar { display: none; }
-.chip-menu {
-  flex: 0 0 auto;
-  min-height: 44px;
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 8px 14px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.4);
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff; font-size: 14px; font-weight: 700;
+.entete-ligne img { width: 32px; height: 32px; border-radius: 8px; }
+.entete-ligne strong { font-size: 18px; font-weight: 800; letter-spacing: 0.01em; }
+.entete-ligne .role {
+  margin-left: auto; font-size: 11px; font-weight: 800; letter-spacing: 0.08em;
+  text-transform: uppercase; color: #fbbf24;
+  border: 1px solid rgba(251, 191, 36, 0.55); border-radius: 999px; padding: 4px 8px;
   white-space: nowrap;
 }
-.chip-menu .pastille-compte {
-  background: #fff; color: var(--vert-profond); border-radius: 999px;
-  font-size: 12px; font-weight: 800; padding: 1px 7px; line-height: 1.4;
+.btn-hamburger {
+  width: 44px; height: 44px; min-height: 44px; border: none;
+  background: transparent; color: #fff;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 12px; flex-shrink: 0; margin-left: -10px;
 }
-.chip-menu.actif {
-  background: var(--ambre); border-color: var(--ambre); color: #1c1917;
+.btn-hamburger svg { width: 26px; height: 26px; }
+.btn-hamburger:active { background: rgba(255, 255, 255, 0.12); }
+.btn-hamburger:focus-visible { outline: 3px solid var(--ambre); outline-offset: 2px; }
+
+/* Voile grisé derrière le tiroir : un tap ferme le menu. */
+.voile {
+  position: fixed; inset: 0; z-index: 70;
+  background: rgba(28, 25, 23, 0.55);
+  animation: voile-fondu 0.2s ease-out;
 }
-.chip-menu.actif .pastille-compte { background: #1c1917; color: #fbbf24; }
-.chip-menu:active { transform: scale(0.97); }
+@keyframes voile-fondu { from { opacity: 0; } to { opacity: 1; } }
+
+/* Tiroir : 300 px, toute la hauteur, liste verticale des axes. */
+.tiroir-menu {
+  position: fixed; top: 0; left: 0; bottom: 0; width: 300px; max-width: 82vw; z-index: 75;
+  background: #fff; display: flex; flex-direction: column;
+  box-shadow: 8px 0 32px rgba(0, 0, 0, 0.30);
+  animation: tiroir-glisse 0.22s ease-out;
+}
+@keyframes tiroir-glisse { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+.tiroir-entete {
+  background: var(--vert-profond); color: #fff;
+  padding: 16px; display: flex; gap: 12px; align-items: flex-start;
+  position: relative; flex-shrink: 0;
+}
+.tiroir-entete img { width: 40px; height: 40px; border-radius: 10px; flex-shrink: 0; }
+.tiroir-identite { flex: 1; min-width: 0; padding-right: 36px; }
+.tiroir-identite strong { display: block; font-size: 17px; line-height: 1.25; }
+.tiroir-identite span { display: block; font-size: 13px; color: #bbf7d0; margin-top: 2px; }
+.btn-fermer {
+  position: absolute; top: 10px; right: 10px;
+  width: 44px; height: 44px; border: none; background: transparent; color: #fff;
+  display: flex; align-items: center; justify-content: center; border-radius: 12px;
+}
+.btn-fermer svg { width: 24px; height: 24px; }
+.btn-fermer:active { background: rgba(255, 255, 255, 0.12); }
+.btn-fermer:focus-visible { outline: 3px solid var(--ambre); outline-offset: 2px; }
+.tiroir-liste { flex: 1; overflow-y: auto; padding: 8px 0; }
+.tiroir-item {
+  display: flex; align-items: center; gap: 12px;
+  width: 100%; min-height: 52px; padding: 8px 16px;
+  background: none; border: none; cursor: pointer;
+  font: inherit; text-align: left;
+  color: var(--texte);
+  font-size: 16px; font-weight: 700;
+  box-shadow: inset 4px 0 0 transparent;
+}
+.tiroir-item .tiroir-icone {
+  width: 40px; height: 40px; border-radius: 12px; flex-shrink: 0;
+  background: var(--vert-clair); color: var(--vert-profond);
+  display: flex; align-items: center; justify-content: center;
+}
+.tiroir-item .tiroir-icone svg { width: 24px; height: 24px; }
+.tiroir-item .tiroir-libelle { flex: 1; min-width: 0; }
+.tiroir-item .pastille-compte {
+  background: var(--ambre); color: #1c1917; border-radius: 999px;
+  font-size: 12px; font-weight: 800; padding: 2px 8px;
+}
+.tiroir-item.actif {
+  background: var(--ambre-clair); color: #92400e;
+  box-shadow: inset 4px 0 0 var(--ambre);
+}
+.tiroir-item.actif .tiroir-icone { background: var(--ambre); color: #1c1917; }
+.tiroir-item:active { transform: scale(0.99); }
+.tiroir-item:focus-visible { outline: 3px solid var(--ambre); outline-offset: -3px; }
+.tiroir-pied {
+  border-top: 1px solid var(--bordure); padding: 12px 16px;
+  font-size: 12px; color: var(--texte-secondaire); line-height: 1.5; flex-shrink: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .voile, .tiroir-menu { animation: none; }
+}
 
 /* Page intégrée : page sans marge/padding, pour la confirmation imbriquée
    (le contenu ne doit pas flotter dans ~120 px de vide). */
 .page-integree { padding: 0; margin: 0; max-width: none; }
 
-/* Ancres du menu haut : le défilement s'arrête sous l'en-tête + le menu. */
-[id^="ancre-"] { scroll-margin-top: 130px; }
+/* Ancres du tiroir : le défilement s'arrête sous l'en-tête courte
+   (64 px + safe-area, 0.9.5 — l'en-tête ne porte plus la barre de
+   puces). */
+[id^="ancre-"] { scroll-margin-top: calc(76px + env(safe-area-inset-top, 0px)); }
 
 /* Bulles de message (FileMessages) : fond neutre, teinte par auteur. */
 .bulle-message {

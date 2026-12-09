@@ -4216,15 +4216,23 @@ describe('v0.9.3 : connexion v3, démarrage et inscription (D46)', () => {
     expect(screen.getByText(/Votre demande d’inscription a été refusée : Documents incomplets/)).toBeTruthy();
   });
 
-  test('première ouverture : splash puis présentation en 3 écrans, puis connexion', () => {
+  test('première ouverture : splash animé puis présentation en 3 écrans, puis connexion', () => {
     vi.useFakeTimers();
     try {
       localStorage.removeItem('koroboro-boutiki-presentation-vue-v1');
       render(<App />);
       expect(screen.getByTestId('ecran-demarrage')).toBeTruthy();
       expect(screen.queryByText('Connexion')).toBeNull();
+      // 3,5 s : le splash passe en fondu de sortie mais reste affiché.
       act(() => {
-        vi.advanceTimersByTime(1600);
+        vi.advanceTimersByTime(3500);
+      });
+      expect(screen.getByTestId('ecran-demarrage')).toBeTruthy();
+      expect(screen.getByTestId('ecran-demarrage').className).toContain('sortie');
+      expect(screen.queryByTestId('presentation')).toBeNull();
+      // 0,6 s de fondu : la présentation apparaît.
+      act(() => {
+        vi.advanceTimersByTime(600);
       });
       expect(screen.getByTestId('presentation')).toBeTruthy();
       expect(screen.getByText('Une seule source pour approvisionner les boutiques')).toBeTruthy();

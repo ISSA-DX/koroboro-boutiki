@@ -38,7 +38,9 @@ import { TitreEtape } from '../components/parcours';
 
 type Magasin = ReturnType<typeof useMagasin>;
 
-const QUARTIER = 'Kalaban Coura';
+// 0.9.5 : le quartier de l'animateur sert aussi à l'identité du tiroir
+// hamburger (App.tsx) — un seul endroit où le définir.
+export const QUARTIER = 'Kalaban Coura';
 
 const MOTIFS_VISITE = [
   'Diagnostic des manques',
