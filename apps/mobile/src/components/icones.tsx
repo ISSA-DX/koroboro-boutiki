@@ -30,7 +30,22 @@ export type NomIcone =
   | 'camion'
   | 'caisse'
   | 'tableau'
-  | 'stock';
+  | 'stock'
+  | 'hamburger'
+  | 'pourcent'
+  | 'cloche'
+  | 'carte'
+  | 'utilisateur'
+  | 'oeil'
+  | 'telephone'
+  | 'historique'
+  | 'file'
+  | 'quartier'
+  | 'visites'
+  | 'etiquette'
+  | 'boutique'
+  | 'menu-points'
+  | 'route';
 
 export function Icone({ nom, taille = 24 }: { nom: NomIcone; taille?: number }) {
   const commun = {
@@ -203,6 +218,129 @@ export function Icone({ nom, taille = 24 }: { nom: NomIcone; taille?: number }) 
       return (
         <svg {...commun}>
           <path d="M4 20V10M10 20V4M16 20v-8M22 20H2" />
+        </svg>
+      );
+    /* --- 0.9.5 : icônes du tiroir hamburger (maquettes approuvées) ---------
+       Chemins repris des définitions SVG des maquettes (même langage :
+       trait simple, viewBox 24×24). Le hamburger garde son trait 2,4
+       comme dans la maquette ; `menu-points` est plein comme `losange`. */
+    case 'hamburger':
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          width={taille}
+          height={taille}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2.4}
+          strokeLinecap="round"
+          aria-hidden="true"
+          focusable={false}
+        >
+          <path d="M4 6.5h16M4 12h16M4 17.5h16" />
+        </svg>
+      );
+    case 'pourcent':
+      return (
+        <svg {...commun}>
+          <path d="M19 5L5 19" />
+          <circle cx="7.5" cy="7.5" r="2.5" />
+          <circle cx="16.5" cy="16.5" r="2.5" />
+        </svg>
+      );
+    case 'cloche':
+      return (
+        <svg {...commun}>
+          <path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9" />
+          <path d="M10 20a2.2 2.2 0 0 0 4 0" />
+        </svg>
+      );
+    case 'carte':
+      return (
+        <svg {...commun}>
+          <rect x="2" y="6" width="20" height="13" rx="2" />
+          <path d="M6 12h4" />
+        </svg>
+      );
+    case 'utilisateur':
+      return (
+        <svg {...commun}>
+          <circle cx="12" cy="8" r="4" />
+          <path d="M4 21c1.5-3.5 4.5-5 8-5s6.5 1.5 8 5" />
+        </svg>
+      );
+    case 'oeil':
+      return (
+        <svg {...commun}>
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+      );
+    case 'telephone':
+      return (
+        <svg {...commun}>
+          <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.13.96.36 1.9.7 2.8a2 2 0 0 1-.45 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.45c.9.34 1.84.57 2.8.7A2 2 0 0 1 22 16.9z" />
+        </svg>
+      );
+    case 'historique':
+      return (
+        <svg {...commun}>
+          <path d="M3 12a9 9 0 1 0 3-6.7" />
+          <path d="M3 4v5h5" />
+          <path d="M12 7v5l3.5 2" />
+        </svg>
+      );
+    case 'file':
+      return (
+        <svg {...commun}>
+          <path d="M21 12a9 9 0 1 1-2.6-6.4" />
+          <path d="M21 3v6h-6" />
+        </svg>
+      );
+    case 'quartier':
+      return (
+        <svg {...commun}>
+          <path d="M12 21s-7-5.5-7-11a7 7 0 0 1 14 0c0 5.5-7 11-7 11z" />
+          <circle cx="12" cy="10" r="2.5" />
+        </svg>
+      );
+    case 'visites':
+      return (
+        <svg {...commun}>
+          <rect x="5" y="4" width="14" height="17" rx="2" />
+          <path d="M9 4a3 3 0 0 1 6 0" />
+          <path d="M9 13l2 2 4-4" />
+        </svg>
+      );
+    case 'etiquette':
+      return (
+        <svg {...commun}>
+          <path d="M20.6 13.4L11 3.8A2 2 0 0 0 9.6 3.2H4a1 1 0 0 0-1 1v5.6c0 .5.2 1 .6 1.4l9.6 9.6a2 2 0 0 0 2.8 0l4.6-4.6a2 2 0 0 0 0-2.8z" />
+          <circle cx="7.5" cy="7.5" r="1.2" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case 'boutique':
+      return (
+        <svg {...commun}>
+          <path d="M4 10v11h16V10" />
+          <path d="M3 6l1.5-3h15L21 6a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0z" />
+          <path d="M9 21v-6h6v6" />
+        </svg>
+      );
+    case 'menu-points':
+      return (
+        <svg viewBox="0 0 24 24" width={taille} height={taille} fill="currentColor" aria-hidden="true" focusable={false}>
+          <circle cx="12" cy="5" r="1.8" />
+          <circle cx="12" cy="12" r="1.8" />
+          <circle cx="12" cy="19" r="1.8" />
+        </svg>
+      );
+    case 'route':
+      return (
+        <svg {...commun}>
+          <circle cx="6" cy="19" r="2.5" />
+          <circle cx="18" cy="5" r="2.5" />
+          <path d="M8.5 19H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.5" />
         </svg>
       );
   }
