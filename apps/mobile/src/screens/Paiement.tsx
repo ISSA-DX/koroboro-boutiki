@@ -19,6 +19,7 @@ import { fcfa, formaterDate } from '../lib/format';
 import { ErreurApi, appelApi, type SessionMobile } from '../lib/api';
 import type { MoyenPaiement } from '../data/seed';
 import type { useMagasin } from '../lib/store';
+import { Icone } from '../components/icones';
 
 type Magasin = ReturnType<typeof useMagasin>;
 
@@ -65,8 +66,13 @@ export function ChoixPaiement(props: {
   montant: number;
   moyenInitial?: MoyenPaiementMobile;
   onTermine?: (paiement: PaiementInitie | null) => void;
+  // 0.9.4 : rendu imbriqué dans la confirmation (B09) — la classe
+  // .page-integree (noyau) supprime les 120 px de vide de la .page.
+  integre?: boolean;
+  // 0.9.4 (maquette 09) : sortie vers la commande, après confirmation.
+  onVoirCommande?: () => void;
 }) {
-  const { magasin, commandeId, montant, moyenInitial, onTermine } = props;
+  const { magasin, commandeId, montant, moyenInitial, onTermine, integre, onVoirCommande } = props;
   const [moyen, setMoyen] = useState<MoyenPaiementMobile>(moyenInitial ?? 'ORANGE_MONEY');
   const [resultat, setResultat] = useState<PaiementInitie | null>(null);
   const [message, setMessage] = useState('');
@@ -168,7 +174,7 @@ export function ChoixPaiement(props: {
   }
 
   return (
-    <div className="page">
+    <div className={integre ? 'page-integree' : 'page'}>
       <h1>Choix du paiement</h1>
       <p className="etiquette">
         Commande {commandeId} · Total à payer : <strong>{fcfa(montant)}</strong>
@@ -180,38 +186,50 @@ export function ChoixPaiement(props: {
         l’intégration Orange Money / Moov Money / Wave / carte bancaire n’est pas branchée.
       </div>
 
-      {/* 5 grandes cartes radio (design v2) : on voit les 5 choix d'un coup,
-          on touche celui qu'on veut. Orange Money d'abord (défaut). */}
+      {/* 0.9.4 (maquette 09) : 5 grandes cartes cliquables — TOUTE la carte
+          est le bouton (plus de petit rond à cocher seul). La sélection se
+          voit : fond vert clair + bordure verte + pastille « Sélectionnée ». */}
       {MOYENS.map((m) => {
         const enregistre = (magasin.etat.moyensEnregistres[magasin.etat.boutiqueId] ?? []).find(
           (x) => x.actif && MOYEN_SERVEUR_VERS_MOBILE[m.id] === x.type,
         );
+        const estDefaut =
+          MOYEN_SERVEUR_VERS_MOBILE[m.id] ===
+          (magasin.boutiques.find((b) => b.id === magasin.etat.boutiqueId)?.moyenPaiementDefaut.type ?? 'especes');
+        const selectionne = moyen === m.id;
         return (
-          <div className="carte" key={m.id} style={moyen === m.id ? { borderColor: '#14532d', boxShadow: '0 0 0 3px rgba(20, 83, 45, 0.2)' } : undefined}>
-            <label style={{ display: 'flex', gap: 12, alignItems: 'flex-start', cursor: 'pointer' }}>
-              <input
-                type="radio"
-                name="moyen-paiement"
-                checked={moyen === m.id}
-                onChange={() => setMoyen(m.id)}
-                style={{ minHeight: 24, width: 24, marginTop: 4 }}
-              />
-              <span style={{ flex: 1 }}>
-                <strong>{m.label}</strong>
-                {moyen === m.id && (
-                  <span style={{ color: '#14532d', fontWeight: 700 }}> · ✓ Choisi</span>
-                )}
-                <span className="etiquette" style={{ display: 'block' }}>
-                  {m.detail}
-                </span>
-                {enregistre && (
-                  <span className="etiquette" style={{ display: 'block', color: '#14532d', fontWeight: 700 }}>
-                    Compte enregistré : {enregistre.labelMasque}
-                  </span>
-                )}
+          <button
+            type="button"
+            className="carte"
+            key={m.id}
+            aria-pressed={selectionne}
+            onClick={() => setMoyen(m.id)}
+            style={
+              selectionne
+                ? { background: 'var(--vert-clair)', borderColor: '#14532d', boxShadow: '0 0 0 3px rgba(20, 83, 45, 0.2)', textAlign: 'left', display: 'block', width: '100%' }
+                : { textAlign: 'left', display: 'block', width: '100%' }
+            }
+          >
+            <span className="ligne">
+              <strong style={{ fontSize: 17 }}>{m.label}</strong>
+              {selectionne && (
+                <span className="pastille pastille-ok" style={{ marginLeft: 'auto' }}><Icone nom="coche" taille={14} /> Sélectionnée</span>
+              )}
+            </span>
+            <span className="etiquette" style={{ display: 'block', marginTop: 4 }}>
+              {m.detail}
+            </span>
+            {enregistre && (
+              <span className="etiquette" style={{ display: 'block', color: '#14532d', fontWeight: 700 }}>
+                Compte enregistré : {enregistre.labelMasque}
               </span>
-            </label>
-          </div>
+            )}
+            {estDefaut && (
+              <span className="etiquette" style={{ display: 'block', marginTop: 2 }}>
+                Par défaut
+              </span>
+            )}
+          </button>
         );
       })}
 
@@ -220,8 +238,20 @@ export function ChoixPaiement(props: {
           <h3 style={{ marginTop: 0 }}>{resultat.libelle}</h3>
           <p>{resultat.message}</p>
           {resultat.reference && <p className="etiquette">Référence : {resultat.reference}</p>}
+          {/* 0.9.4 (audit B §13.1) : « payé » et « simulation » sont séparés
+              dans le total affiché — jamais mélangés. */}
+          <p style={{ fontWeight: 700 }}>
+            {resultat.simulation
+              ? `Montant simulé : ${fcfa(montant)} — aucun argent n’a bougé.`
+              : `Montant payé : ${fcfa(montant)}.`}
+          </p>
           {resultat.statut === 'EN_ATTENTE' && (
             <p className="etiquette">À payer en espèces au livreur, à la réception de la commande.</p>
+          )}
+          {onVoirCommande && (
+            <button type="button" className="btn btn-secondaire" onClick={onVoirCommande}>
+              Voir ma commande
+            </button>
           )}
         </div>
       ) : (

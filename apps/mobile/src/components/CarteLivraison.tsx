@@ -40,18 +40,18 @@ function iconeArret(numero: number, etat: 'livre' | 'probleme' | 'prochain' | 'a
   const couleurs = { livre: '#14532d', probleme: '#b91c1c', prochain: '#b45309', attente: '#57534e' };
   return L.divIcon({
     className: 'marqueur-livraison',
-    html: `<span style="display:flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;background:${couleurs[etat]};color:#fff;font-weight:800;font-size:15px;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)">${numero}</span>`,
-    iconSize: [30, 30],
-    iconAnchor: [15, 15],
+    html: `<span style="display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:50%;background:${couleurs[etat]};color:#fff;font-weight:800;font-size:15px;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)">${numero}</span>`,
+    iconSize: [40, 40],
+    iconAnchor: [20, 20],
   });
 }
 
 function iconeLivreur(): L.DivIcon {
   return L.divIcon({
     className: 'marqueur-livreur',
-    html: '<span style="display:block;width:18px;height:18px;border-radius:50%;background:#2563eb;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)"></span>',
-    iconSize: [18, 18],
-    iconAnchor: [9, 9],
+    html: '<span style="display:block;width:24px;height:24px;border-radius:50%;background:#2563eb;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)"></span>',
+    iconSize: [24, 24],
+    iconAnchor: [12, 12],
   });
 }
 
@@ -132,8 +132,18 @@ export function CarteLivraison({
             ref={conteneur}
             role="application"
             aria-label="Carte de la tournée à Bamako"
-            style={{ height: 320, borderRadius: 12, overflow: 'hidden', background: '#e7e5e4' }}
+            style={{ height: compact ? 260 : 320, borderRadius: 12, overflow: 'hidden', background: '#e7e5e4' }}
           />
+          {/* v0.9.4 (maquette 11) : légende des couleurs sous la carte. */}
+          <div className="legende-carte" aria-label="Légende de la carte">
+            <span><i aria-hidden="true" className="cle cle-vert" />Vert = livré</span>
+            {' · '}
+            <span><i aria-hidden="true" className="cle cle-rouge" />Rouge = problème</span>
+            {' · '}
+            <span><i aria-hidden="true" className="cle cle-ambre" />Ambre = en cours</span>
+            {' · '}
+            <span><i aria-hidden="true" className="cle cle-gris" />Gris = à venir</span>
+          </div>
           <p className="etiquette">
             Fond OpenStreetMap · Positions EXEMPLE · Itinéraire à vol d'oiseau (EXEMPLE).
             {cartePrete ? '' : ' Carte en cours de chargement…'}

@@ -40,15 +40,17 @@ export interface VentesParCategorie {
   totalValeurFcfa: number;
 }
 
-/** Couleurs du donut par type de produit (langage D30 étendu). */
+/** Couleurs du donut par type de produit (langage D30 étendu).
+ *  0.9.4 : 7 teintes distinctes — plus deux oranges côte à côte, et le
+ *  rouge est réservé aux alertes (Conserves n'est plus rouge). */
 export const COULEURS_CATEGORIES: Record<string, string> = {
   'Céréales': '#14532d',
-  'Huiles': '#d97706',
-  'Sucre': '#f59e0b',
-  'Laitiers': '#2563eb',
-  'Conserves': '#b91c1c',
-  'Boissons': '#0e7490',
-  'Hygiène': '#7c3aed',
+  'Huiles': '#b45309',
+  'Sucre': '#2563eb',
+  'Laitiers': '#7c3aed',
+  'Conserves': '#0e7490',
+  'Boissons': '#db2777',
+  'Hygiène': '#059669',
 };
 
 export function couleurCategorie(categorie: string): string {
@@ -101,19 +103,22 @@ export const ORDRE_STATUTS: StatutCommande[] = [
   'refusee',
 ];
 
-/** Couleurs des segments par statut (langage D30 étendu, v0.9.0 : statuts du circuit). */
+/** Couleurs des segments par statut (langage D30 étendu, v0.9.0 : statuts du circuit).
+ *  0.9.4 : 11 teintes distinctes — chaque statut a sa couleur dans la
+ *  barre empilée et sa légende (confirmée ≠ assignée, préparée ≠
+ *  acceptée ; refusée ≠ échec de livraison). */
 export const COULEURS_STATUTS: Record<StatutCommande, string> = {
-  en_attente: '#f59e0b',
+  en_attente: '#b45309',
   confirmee: '#2563eb',
-  preparee: '#0e7490',
-  assignee: '#2563eb',
-  acceptee: '#0e7490',
-  en_route: '#7c3aed',
-  livree: '#16a34a',
-  livree_partielle: '#d97706',
+  preparee: '#0f766e',
+  assignee: '#6d28d9',
+  acceptee: '#be185d',
+  en_route: '#ea580c',
+  livree: '#15803d',
+  livree_partielle: '#a16207',
   echec_livraison: '#b91c1c',
-  receptionnee: '#14532d',
-  refusee: '#b91c1c',
+  receptionnee: '#4d7c0f',
+  refusee: '#44403c',
 };
 
 export interface CommandesParStatut {

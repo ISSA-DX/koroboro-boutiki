@@ -28,6 +28,7 @@ import {
 import type { MoyenDefaut, TypeMoyenDefaut, TypeMoyenEnregistre } from '../data/seed';
 import type { useMagasin } from '../lib/store';
 import { BandeauExemple, BarreSynchro } from '../components/ui';
+import { Icone } from '../components/icones';
 import type { NavigationBoutiquier } from './Boutiquier';
 
 type Magasin = ReturnType<typeof useMagasin>;
@@ -76,6 +77,8 @@ export function MoyensPaiementBoutiquier({ magasin, nav }: { magasin: Magasin; n
   // --- Moyen par défaut (v0.9.1, D41) ---------------------------------------
   const [messageDefaut, setMessageDefaut] = useState('');
   const [erreurDefaut, setErreurDefaut] = useState('');
+  // 0.9.4 : retrait en deux temps — la confirmation est demandée en ligne.
+  const [retraitDemande, setRetraitDemande] = useState<string | null>(null);
   const [choixDemande, setChoixDemande] = useState<string>('especes');
   const [messageDemande, setMessageDemande] = useState('');
   const [erreurDemande, setErreurDemande] = useState('');
@@ -196,7 +199,7 @@ export function MoyensPaiementBoutiquier({ magasin, nav }: { magasin: Magasin; n
         onSynchroniser={magasin.synchroniserMaintenant}
       />
       <button type="button" className="btn btn-secondaire btn-petit" onClick={() => nav.allerOnglet('boutique')} style={{ marginBottom: 12 }}>
-        ← Retour
+        <span className="icone-texte"><Icone nom="fleche-gauche" taille={18} /> Retour</span>
       </button>
       <h1>Mes moyens de paiement</h1>
       <BandeauExemple />
@@ -213,7 +216,7 @@ export function MoyensPaiementBoutiquier({ magasin, nav }: { magasin: Magasin; n
         proposé en premier pour vos règlements. Changez-le ci-dessous, ou demandez le changement à l’admin.
       </p>
       {erreurDefaut && (
-        <div className="bandeau-exemple" role="alert">{erreurDefaut}</div>
+        <div className="bandeau-erreur" role="alert">{erreurDefaut}</div>
       )}
       {messageDefaut && <div className="bandeau-info">{messageDefaut}</div>}
       {moyens.length === 0 ? (
@@ -233,31 +236,61 @@ export function MoyensPaiementBoutiquier({ magasin, nav }: { magasin: Magasin; n
                   {estDefaut ? (
                     <span className="pastille pastille-ok">Par défaut</span>
                   ) : (
-                    <span className="pastille pastille-ok">Actif</span>
+                    <span className="pastille pastille-gris">Actif</span>
                   )}
                 </div>
                 <p className="etiquette">Enregistré le {m.creeLe} · Seul cet affichage masqué est conservé.</p>
-                {!estDefaut && (
+                <div className="pile-actions" style={{ marginTop: 8 }}>
+                  {!estDefaut && (
+                    <button
+                      type="button"
+                      className="btn btn-secondaire btn-petit"
+                      onClick={() =>
+                        definirDefaut({
+                          type: m.type as TypeMoyenDefaut,
+                          labelMasque: m.labelMasque,
+                          derniersChiffres: m.derniersChiffres,
+                          moyenId: m.id,
+                          ...(m.reseau ? { reseau: m.reseau } : {}),
+                          ...(m.titulaire ? { titulaire: m.titulaire } : {}),
+                        })
+                      }
+                    >
+                      Définir par défaut
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className="btn btn-secondaire btn-petit"
-                    onClick={() =>
-                      definirDefaut({
-                        type: m.type as TypeMoyenDefaut,
-                        labelMasque: m.labelMasque,
-                        derniersChiffres: m.derniersChiffres,
-                        moyenId: m.id,
-                        ...(m.reseau ? { reseau: m.reseau } : {}),
-                        ...(m.titulaire ? { titulaire: m.titulaire } : {}),
-                      })
-                    }
+                    className="btn btn-danger-doux"
+                    onClick={() => setRetraitDemande(m.id)}
                   >
-                    Définir par défaut
+                    Retirer ce moyen
                   </button>
-                )}{' '}
-                <button type="button" className="btn btn-secondaire btn-petit" onClick={() => magasin.supprimerMoyen(m.id)}>
-                  Retirer ce moyen
-                </button>
+                  {retraitDemande === m.id && (
+                    <div>
+                      <strong>Retirer ce moyen ?</strong>
+                      <div className="rangee-actions" style={{ marginTop: 8 }}>
+                        <button
+                          type="button"
+                          className="btn btn-petit btn-danger"
+                          onClick={() => {
+                            magasin.supprimerMoyen(m.id);
+                            setRetraitDemande(null);
+                          }}
+                        >
+                          Oui, retirer
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-petit btn-lien"
+                          onClick={() => setRetraitDemande(null)}
+                        >
+                          Annuler
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </li>
             );
           })}
@@ -272,7 +305,7 @@ export function MoyensPaiementBoutiquier({ magasin, nav }: { magasin: Magasin; n
           et vous verrez sa réponse ici.
         </p>
         {erreurDemande && (
-          <div className="bandeau-exemple" role="alert">{erreurDemande}</div>
+          <div className="bandeau-erreur" role="alert">{erreurDemande}</div>
         )}
         {messageDemande && <div className="bandeau-info">{messageDemande}</div>}
         {demandeEnAttente ? (
@@ -297,9 +330,14 @@ export function MoyensPaiementBoutiquier({ magasin, nav }: { magasin: Magasin; n
                 <option key={m.id} value={m.id}>{m.labelMasque}</option>
               ))}
             </select>
-            <button type="button" className="btn btn-primaire" onClick={envoyerDemande}>
+            <button type="button" className="btn btn-primaire" onClick={envoyerDemande} disabled={moyens.length === 0}>
               Envoyer la demande à l’admin
             </button>
+            {moyens.length === 0 && (
+              <p className="etiquette" style={{ marginTop: 8 }}>
+                Vous n’avez qu’un moyen : Espèces. Enregistrez un compte mobile money ou une carte ci-dessous pour pouvoir demander un autre moyen par défaut.
+              </p>
+            )}
           </>
         )}
         {derniereDemandeTraitee && (
@@ -347,7 +385,7 @@ export function MoyensPaiementBoutiquier({ magasin, nav }: { magasin: Magasin; n
           Votre numéro complet n’est stocké nulle part.
         </p>
         {erreurCompte && (
-          <div className="bandeau-exemple" role="alert">{erreurCompte}</div>
+          <div className="bandeau-erreur" role="alert">{erreurCompte}</div>
         )}
         {messageCompte && <div className="bandeau-info">{messageCompte}</div>}
         <button type="button" className="btn btn-primaire" onClick={enregistrerCompte}>
@@ -393,7 +431,7 @@ export function MoyensPaiementBoutiquier({ magasin, nav }: { magasin: Magasin; n
           autoComplete="off"
         />
         {erreurCarte && (
-          <div className="bandeau-exemple" role="alert">{erreurCarte}</div>
+          <div className="bandeau-erreur" role="alert">{erreurCarte}</div>
         )}
         {messageCarte && <div className="bandeau-info">{messageCarte}</div>}
         <button type="button" className="btn btn-primaire" onClick={enregistrerCarte}>

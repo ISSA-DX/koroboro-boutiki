@@ -26,7 +26,8 @@ import {
 } from '../data/seed';
 import type { DemandeInscription, TypeMoyenDefaut } from '../data/seed';
 import type { useMagasin } from '../lib/store';
-import { ChampSaisie, HeroConnexion, IconeRole, MessageErreur, PiedConnexion, StatutConnexion } from './Connexion';
+import { ChampSaisie, HeroConnexion, IconeRole, MessageErreur, StatutConnexion } from './Connexion';
+import { Icone } from '../components/icones';
 
 type Magasin = ReturnType<typeof useMagasin>;
 
@@ -110,7 +111,6 @@ function ChoixMoyenDefaut({
               id="reseau-carte"
               value={reseauCarte}
               onChange={(e) => setReseauCarte(e.target.value)}
-              style={{ minHeight: 48 }}
             >
               {RESEAUX_CARTE.map((r) => (
                 <option key={r} value={r}>
@@ -472,7 +472,7 @@ export function EcranInscription({
                 <span className="role-titre">Ma boutique</span>
                 <span className="role-desc">Je gère une boutique de quartier</span>
               </span>
-              <span className="role-chevron" aria-hidden="true">›</span>
+              <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
             </button>
           </div>
           <div className="roles-grille">
@@ -489,7 +489,7 @@ export function EcranInscription({
                 <span className="role-titre">Livreur</span>
                 <span className="role-desc">Je livre les boutiques</span>
               </span>
-              <span className="role-chevron" aria-hidden="true">›</span>
+              <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
             </button>
             <button
               type="button"
@@ -504,7 +504,7 @@ export function EcranInscription({
                 <span className="role-titre">Animateur</span>
                 <span className="role-desc">J’anime un quartier</span>
               </span>
-              <span className="role-chevron" aria-hidden="true">›</span>
+              <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
             </button>
           </div>
           <p className="etiquette espacement-haut">
@@ -525,7 +525,8 @@ export function EcranInscription({
         <FormulaireInscriptionTerrain magasin={magasin} role="animateur" onEnvoyee={envoyee} onRetour={() => setEtape('choix')} />
       )}
       {etape === 'confirmee' && demande && <ConfirmationDemande demande={demande} onRetour={onRetour} />}
-      <PiedConnexion magasin={magasin} />
+      {/* v0.9.4 : pas de pied de connexion pendant l'inscription (ni carte
+          hors-ligne, ni version) — l'écran se termine sur l'action. */}
     </div>
   );
 }

@@ -15,9 +15,10 @@ import type { Boutique, Commande, Tournee } from '../data/seed';
 import { TOURNEE, VISITES_GRAINE } from '../data/seed';
 import { fcfa } from '../lib/format';
 import type { useMagasin } from '../lib/store';
+import { PointStatut } from './icones';
 import {
   DIAGNOSTICS_GRAINE,
-  alertesRuptureParQuartier,
+  alertesRuptureDistinctes,
   statutCommandeLabel as labelStatut,
 } from '../data/admin';
 import {
@@ -87,7 +88,7 @@ function DonutCategories({
       <div className="donut-legende">
         {segments.map((s) => (
           <span key={s.categorie}>
-            <span style={{ color: couleurCategorie(s.categorie) }}>●</span> {s.categorie} : {s.unites} unités — {fcfa(s.valeurFcfa)}
+            <span style={{ color: couleurCategorie(s.categorie) }}><PointStatut /></span> {s.categorie} : {s.unites} unités — {fcfa(s.valeurFcfa)}
           </span>
         ))}
       </div>
@@ -124,7 +125,7 @@ function BarresStatuts({ commandes }: { commandes: Commande[] }) {
       <div className="donut-legende">
         {parStatut.map((p) => (
           <span key={p.statut}>
-            <span style={{ color: COULEURS_STATUTS[p.statut] }}>●</span> {labelStatut(p.statut)} : {p.nombre}
+            <span style={{ color: COULEURS_STATUTS[p.statut] }}><PointStatut /></span> {labelStatut(p.statut)} : {p.nombre}
           </span>
         ))}
       </div>
@@ -213,9 +214,11 @@ function RecapitulatifPartage({
     const classement = classementBoutiques(boutiques, ctx);
     const statuts = commandesParStatut(commandes);
     const enAttente = statuts.parStatut.find((p) => p.statut === 'en_attente')?.nombre ?? 0;
-    const alertes = alertesRuptureParQuartier(boutiques);
-    const ruptures = alertes.reduce((s, a) => s + a.ruptures.length, 0);
-    const aSurveiller = alertes.reduce((s, a) => s + a.aSurveiller.length, 0);
+    // 0.9.4 (correctif final, § 7.3) : le récapitulatif utilise la même
+    // règle que le KPI — produits DISTINCTS en rupture / à surveiller.
+    const alertes = alertesRuptureDistinctes(boutiques);
+    const ruptures = alertes.ruptures.length;
+    const aSurveiller = alertes.aSurveiller.length;
     const credit = resumeCredit(boutiques, magasin.etat.credits);
     const tour = resumeTournee(TOURNEE, commandes);
     const top = classement[0];
@@ -292,20 +295,28 @@ export function VueReseauAdmin({
   );
 }
 
-/** Cartes de pilotage : tournée du jour + crédit clients. */
+/** Cartes de pilotage : tournée du jour + crédit clients.
+ *  0.9.4 : le crédit suit le filtre par quartier quand `boutiques` est
+ *  fourni (tableau de bord filtré) ; sinon tout le réseau. La tournée du
+ *  jour et l'équipe terrain restent réseau (une seule tournée type). */
 export function CartesPilotageAdmin({
   magasin,
   commandes,
   tournee,
+  boutiques,
   onNaviguer,
 }: {
   magasin: Magasin;
   commandes: Commande[];
   tournee?: Tournee;
+  /** Boutiques du périmètre affiché (filtrées par quartier) — tout le réseau par défaut. */
+  boutiques?: Boutique[];
   onNaviguer?: (onglet: string) => void;
 }) {
   const tour = resumeTournee(tournee ?? TOURNEE, commandes);
-  const credit = resumeCredit(magasin.boutiques, magasin.etat.credits);
+  const boutiquesCredit = boutiques ?? magasin.boutiques;
+  const credit = resumeCredit(boutiquesCredit, magasin.etat.credits);
+  const perimetreReseau = boutiquesCredit.length === magasin.boutiques.length;
   const visitesAFaire = VISITES_GRAINE.filter(
     (v) => v.statut === 'a_faire' && !magasin.etat.visitesFaites.includes(v.id),
   );
@@ -335,7 +346,7 @@ export function CartesPilotageAdmin({
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Crédit clients — total dû (EXEMPLE)</h3>
         <div className="ligne">
-          <span>Total réseau</span>
+          <span>{perimetreReseau ? 'Total réseau' : 'Total du quartier filtré'}</span>
           <strong>{fcfa(credit.totalDu)}</strong>
         </div>
         <div className="ligne">

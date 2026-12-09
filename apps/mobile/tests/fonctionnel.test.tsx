@@ -81,7 +81,7 @@ import {
   POINT_RETRAIT_EXEMPLE,
   POSITION_LIVREUR_EXEMPLE,
 } from '../src/data/seed';
-import { LIVREURS_INFO } from '../src/data/admin';
+import { LIVREURS_INFO, alertesRuptureDistinctes } from '../src/data/admin';
 import {
   chargeParLivreur,
   commandesRecuesLivreur,
@@ -617,7 +617,7 @@ describe('v0.6.0 : tournée — liste compacte, Appeler, allocations du jour', (
     fireEvent.click(within(arret as HTMLElement).getByText('Ouvrir l’arrêt'));
     expect(screen.getByText('Quantités à livrer')).toBeTruthy();
     expect(screen.queryByText('Arrêt 2 — Boutique Exemple #105')).toBeNull();
-    fireEvent.click(screen.getByText('← Retour à la tournée'));
+    fireEvent.click(screen.getByText('Retour à la tournée'));
     expect(screen.getByText('Arrêt 2 — Boutique Exemple #105')).toBeTruthy();
   });
 
@@ -912,18 +912,25 @@ const CLE_GUIDE = 'koroboro-boutiki-guide-vu-v1';
 function connecterRole(role: string) {
   localStorage.setItem(CLE_MAGASIN, JSON.stringify({ role, boutiqueId: 'B104' }));
   // Guide déjà vu pour tous les rôles qui en ont un (v0.6.0 : le livreur
-  // aussi) — le guide lui-même est testé dans sa propre section.
-  localStorage.setItem(CLE_GUIDE, JSON.stringify(['admin', 'boutiquier', 'livreur']));
+  // aussi ; v0.9.4 : l'animateur aussi) — le guide lui-même est testé
+  // dans sa propre section.
+  localStorage.setItem(CLE_GUIDE, JSON.stringify(['admin', 'boutiquier', 'livreur', 'animateur']));
+}
+
+/** Remplit les 4 cases du code personnel (design v2, auto-avance) avec
+ *  le code donné (4 chiffres). */
+function saisirCode(code: string) {
+  const cases = screen.getAllByLabelText(/Chiffre \d du code personnel/);
+  expect(cases).toHaveLength(4);
+  code.split('').forEach((chiffre, i) => {
+    fireEvent.change(cases[i], { target: { value: chiffre } });
+  });
 }
 
 /** Remplit les 4 cases du code personnel (design v2, auto-avance) avec
  *  le code de démonstration « 1234 ». */
 function saisirCode1234() {
-  const cases = screen.getAllByLabelText(/Chiffre \d du code personnel/);
-  expect(cases).toHaveLength(4);
-  '1234'.split('').forEach((chiffre, i) => {
-    fireEvent.change(cases[i], { target: { value: chiffre } });
-  });
+  saisirCode('1234');
 }
 
 /** Déconnexion en 2 temps (v0.7.0) : bouton du pied → bottom sheet
@@ -1001,7 +1008,7 @@ describe('v0.4.1 : commandes par boutique et un seul bouton de déconnexion admi
   test('admin : le tableau de bord n’a qu’un seul bouton « Se déconnecter » (le gros bouton rouge du bas)', () => {
     connecterRole('admin');
     render(<App />);
-    expect(screen.getByText('Tableau de bord')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Tableau de bord' })).toBeTruthy();
     const boutons = screen.getAllByRole('button', { name: 'Se déconnecter' });
     expect(boutons).toHaveLength(1);
     confirmerDeconnexion();
@@ -1060,7 +1067,7 @@ describe('v0.4.1 : commandes par boutique et un seul bouton de déconnexion admi
   test('admin : le tableau de bord n’a plus qu’un seul bouton « Se déconnecter » (celui du bas)', () => {
     connecterRole('admin');
     render(<App />);
-    expect(screen.getByText('Tableau de bord')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Tableau de bord' })).toBeTruthy();
     const boutons = screen.getAllByRole('button', { name: 'Se déconnecter' });
     expect(boutons).toHaveLength(1);
     confirmerDeconnexion();
@@ -1118,7 +1125,7 @@ describe('v0.4.1 : commandes par boutique et un seul bouton de déconnexion admi
   test('admin : le tableau de bord n’a plus qu’un seul bouton « Se déconnecter » (celui du bas)', () => {
     connecterRole('admin');
     render(<App />);
-    expect(screen.getByText('Tableau de bord')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Tableau de bord' })).toBeTruthy();
     const boutons = screen.getAllByRole('button', { name: 'Se déconnecter' });
     expect(boutons).toHaveLength(1);
     confirmerDeconnexion();
@@ -1317,15 +1324,15 @@ describe('v0.3.0 : écrans de connexion par espace', () => {
     fireEvent.change(screen.getByLabelText(/E-mail professionnel/), { target: { value: '00000002' } });
     fireEvent.click(screen.getByText('Continuer'));
     expect(screen.getByRole('alert').textContent).toMatch(/e-mail professionnel uniquement/i);
-    expect(screen.queryByLabelText(/Code à 4 chiffres/)).toBeNull();
+    expect(screen.queryByLabelText(/Chiffre 1 du code personnel/)).toBeNull();
   });
 
   test('admin : l’e-mail de démonstration est accepté (code 1234, repli local hors ligne)', async () => {
     rendreEcran((m) => <EcranConnexionAdmin magasin={m} onRetour={vi.fn()} />);
     fireEvent.change(screen.getByLabelText(/E-mail professionnel/), { target: { value: 'admin@koroboro.example' } });
     fireEvent.click(screen.getByText('Continuer'));
-    expect(screen.getByLabelText(/Code à 4 chiffres/)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText(/Code à 4 chiffres/), { target: { value: '1234' } });
+    // 0.9.4 : code en 4 cases (maquette 12) — plus de champ unique.
+    saisirCode1234();
     fireEvent.click(screen.getByText('Se connecter'));
     await waitFor(() => expect(magasinCourant!.etat.role).toBe('admin'));
   });
@@ -1366,7 +1373,7 @@ describe('v0.3.0 : guide de première ouverture', () => {
     render(<App />);
     expect(screen.getByText('Votre tableau de bord')).toBeTruthy();
     fireEvent.click(screen.getByText('Passer le guide'));
-    expect(screen.getByText('Tableau de bord')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Tableau de bord' })).toBeTruthy();
   });
 
   test('boutiquier : le guide s’affiche à la première ouverture et « Passer le guide » montre l’accueil', () => {
@@ -2112,15 +2119,40 @@ describe('v0.5.0 : statut « Nouveau » unifié (accueil / inventaire / temps r�
   });
 
   test('tableau de bord admin : le KPI « Alertes rupture » ne compte pas le « Nouveau » en rupture', () => {
+    // 0.9.4 (maquette 02) : le KPI affiche la valeur en gros (« 3 ») et le
+    // détail en sous-titre (« produit(s) à surveiller · 1 en rupture ») —
+    // les nombres ne sont plus en tête du sous-titre comme en 0.9.3.
+    const lireKpi = () => {
+      const carte = screen.getByText('Alertes rupture').closest('.admin-kpi')!;
+      const surveiller = Number(carte.querySelector('.admin-kpi-valeur')!.textContent);
+      const sous = carte.querySelector('.admin-kpi-sous')!.textContent!;
+      const ruptures = Number(sous.match(/(\d+) en rupture/)![1]);
+      return { surveiller, ruptures };
+    };
     rendreEcran((m) => <AccueilAdmin magasin={m} />);
-    const nb = (re: RegExp) => Number(screen.getByText(re).textContent!.match(/^(\d+)/)![1]);
-    const survAvant = nb(/produit\(s\) à surveiller/);
-    const ruptAvant = nb(/en rupture de stock/);
+    const avant = lireKpi();
     cleanup();
     ajouterTheNouveau();
     rendreEcran((m) => <AccueilAdmin magasin={m} />);
-    expect(nb(/produit\(s\) à surveiller/)).toBe(survAvant + 1);
-    expect(nb(/en rupture de stock/)).toBe(ruptAvant);
+    const apres = lireKpi();
+    expect(apres.surveiller).toBe(avant.surveiller + 1);
+    expect(apres.ruptures).toBe(avant.ruptures);
+  });
+
+  test('tableau de bord admin : le KPI « Alertes rupture » compte les produits DISTINCTS', () => {
+    // 0.9.4 (correctif final avant publication, vérification § 7.3) : le
+    // KPI ne compte plus les combinaisons produit × quartier (13 à
+    // surveiller / 3 en rupture) mais les produits distincts du réseau.
+    // Graine : 6 à surveiller, 1 en rupture (Thé Achoura (carton 20)) —
+    // le nombre de ruptures rejoint celui de la maquette 02 (1), pas
+    // celui des produits à surveiller (maquette : 3).
+    const distinctes = alertesRuptureDistinctes(magasinCourant!.boutiques);
+    expect(distinctes.aSurveiller).toHaveLength(6);
+    expect(distinctes.ruptures).toEqual(['Thé Achoura (carton 20)']);
+    rendreEcran((m) => <AccueilAdmin magasin={m} />);
+    const carte = screen.getByText('Alertes rupture').closest('.admin-kpi')!;
+    expect(Number(carte.querySelector('.admin-kpi-valeur')!.textContent)).toBe(6);
+    expect(carte.querySelector('.admin-kpi-sous')!.textContent).toMatch(/1 en rupture/);
   });
 
   test('donut « Santé du stock » : total = produits visibles, le « Nouveau » est à surveiller', () => {
@@ -2233,12 +2265,19 @@ describe('v0.5.0 : confirmation après ajout, raccourci et filtre « Voir comme 
     expect(lignesProduit()).toHaveLength(1);
   });
 
-  test('raccourci « + Ajouter un produit » : le tableau de bord ouvre le formulaire d’ajout', () => {
-    let demande = false;
-    // La carte « À traiter aujourd’hui » n’existe que si onNaviguer est fourni.
-    rendreEcran((m) => <AccueilAdmin magasin={m} onNaviguer={() => {}} onAjouterProduit={() => { demande = true; }} />);
-    fireEvent.click(screen.getByRole('button', { name: '+ Ajouter un produit' }));
-    expect(demande).toBe(true);
+  test('raccourci « + Ajouter un produit » : le bouton collant de l’onglet Produits ouvre le formulaire d’ajout', () => {
+    // 0.9.4 : le raccourci a été retiré du tableau de bord par design
+    // (maquette 02, « À traiter » réduit à 2 boutons) ; 0.9.4 correctif
+    // final : le bouton central « + » de la barre basse est supprimé
+    // (audit § 2.2, vérification § 7.1) — l'ajout passe désormais par le
+    // bouton collant « + Ajouter un produit » de l'onglet Produits.
+    localStorage.setItem('koroboro-boutiki-v1', JSON.stringify({ role: 'admin' }));
+    localStorage.setItem('koroboro-boutiki-guide-vu-v1', JSON.stringify(['admin']));
+    render(<App />);
+    const nav = screen.getByRole('navigation', { name: 'Navigation principale' });
+    fireEvent.click(within(nav).getByRole('button', { name: 'Produits' }));
+    fireEvent.click(screen.getByRole('button', { name: /Ajouter un produit/ }));
+    expect(screen.getByLabelText('Nom du produit')).toBeTruthy();
     cleanup();
     // PrixAdmin avec ouvrirAjout : le formulaire est ouvert dès le montage.
     rendreEcran((m) => <PrixAdmin magasin={m} ouvrirAjout />);
@@ -2505,11 +2544,18 @@ describe('v0.8.0 : tableau de bord réseau admin (D34)', () => {
     expect(zone.value).toMatch(/Crédit clients dû/);
   });
 
-  test('navigation admin : le bouton central « + » ouvre le formulaire d’ajout', () => {
+  test('navigation admin : le bouton central « + » est supprimé, l’ajout passe par l’onglet Produits', () => {
+    // 0.9.4 (correctif final avant publication, audit § 2.2, § 7.1) : plus
+    // de bouton central « + » dans la barre basse admin — il recouvrait
+    // les pastilles actives de « Produits » / « Tournées ».
     localStorage.setItem('koroboro-boutiki-v1', JSON.stringify({ role: 'admin' }));
     localStorage.setItem('koroboro-boutiki-guide-vu-v1', JSON.stringify(['admin']));
     render(<App />);
-    fireEvent.click(screen.getByLabelText('Ajouter un produit'));
+    const nav = screen.getByRole('navigation', { name: 'Navigation principale' });
+    expect(within(nav).queryByRole('button', { name: 'Ajouter un produit' })).toBeNull();
+    expect(within(nav).getAllByRole('button')).toHaveLength(6);
+    fireEvent.click(within(nav).getByRole('button', { name: 'Produits' }));
+    fireEvent.click(screen.getByRole('button', { name: /Ajouter un produit/ }));
     expect(screen.getByText('Nouveau produit')).toBeTruthy();
     // Règle dure : un seul bouton « Se déconnecter » dans toute l’app.
     expect(screen.getAllByText('Se déconnecter')).toHaveLength(1);
@@ -3082,7 +3128,7 @@ describe('v0.9.0 : page détail produit boutiquier', () => {
     expect(screen.getByText(/Aucune commande enregistrée pour ce produit/)).toBeTruthy();
     expect(screen.getByText(/Aucune livraison enregistrée pour ce produit/)).toBeTruthy();
     // Retour : la navigation repart vers l'inventaire.
-    fireEvent.click(screen.getByText('← Retour à l\'inventaire'));
+    fireEvent.click(screen.getByText('Retour à l\'inventaire'));
     expect(nav.aller).toHaveBeenCalledWith({ vue: 'inventaire' });
   });
 
@@ -3118,7 +3164,7 @@ describe('v0.9.0 : page détail produit boutiquier', () => {
     expect(within(graphique as HTMLElement).getAllByText('0')).toHaveLength(8);
     expect(screen.getByText(/le graphique se remplira au fur et à mesure des ventes/)).toBeTruthy();
     // Le retour fonctionne.
-    fireEvent.click(screen.getByText('← Retour à l\'inventaire'));
+    fireEvent.click(screen.getByText('Retour à l\'inventaire'));
     expect(nav.aller).toHaveBeenCalledWith({ vue: 'inventaire' });
   });
 });
@@ -3979,14 +4025,15 @@ describe('v0.9.1 : comptes livreurs isolés (D42)', () => {
     rendreEcran((m) => <EcranConnexionTerrain magasin={m} role="livreur" onRetour={vi.fn()} />);
     fireEvent.change(screen.getByLabelText(/Numéro de téléphone/), { target: { value: '00000005' } });
     fireEvent.click(screen.getByText('Continuer'));
-    expect(screen.getByLabelText(/Code à 4 chiffres/)).toBeTruthy();
+    // 0.9.4 : code en 4 cases (maquette 12) — plus de champ unique.
+    expect(screen.getAllByLabelText(/Chiffre \d du code personnel/)).toHaveLength(4);
     // Code de Moussa (1234) sur le compte d'Ibrahim : refusé.
-    fireEvent.change(screen.getByLabelText(/Code à 4 chiffres/), { target: { value: '1234' } });
+    saisirCode('1234');
     fireEvent.click(screen.getByText('Se connecter'));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/Code incorrect/));
     expect(magasinCourant!.etat.role).toBeNull();
     // Son propre code (5678) : connecté, avec SON nom.
-    fireEvent.change(screen.getByLabelText(/Code à 4 chiffres/), { target: { value: '5678' } });
+    saisirCode('5678');
     fireEvent.click(screen.getByText('Se connecter'));
     await waitFor(() => expect(magasinCourant!.etat.role).toBe('livreur'));
     expect(magasinCourant!.etat.nomConnecte).toBe('Ibrahim Diallo');

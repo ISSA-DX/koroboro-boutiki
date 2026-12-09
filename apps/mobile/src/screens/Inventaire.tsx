@@ -12,14 +12,15 @@
 // Données EXEMPLE étiquetées ; quantités seules, jamais de montants.
 // ---------------------------------------------------------------------------
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { REGLES, STATUTS_COMMANDE, jourISO, libellePaiement, libellePromotion, normaliserRecherche, phraseConsommation, prixAvecPromotion, promotionApplicable } from '../data/seed';
-import type { Commande } from '../data/seed';
+import type { Commande, Produit } from '../data/seed';
 import { estNouveauProduit, inventaireBoutique, pastilleStockBoutique, tendanceHebdo, ventes14jPour, ventesHebdoPour } from '../data/admin';
 import { prixPublie, useAdmin } from '../lib/adminStore';
 import { fcfa } from '../lib/format';
 import type { useMagasin } from '../lib/store';
 import { BandeauExemple, BarreSynchro, Compteur, JaugeStock } from '../components/ui';
+import { Icone } from '../components/icones';
 import type { NavigationBoutiquier } from './Boutiquier';
 
 type Magasin = ReturnType<typeof useMagasin>;
@@ -42,7 +43,21 @@ function phraseJours(jours: number): string {
   return `${Math.floor(jours)} jour(s) de stock restant(s)`;
 }
 
-export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: NavigationBoutiquier }) {
+export function MonInventaire({
+  magasin,
+  nav,
+  // 0.9.4 : filtre fourni par App.tsx (l'accueil « Alertes » passe
+  // « À surveiller » via nav.aller ; le menu haut « Inventaire » rouvre
+  // sans filtre) ; produitId pré-sélectionne la vente (depuis
+  // « Vendre ce produit » du stock, transmis par App.tsx).
+  filtre,
+  produitId,
+}: {
+  magasin: Magasin;
+  nav: NavigationBoutiquier;
+  filtre?: string;
+  produitId?: string;
+}) {
   const aujourdHui = jourISO();
   const inventaire = useMemo(
     () => inventaireBoutique(magasin.etat.boutiqueId, magasin.etat.stocks, magasin.etat.ventesJour),
@@ -52,13 +67,18 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
 
   // --- (a) Enregistrer une vente -------------------------------------------
   const [rechercheVente, setRechercheVente] = useState('');
-  const [venteProduitId, setVenteProduitId] = useState<string | null>(null);
+  const [venteProduitId, setVenteProduitId] = useState<string | null>(produitId ?? null);
   const [venteQuantite, setVenteQuantite] = useState(1);
   const [messageVente, setMessageVente] = useState('');
   const [erreurVente, setErreurVente] = useState('');
-  // Voix (phase 2) : le bouton micro n'est qu'informatif — il affiche un
+  // Voix (phase 2) : le lien n'est qu'informatif — il affiche un
   // toast « Bientôt disponible », sans aucune fausse promesse.
   const [toastVoix, setToastVoix] = useState('');
+  useEffect(() => {
+    if (!toastVoix) return;
+    const minuteur = window.setTimeout(() => setToastVoix(''), 4000);
+    return () => window.clearTimeout(minuteur);
+  }, [toastVoix]);
 
   // Tiroir-caisse : ventes du jour en FCFA (quantités × prix de vente graine,
   // EXEMPLE — mêmes prix que l'accueil).
@@ -91,32 +111,16 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
     setVenteQuantite(1);
   }
 
-  // --- (b) Mon stock complet ------------------------------------------------
-  // 0.9.0 (D36) : « Voir le détail » ouvre la page détail (nav.aller) —
-  // plus de panneau en ligne (bug signalé par Issa : le panneau s'affichait
-  // tout en bas de la liste, invisible sans défiler).
-
-  // Filtres en chips (design v2) : Tout / À surveiller / En rupture / Nouveau.
-  // « Nouveau » isole les produits pas encore reçus (jamais une rupture).
-  // Tri par urgence : rouges d'abord, puis ambres, puis OK.
-  type FiltreInventaire = 'tout' | 'surveiller' | 'rupture' | 'nouveau';
-  const [filtreStock, setFiltreStock] = useState<FiltreInventaire>('tout');
-  const lignesStock = inventaire.lignes
-    .filter((l) => {
-      if (filtreStock === 'surveiller') return l.alerte === 'ambre' && !estNouveauProduit(l.produit, l.quantite);
-      if (filtreStock === 'rupture') return l.alerte === 'rouge';
-      if (filtreStock === 'nouveau') return estNouveauProduit(l.produit, l.quantite);
-      return true;
-    })
-    .slice()
-    .sort((a, b) => (a.alerte === 'rouge' ? 0 : a.alerte === 'ambre' ? 1 : 2) - (b.alerte === 'rouge' ? 0 : b.alerte === 'ambre' ? 1 : 2) || a.produit.nom.localeCompare(b.produit.nom));
-
-  // --- (c) Comptage ---------------------------------------------------------
+  // --- (c) Comptage : état déclaré ici (avant le filtre) car le filtre
+  // « Écarts seulement » le lit déjà au rendu. ---------------------------
   // Quantités comptées au compteur (design v2) : nombre par produit, pas de
   // champ à taper. Par défaut, la quantité attendue.
   const [comptes, setComptes] = useState<Record<string, number>>({});
   const [messageComptage, setMessageComptage] = useState('');
   const [erreurComptage, setErreurComptage] = useState('');
+  // 0.9.4 (maquette 10) : carte de stock ouverte — son panneau de
+  // comptage s'affiche juste sous elle, dans la même carte.
+  const [compteOuvert, setCompteOuvert] = useState<string | null>(null);
 
   function compteDe(ligne: { produitId: string; quantite: number }): number {
     return comptes[ligne.produitId] ?? ligne.quantite;
@@ -127,6 +131,29 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
     if (compte > attendu) return `attendu ${attendu}, compté ${compte} — il y en a ${compte - attendu} de plus.`;
     return `attendu ${attendu}, compté ${compte} — il manque ${attendu - compte}.`;
   }
+
+  // --- (b) Mon stock complet ------------------------------------------------
+  // 0.9.0 (D36) : « Voir le détail » ouvre la page détail (nav.aller) —
+  // plus de panneau en ligne (bug signalé par Issa : le panneau s'affichait
+  // tout en bas de la liste, invisible sans défiler).
+
+  // Filtres en chips (design v2) : Tout / À surveiller / En rupture / Nouveau.
+  // « Nouveau » isole les produits pas encore reçus (jamais une rupture).
+  // Tri par urgence : rouges d'abord, puis ambres, puis OK.
+  type FiltreInventaire = 'tout' | 'surveiller' | 'rupture' | 'nouveau' | 'ecarts';
+  const [filtreStock, setFiltreStock] = useState<FiltreInventaire>(filtre === 'À surveiller' ? 'surveiller' : 'tout');
+  const lignesStock = inventaire.lignes
+    .filter((l) => {
+      if (filtreStock === 'surveiller') return l.alerte === 'ambre' && !estNouveauProduit(l.produit, l.quantite);
+      if (filtreStock === 'rupture') return l.alerte === 'rouge';
+      if (filtreStock === 'nouveau') return estNouveauProduit(l.produit, l.quantite);
+      // 0.9.4 : « Écarts seulement » — les produits dont le comptage
+      // en cours diffère du stock attendu.
+      if (filtreStock === 'ecarts') return compteDe(l) !== l.quantite;
+      return true;
+    })
+    .slice()
+    .sort((a, b) => (a.alerte === 'rouge' ? 0 : a.alerte === 'ambre' ? 1 : 2) - (b.alerte === 'rouge' ? 0 : b.alerte === 'ambre' ? 1 : 2) || a.produit.nom.localeCompare(b.produit.nom));
 
   function validerComptage() {
     const lignes = inventaire.lignes.map((l) => ({ produitId: l.produitId, quantiteComptee: compteDe(l) }));
@@ -186,7 +213,7 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
         onSynchroniser={magasin.synchroniserMaintenant}
       />
       <button type="button" className="btn btn-secondaire btn-petit" onClick={() => nav.allerOnglet('accueil')} style={{ marginBottom: 12 }}>
-        ← Retour
+        <span className="icone-texte"><Icone nom="fleche-gauche" taille={18} /> Retour</span>
       </button>
       <h1>Mon inventaire</h1>
       <p className="etiquette">
@@ -238,28 +265,17 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Enregistrer une vente</h3>
         <p className="etiquette">2 à 3 gestes : choisissez le produit, la quantité, confirmez.</p>
-        {/* Micro « Parler pour vendre » (voix, phase 2) : informatif seulement. */}
-        <div className="carte" style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 12 }}>
-          <button
-            type="button"
-            aria-label="Parler pour vendre — bientôt disponible"
-            onClick={() => setToastVoix('Parler pour vendre — bientôt disponible. La voix arrive dans une prochaine version : dites le produit et la quantité, la vente se remplira toute seule.')}
-            style={{
-              width: 56, height: 56, minHeight: 56, borderRadius: '50%', border: 'none',
-              background: '#f59e0b', color: '#1c1917', flexShrink: 0, cursor: 'pointer',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}
-          >
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect x="9" y="2" width="6" height="12" rx="3" />
-              <path d="M5 10a7 7 0 0 0 14 0M12 19v3" />
-            </svg>
-          </button>
-          <div>
-            <strong>Parler pour vendre</strong>
-            <p className="etiquette" style={{ margin: 0 }}>Dites le produit et la quantité — bientôt disponible.</p>
-          </div>
-        </div>
+        {/* Micro « Parler pour vendre » (voix, phase 2) : un lien discret —
+            la fonction n'existe pas encore, elle ne prend pas la place
+            d'une action. */}
+        <button
+          type="button"
+          className="btn-lien"
+          aria-label="Parler pour vendre — bientôt disponible"
+          onClick={() => setToastVoix('Parler pour vendre — bientôt disponible.')}
+        >
+          Parler pour vendre
+        </button>
         <input
           className="champ-recherche"
           type="text"
@@ -273,13 +289,14 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
             <figure key={p.id} style={venteProduitId === p.id ? { outline: '3px solid #14532d', borderRadius: 12 } : undefined}>
               <button
                 type="button"
+                className="btn-lien"
                 onClick={() => {
                   setVenteProduitId(p.id);
                   setMessageVente('');
                   setErreurVente('');
                 }}
                 aria-label={`Vendre ${p.nom}`}
-                style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', width: '100%' }}
+                style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', width: '100%', textDecoration: 'none' }}
               >
                 <img src={p.image} alt={p.nom} loading="lazy" />
                 <figcaption>{p.nom}</figcaption>
@@ -307,22 +324,14 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
           </div>
         )}
         {erreurVente && (
-          <div className="bandeau-exemple espacement-haut" role="alert">{erreurVente}</div>
+          <div className="bandeau-erreur espacement-haut" role="alert">{erreurVente}</div>
         )}
         {messageVente && <div className="bandeau-info espacement-haut">{messageVente}</div>}
       </div>
       {toastVoix && (
         <div className="toast" role="status">
-          <span aria-hidden="true">✓</span>
+          <span className="toast-icone"><Icone nom="coche" taille={18} /></span>
           <span style={{ flex: 1 }}>{toastVoix}</span>
-          <button
-            type="button"
-            onClick={() => setToastVoix('')}
-            aria-label="Fermer le message"
-            style={{ background: 'none', border: 'none', color: '#fff', fontSize: 18, cursor: 'pointer', padding: '0 2px' }}
-          >
-            ×
-          </button>
         </div>
       )}
 
@@ -339,6 +348,7 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
             ['surveiller', 'À surveiller'],
             ['rupture', 'En rupture'],
             ['nouveau', 'Nouveau'],
+            ['ecarts', 'Écarts seulement'],
           ] as const
         ).map(([id, label]) => (
           <button key={id} type="button" className={`chip ${filtreStock === id ? 'actif' : ''}`} onClick={() => setFiltreStock(id)}>
@@ -349,17 +359,7 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
       <p className="etiquette">Triés par urgence : les plus urgents d’abord.</p>
       {lignesStock.length === 0 && <p>Aucun produit dans cette liste.</p>}
       {lignesStock.map((l) => (
-        <div
-          className="carte"
-          key={l.produitId}
-          onClick={() => nav.aller({ vue: 'detail-produit', produitId: l.produitId })}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') nav.aller({ vue: 'detail-produit', produitId: l.produitId });
-          }}
-          style={{ cursor: 'pointer' }}
-        >
+        <div className="carte" key={l.produitId}>
           <div className="ligne">
             <strong>{l.produit.nom}</strong>
             <span className={`pastille ${classePastille(l.alerte)}`}>{l.pastilleLabel}</span>
@@ -377,13 +377,77 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
             {l.ventesJour > 0 ? ` · Vendu aujourd’hui : ${l.ventesJour}` : ''}
           </p>
           {l.produit.peremption && <p className="etiquette">Péremption du lot : {l.produit.peremption} (EXEMPLE)</p>}
+          {/* 0.9.4 (maquette 10) : la carte n'est plus cliquable en bloc —
+              une seule action par bouton. « Compter ce produit » ouvre le
+              panneau de comptage juste sous la carte, dans la même carte. */}
           <button
             type="button"
             className="btn btn-secondaire"
-            onClick={(e) => {
-              e.stopPropagation();
-              nav.aller({ vue: 'detail-produit', produitId: l.produitId });
-            }}
+            onClick={() => setCompteOuvert(compteOuvert === l.produitId ? null : l.produitId)}
+            aria-expanded={compteOuvert === l.produitId}
+          >
+            {compteOuvert === l.produitId ? 'Masquer le comptage' : 'Compter ce produit'}
+          </button>
+          {compteOuvert === l.produitId && (
+            <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--bordure)' }}>
+              <strong>Compter ce produit</strong>
+              <div className="ligne" style={{ marginTop: 8 }}>
+                <Compteur
+                  valeur={compteDe(l)}
+                  min={0}
+                  max={99}
+                  onChanger={(v) => setComptes((c) => ({ ...c, [l.produitId]: v }))}
+                  libelle={`Quantité comptée de ${l.produit.nom}`}
+                />
+                <div>
+                  <div><strong>Stock compté : {compteDe(l)}</strong></div>
+                  <div className="etiquette">Écart : {compteDe(l) - l.quantite}</div>
+                </div>
+              </div>
+              <p style={{ fontWeight: compteDe(l) !== l.quantite ? 700 : 400, color: compteDe(l) !== l.quantite ? '#b91c1c' : undefined }}>
+                {phraseEcart(l.quantite, compteDe(l))}
+              </p>
+              <button
+                type="button"
+                className="btn btn-secondaire"
+                onClick={() => {
+                  const erreur = magasin.enregistrerComptage([{ produitId: l.produitId, quantiteComptee: compteDe(l) }]);
+                  if (erreur) {
+                    setErreurComptage(erreur);
+                    return;
+                  }
+                  setErreurComptage('');
+                  setComptes((c) => {
+                    const copie = { ...c };
+                    delete copie[l.produitId];
+                    return copie;
+                  });
+                  setCompteOuvert(null);
+                  setMessageComptage(
+                    compteDe(l) === l.quantite
+                      ? `Comptage validé : ${l.produit.nom} est conforme.`
+                      : `Comptage validé : ${l.produit.nom} — écart enregistré, votre stock est mis à jour.`,
+                  );
+                }}
+              >
+                Enregistrer le comptage
+              </button>
+              <div className="centre" style={{ marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="btn-lien"
+                  aria-label="Parler pour vendre — bientôt disponible"
+                  onClick={() => setToastVoix('Parler pour vendre — bientôt disponible.')}
+                >
+                  Parler pour vendre
+                </button>
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            className="btn btn-secondaire espacement-haut"
+            onClick={() => nav.aller({ vue: 'detail-produit', produitId: l.produitId })}
           >
             Voir le détail
           </button>
@@ -422,7 +486,7 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
         );
       })}
       {erreurComptage && (
-        <div className="bandeau-exemple" role="alert">{erreurComptage}</div>
+        <div className="bandeau-erreur" role="alert">{erreurComptage}</div>
       )}
       {messageComptage && <div className="bandeau-info">{messageComptage}</div>}
       <button type="button" className="btn btn-primaire" onClick={validerComptage}>
@@ -492,7 +556,7 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
           </p>
         )}
         {erreurAjust && (
-          <div className="bandeau-exemple" role="alert">{erreurAjust}</div>
+          <div className="bandeau-erreur" role="alert">{erreurAjust}</div>
         )}
         {messageAjust && <div className="bandeau-info">{messageAjust}</div>}
         <button type="button" className="btn btn-primaire" onClick={confirmerAjustement}>
@@ -500,9 +564,80 @@ export function MonInventaire({ magasin, nav }: { magasin: Magasin; nav: Navigat
         </button>
       </div>
 
-      <button type="button" className="btn btn-secondaire espacement-haut" onClick={() => nav.aller({ vue: 'stock' })}>
-        Voir mon stock de base (B20–B24)
-      </button>
+      {/* 0.9.4 (maquette 10) : sortie vers l'historique en lien — la boucle
+          Inventaire ↔ Stock de base est rompue. Le lien ouvre l'onglet
+          « Mouvements » du stock (paramètre transmis par App.tsx). */}
+      <div className="centre">
+        <button type="button" className="btn-lien" onClick={() => nav.aller({ vue: 'stock', onglet: 'mouvements' })}>
+          Voir l’historique des mouvements
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* --- Panneau « Compter ce produit » de la page détail (0.9.4, maquette 06) :
+   affiché juste sous la carte produit. Un seul produit, un seul compteur :
+   l'écart se lit en mots simples, l'enregistrement passe par le mouvement
+   « compte » (même règle que le comptage de l'inventaire). */
+function CompterProduitDetail({
+  magasin,
+  produit,
+  stock,
+}: {
+  magasin: Magasin;
+  produit: Produit;
+  stock: number;
+}) {
+  const [compte, setCompte] = useState(stock);
+  const [message, setMessage] = useState('');
+  const [erreur, setErreur] = useState('');
+  const ecart = compte - stock;
+
+  function enregistrer() {
+    const err = magasin.enregistrerMouvement(produit.id, 'compte', compte, 'compte');
+    if (err) {
+      setErreur(err);
+      setMessage('');
+      return;
+    }
+    setErreur('');
+    setMessage(
+      ecart === 0
+        ? `Comptage enregistré : ${produit.nom} est conforme.`
+        : `Comptage enregistré : stock de ${produit.nom} mis à jour à ${compte}.`,
+    );
+  }
+
+  return (
+    <div className="carte">
+      <h2>Compter ce produit</h2>
+      <div className="ligne">
+        <Compteur
+          valeur={compte}
+          min={0}
+          max={99}
+          onChanger={(v) => {
+            setCompte(v);
+            setMessage('');
+            setErreur('');
+          }}
+          libelle={`Quantité comptée de ${produit.nom}`}
+        />
+        <div>
+          <div><strong>Stock compté : {compte}</strong></div>
+          <div className="etiquette">Écart : {ecart}</div>
+        </div>
+      </div>
+      {erreur && (
+        <div className="bandeau-erreur espacement-haut" role="alert">{erreur}</div>
+      )}
+      {message && <div className="bandeau-info espacement-haut">{message}</div>}
+      <div style={{ marginTop: 12 }}>
+        <button type="button" className="btn btn-secondaire" onClick={enregistrer}>
+          Enregistrer le comptage
+        </button>
+      </div>
     </div>
   );
 }
@@ -533,6 +668,13 @@ export function DetailProduitInventaire({
   // v0.9.1 (D44) : état admin pour le prix publié et les remises (appelé
   // avant tout retour anticipé — règles des hooks).
   const admin = useAdmin();
+  // 0.9.4 (maquette 06) : « Parler pour vendre » discret sous le comptage.
+  const [toastVoixDetail, setToastVoixDetail] = useState('');
+  useEffect(() => {
+    if (!toastVoixDetail) return;
+    const minuteur = window.setTimeout(() => setToastVoixDetail(''), 4000);
+    return () => window.clearTimeout(minuteur);
+  }, [toastVoixDetail]);
   const inventaire = useMemo(
     () => inventaireBoutique(magasin.etat.boutiqueId, magasin.etat.stocks, magasin.etat.ventesJour),
     [magasin.etat.boutiqueId, magasin.etat.stocks, magasin.etat.ventesJour],
@@ -559,7 +701,7 @@ export function DetailProduitInventaire({
           onSynchroniser={magasin.synchroniserMaintenant}
         />
         <button type="button" className="btn btn-secondaire btn-petit" onClick={() => nav.aller({ vue: 'inventaire' })} style={{ marginBottom: 12 }}>
-          ← Retour à l'inventaire
+          <span className="icone-texte"><Icone nom="fleche-gauche" taille={18} /> Retour à l'inventaire</span>
         </button>
         <h1>Détail du produit</h1>
         <p>Ce produit n’existe plus dans le catalogue.</p>
@@ -596,6 +738,18 @@ export function DetailProduitInventaire({
   const promoDetail = promotionApplicable(promotionsDetail, p.id, prixBrutDetail);
   const prixFinalDetail = promoDetail ? prixAvecPromotion(prixBrutDetail, promoDetail).prixFinal : prixBrutDetail;
 
+  // 0.9.4 (audit I4) : la carte « Stock actuel » suit le niveau — ambre
+  // seulement quand le stock est à surveiller, rouge en rupture, neutre
+  // quand tout va bien (plus d'ambre systématique).
+  const classeCarteStock =
+    pastille.niveau === 'ambre'
+      ? 'carte carte-ambre espacement-haut'
+      : 'carte espacement-haut';
+  const styleCarteStock =
+    pastille.niveau === 'rouge'
+      ? { background: '#fef2f2', border: '1px solid #fecaca' }
+      : undefined;
+
   return (
     <div className="page">
       <BarreSynchro
@@ -605,7 +759,7 @@ export function DetailProduitInventaire({
         onSynchroniser={magasin.synchroniserMaintenant}
       />
       <button type="button" className="btn btn-secondaire btn-petit" onClick={() => nav.aller({ vue: 'inventaire' })} style={{ marginBottom: 12 }}>
-        ← Retour à l'inventaire
+        <span className="icone-texte"><Icone nom="fleche-gauche" taille={18} /> Retour à l'inventaire</span>
       </button>
       <h1>{p.nom}</h1>
       <p className="etiquette">
@@ -614,7 +768,7 @@ export function DetailProduitInventaire({
       <BandeauExemple />
 
       {/* --- Stock actuel ----------------------------------------------------- */}
-      <div className="carte carte-ambre espacement-haut">
+      <div className={classeCarteStock} style={styleCarteStock}>
         <div className="ligne">
           <strong>Stock actuel</strong>
           <span className={`pastille ${classePastille(pastille.niveau)}`}>{pastille.label}</span>
@@ -639,6 +793,21 @@ export function DetailProduitInventaire({
         </p>
       </div>
 
+      {/* --- Compter ce produit (0.9.4, maquette 06) : le panneau est juste
+          sous la carte produit — visible sans défiler, pas en bas de liste. */}
+      <CompterProduitDetail magasin={magasin} produit={p} stock={quantite} />
+
+      <div className="centre">
+        <button
+          type="button"
+          className="btn-lien"
+          aria-label="Parler pour vendre — bientôt disponible"
+          onClick={() => setToastVoixDetail('Parler pour vendre — bientôt disponible.')}
+        >
+          Parler pour vendre
+        </button>
+      </div>
+
       {/* --- Prix ---------------------------------------------------------------- */}
       <h2>Prix</h2>
       {/* Carte produit v3 (0.9.2, D45) : grand prix final, prix barré
@@ -648,7 +817,7 @@ export function DetailProduitInventaire({
           <span>Prix de vente</span>
           <strong className="prix-detail">
             {fcfa(prixFinalDetail)}
-            {promoDetail && <s>{fcfa(prixBrutDetail)}</s>}
+            {promoDetail && <s style={{ color: '#57534e' }}>{fcfa(prixBrutDetail)}</s>}
           </strong>
         </div>
         <p className="prix-legende">l’unité</p>
@@ -670,6 +839,7 @@ export function DetailProduitInventaire({
         <div className="carte">
           <div className="ligne"><span>Vendu aujourd’hui</span><strong>{ventesJourProduit} unité(s)</strong></div>
           <div className="ligne"><span>Vendu sur 14 jours</span><strong>{ventes14j} unités</strong></div>
+          <div className="ligne"><span>Ventes des 14 derniers jours</span><strong>{ventes14j} ventes en 14 jours</strong></div>
           <div className="ligne"><span>Quantité restante</span><strong>{quantite} unité(s)</strong></div>
           <p className="etiquette">Ventes détail estimées sur 14 jours (EXEMPLE).</p>
         </div>
@@ -752,7 +922,13 @@ export function DetailProduitInventaire({
         <div className="carte">
           <div className="ligne"><span>Semaine en cours ({derniere.semaine})</span><strong>{derniere.unites} unités</strong></div>
           <div className="ligne"><span>Semaine la plus forte</span><strong>{plusForte.semaine} — {plusForte.unites} unités</strong></div>
-          <div className="ligne"><span>Tendance</span><strong>{tendance === 'hausse' ? 'En hausse ↗' : tendance === 'baisse' ? 'En baisse ↘' : 'Stable →'}</strong></div>
+          <div className="ligne"><span>Tendance</span><strong>{tendance === 'hausse' ? (<span className="icone-texte">En hausse <Icone nom="hausse" taille={16} /></span>) : tendance === 'baisse' ? (<span className="icone-texte">En baisse <Icone nom="baisse" taille={16} /></span>) : (<span className="icone-texte">Stable <Icone nom="stable" taille={16} /></span>)}</strong></div>
+        </div>
+      )}
+      {toastVoixDetail && (
+        <div className="toast" role="status">
+          <span className="toast-icone"><Icone nom="coche" taille={18} /></span>
+          <span style={{ flex: 1 }}>{toastVoixDetail}</span>
         </div>
       )}
     </div>

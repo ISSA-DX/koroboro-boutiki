@@ -43,6 +43,8 @@ interface EtapeGuide {
   titre: string;
   texte: string;
   icone: 'tableau' | 'stock' | 'fleche' | 'grille' | 'camion' | 'crayon' | 'coche' | 'alerte';
+  /** Règle mise en avant sous le texte (ex. mobile money) — bandeau séparé. */
+  bandeau?: string;
 }
 
 /** Icônes SVG trait simple (DESIGN-SYSTEM §7) : pas d'emoji, pas de glyphe
@@ -123,7 +125,7 @@ function IconeGuide({ nom }: { nom: EtapeGuide['icone'] }) {
   );
 }
 
-const ETAPES: Record<'admin' | 'boutiquier' | 'livreur', EtapeGuide[]> = {
+const ETAPES: Record<'admin' | 'boutiquier' | 'livreur' | 'animateur', EtapeGuide[]> = {
   admin: [
     {
       titre: 'Votre tableau de bord',
@@ -167,8 +169,9 @@ const ETAPES: Record<'admin' | 'boutiquier' | 'livreur', EtapeGuide[]> = {
     },
     {
       titre: 'Livrer et encaisser',
-      texte: 'Vérifiez chaque produit (Livré, Manquant ou Abîmé), touchez « Le boutiquier a reçu », puis confirmez l’encaissement. Les commandes payées par mobile money sont déjà payées : rien à encaisser.',
+      texte: 'Vérifiez chaque produit (Livré, Manquant ou Abîmé), touchez « Le boutiquier a reçu », puis confirmez l’encaissement.',
       icone: 'coche',
+      bandeau: 'Les commandes payées par mobile money sont déjà payées : rien à encaisser.',
     },
     {
       titre: 'Signaler un problème',
@@ -176,9 +179,27 @@ const ETAPES: Record<'admin' | 'boutiquier' | 'livreur', EtapeGuide[]> = {
       icone: 'alerte',
     },
   ],
+  // v0.9.4 (audit C §8.2) : l'animateur a enfin son guide — 3 étapes.
+  animateur: [
+    {
+      titre: 'Votre quartier, vos boutiques',
+      texte: 'Vous suivez les boutiques de Kalaban Coura : visites du jour, boutiques sans commande, alertes de rupture. Vous ne voyez que votre quartier.',
+      icone: 'tableau',
+    },
+    {
+      titre: 'Visiter et diagnostiquer',
+      texte: 'Chez la boutique, notez ce qui a été vu, fait et convenu, puis cochez ce qui manque : stock, prix, crédit, local ou autre. Le diagnostic part à l’admin.',
+      icone: 'crayon',
+    },
+    {
+      titre: 'Aider sans commander à la place',
+      texte: 'Accompagnez le boutiquier dans sa commande, vérifiez le total ensemble : c’est toujours lui qui confirme, jamais vous.',
+      icone: 'fleche',
+    },
+  ],
 };
 
-export function GuideRole({ role, onTerminer }: { role: 'admin' | 'boutiquier' | 'livreur'; onTerminer: () => void }) {
+export function GuideRole({ role, onTerminer }: { role: 'admin' | 'boutiquier' | 'livreur' | 'animateur'; onTerminer: () => void }) {
   const etapes = ETAPES[role];
   const [index, setIndex] = useState(0);
   const etape = etapes[index];
@@ -196,9 +217,19 @@ export function GuideRole({ role, onTerminer }: { role: 'admin' | 'boutiquier' |
         </div>
         <h1>{etape.titre}</h1>
         <p className="guide-texte">{etape.texte}</p>
+        {etape.bandeau && <div className="bandeau-info">{etape.bandeau}</div>}
         <div className="guide-points" aria-label={`Écran ${index + 1} sur ${etapes.length}`}>
           {etapes.map((_, i) => (
-            <span key={i} className={`guide-point ${i === index ? 'guide-point-actif' : ''}`} />
+            <button
+              key={i}
+              type="button"
+              className="point-navigation"
+              aria-label={`Aller à l’étape ${i + 1} sur ${etapes.length}`}
+              aria-current={i === index ? 'step' : undefined}
+              onClick={() => setIndex(i)}
+            >
+              <span className={`guide-point ${i === index ? 'guide-point-actif' : ''}`} />
+            </button>
           ))}
         </div>
         <div className="guide-actions">
@@ -216,12 +247,18 @@ export function GuideRole({ role, onTerminer }: { role: 'admin' | 'boutiquier' |
               Commencer
             </button>
           )}
-          <button type="button" className="btn btn-secondaire" onClick={onTerminer}>
+          <button type="button" className="btn-lien" onClick={onTerminer}>
             Passer le guide
           </button>
         </div>
         <p className="etiquette">
-          Écran {index + 1} sur {etapes.length} · Vous pourrez revoir ce guide depuis le menu.
+          Écran {index + 1} sur {etapes.length} · Vous pourrez revoir ce guide{' '}
+          {role === 'admin'
+            ? 'depuis le menu'
+            : role === 'boutiquier'
+              ? 'depuis Ma boutique'
+              : 'depuis l’onglet File'}
+          .
         </p>
       </div>
     </div>

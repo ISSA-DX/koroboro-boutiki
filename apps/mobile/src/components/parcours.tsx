@@ -10,6 +10,7 @@
 
 import type { Commande, Produit, StatutCommande } from '../data/seed';
 import { REGLES, pastilleStock } from '../data/seed';
+import { Icone } from './icones';
 
 type Niveau = 'ok' | 'ambre' | 'rouge';
 
@@ -37,10 +38,10 @@ export function SuiviCommande({ commande }: { commande: Commande }) {
           Livraison reportée{commande.motifEchec ? ` — ${commande.motifEchec}` : ''}. L’équipe Koroboro
           replanifie votre livraison et vous tient au courant.
         </div>
-        <ol className="frise" aria-label="Suivi de la commande">
+        <ol className="frise frise-3" aria-label="Suivi de la commande">
           {ETAPES_SUIVI.slice(0, 3).map((e) => (
             <li key={e.cle} className="faite">
-              <span className="frise-point" aria-hidden="true">✓</span>
+              <span className="frise-point" aria-hidden="true"><Icone nom="coche" taille={16} /></span>
               <span>{e.label}</span>
             </li>
           ))}
@@ -49,12 +50,14 @@ export function SuiviCommande({ commande }: { commande: Commande }) {
     );
   }
   return (
-    <ol className="frise" aria-label="Suivi de la commande">
+    // v0.9.4 (audit C §7) : 5 étapes en 5 colonnes — en grille 4 colonnes,
+    // « Livrée » retournait à la ligne et le connecteur était cassé.
+    <ol className="frise frise-5" aria-label="Suivi de la commande">
       {ETAPES_SUIVI.map((e) => {
         const faite = e.statuts.includes(commande.statut);
         return (
           <li key={e.cle} className={faite ? 'faite' : ''}>
-            <span className="frise-point" aria-hidden="true">{faite ? '✓' : ''}</span>
+            <span className="frise-point" aria-hidden="true">{faite ? <Icone nom="coche" taille={16} /> : null}</span>
             <span>{e.label}</span>
             <span className="sr-only">{faite ? ' — fait' : ' — pas encore'}</span>
           </li>

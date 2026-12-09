@@ -111,11 +111,13 @@ export function EcranPresentation({
           <button
             key={e.id}
             type="button"
-            className={`presentation-point ${i === index ? 'presentation-point-actif' : ''}`}
+            className="point-navigation"
             aria-label={`Aller à l’écran ${i + 1} sur ${ECRANS_PRESENTATION.length}`}
             aria-current={i === index ? 'step' : undefined}
             onClick={() => setIndex(i)}
-          />
+          >
+            <span className={`presentation-point ${i === index ? 'presentation-point-actif' : ''}`} aria-hidden="true" />
+          </button>
         ))}
       </div>
       <button

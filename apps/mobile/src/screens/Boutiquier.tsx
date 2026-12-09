@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   LISTE_PRIX,
   MOYENS_PAIEMENT,
@@ -21,10 +21,11 @@ import { estNouveauProduit } from '../data/admin';
 import { fcfa } from '../lib/format';
 import { prixPublie, useAdmin } from '../lib/adminStore';
 import type { useMagasin } from '../lib/store';
-import { BandeauExemple, BarreSynchro, Compteur, initiales } from '../components/ui';
+import { BandeauExemple, BarreSynchro, Compteur, Feuille, initiales } from '../components/ui';
 import { SuiviCommande } from '../components/parcours';
 import { FilMessages } from '../components/FilMessages';
-import { libelleStatut, messagesPourCommande } from '../lib/circuit';
+import { Icone } from '../components/icones';
+import { libelleStatut, messagesPourCommande, tonStatut } from '../lib/circuit';
 
 type Magasin = ReturnType<typeof useMagasin>;
 
@@ -32,8 +33,10 @@ type Magasin = ReturnType<typeof useMagasin>;
 export type VueBoutiquier =
   | { vue: 'confirmation'; commandeId: string }
   | { vue: 'reception'; commandeId: string }
-  | { vue: 'stock' }
-  | { vue: 'inventaire' }
+  | { vue: 'stock'; onglet?: 'stock' | 'mouvements' }
+  // 0.9.4 : l'accueil « Alertes » ouvre l'inventaire déjà filtré
+  // « À surveiller » (filtre fourni par App.tsx, voir MonInventaire).
+  | { vue: 'inventaire'; filtre?: 'À surveiller'; produitId?: string }
   | { vue: 'notifications' }
   | { vue: 'fiche-client'; creditId: string }
   | { vue: 'moyens-paiement' }
@@ -88,10 +91,10 @@ export function statutLabel(id: string): string {
 /** Pastille de paiement : seuls les espèces sont « à encaisser » (prototype corrigé). */
 export function PastillePaiement({ paiement }: { paiement: MoyenPaiement }) {
   if (aEncaisserEspeces(paiement)) {
-    return <span className="pastille pastille-ambre">À encaisser à la livraison (espèces)</span>;
+    return <span className="pastille pastille-ambre pastille-paiement">À encaisser à la livraison (espèces)</span>;
   }
   return (
-    <span className="pastille pastille-ok">
+    <span className="pastille pastille-ok pastille-paiement">
       À payer par {libellePaiement(paiement)} à la livraison — pas d’espèces à encaisser
     </span>
   );
@@ -218,11 +221,13 @@ export function AccueilBoutiquier({
   return (
     <div className="page">
       <Synchro magasin={magasin} />
+      <BandeauExemple />
 
       <h1 style={{ marginBottom: 4 }}>Bonjour, {boutique?.nom ?? 'Boutique Exemple'}</h1>
-      <p className="etiquette">
+      <p className="etiquette" style={{ marginBottom: 2 }}>
         {boutique?.gerant} · {boutique?.quartier} · Membre du réseau (EXEMPLE)
-        <br />
+      </p>
+      <p className="etiquette">
         Commandez avant {REGLES.fermetureCommandeJour} {REGLES.fermetureCommandeHeure} · Livraison{' '}
         {REGLES.jourLivraison} · Minimum {fcfa(REGLES.commandeMinimaleFcfa)} (EXEMPLE)
       </p>
@@ -232,7 +237,7 @@ export function AccueilBoutiquier({
         <span className="libelle">Ventes d’aujourd’hui</span>
         <div className="tiroir-montant">{fcfa(totalVentesJour)}</div>
         <div className="sous">
-          {nbVentesJour} vente(s) · {nbProduitsVendus} produit(s) vendu(s) · prix EXEMPLE
+          {nbVentesJour} vente{nbVentesJour > 1 ? 's' : ''} · {nbProduitsVendus} produit{nbProduitsVendus > 1 ? 's' : ''} vendu{nbProduitsVendus > 1 ? 's' : ''}
         </div>
         <button
           type="button"
@@ -240,7 +245,7 @@ export function AccueilBoutiquier({
           style={{ boxShadow: 'none' }}
           onClick={() => nav.aller({ vue: 'inventaire' })}
         >
-          ＋ Enregistrer une vente
+          <Icone nom="plus" taille={20} /> Enregistrer une vente
         </button>
       </div>
 
@@ -258,7 +263,9 @@ export function AccueilBoutiquier({
           <span className="qa-icone"><IconeAction nom="crayon" /></span>
           Cahier
         </button>
-        <button type="button" className="action-rapide" onClick={() => nav.aller({ vue: 'inventaire' })}>
+        {/* 0.9.4 : « Alertes » ouvre l'inventaire filtré « À surveiller »,
+            une destination différente de « Vendre ». */}
+        <button type="button" className="action-rapide" onClick={() => nav.aller({ vue: 'inventaire', filtre: 'À surveiller' })}>
           <span className="qa-icone ambre">
             <IconeAction nom="alerte" />
             {nbRouge > 0 && <span className="qa-badge">{nbRouge}</span>}
@@ -278,7 +285,7 @@ export function AccueilBoutiquier({
             surveiller · dont {nbNouveau} nouveau(x) produit(s) à recevoir
           </span>
         </span>
-        <span className="fleche" aria-hidden="true">›</span>
+        <span className="fleche" aria-hidden="true"><Icone nom="chevron-droit" taille={20} /></span>
       </button>
       <button
         type="button"
@@ -303,19 +310,21 @@ export function AccueilBoutiquier({
             )}
           </span>
         </span>
-        <span className="fleche" aria-hidden="true">›</span>
+        <span className="fleche" aria-hidden="true"><Icone nom="chevron-droit" taille={20} /></span>
       </button>
       <button type="button" className="carte-matin" onClick={() => nav.allerOnglet('commandes')}>
         <span className="carte-matin-numero vert">3</span>
         <span>
-          <span className="titre">
-            {commandeEnCours ? `Suivre ma commande ${commandeEnCours.id}` : 'Suivre ma commande'}
-          </span>
+          <span className="titre">Suivre ma commande</span>
           <br />
           <span className="detail">
             {commandeEnCours ? (
               <>
-                {statutLabel(commandeEnCours.statut)} · Livraison <strong>{REGLES.jourLivraison}</strong> ·{' '}
+                Commande {commandeEnCours.id} ·{' '}
+                <span className={`pastille pastille-${tonStatut(commandeEnCours.statut)}`}>
+                  {statutLabel(commandeEnCours.statut)}
+                </span>{' '}
+                · Livraison <strong>{REGLES.jourLivraison}</strong> ·{' '}
                 {fcfa(commandeEnCours.total)} (EXEMPLE)
               </>
             ) : (
@@ -323,7 +332,7 @@ export function AccueilBoutiquier({
             )}
           </span>
         </span>
-        <span className="fleche" aria-hidden="true">›</span>
+        <span className="fleche" aria-hidden="true"><Icone nom="chevron-droit" taille={20} /></span>
       </button>
 
       {aReceptionner.length > 0 && (
@@ -334,7 +343,7 @@ export function AccueilBoutiquier({
             à jour votre stock.
           </p>
           <button type="button" className="btn btn-primaire" onClick={() => nav.aller({ vue: 'reception', commandeId: aReceptionner[0].id })}>
-            Confirmer la réception
+            Confirmer la réception ({aReceptionner.length} commande{aReceptionner.length > 1 ? 's' : ''})
           </button>
         </div>
       )}
@@ -345,7 +354,9 @@ export function AccueilBoutiquier({
           <h3 style={{ marginTop: 0 }}>Commande en cours</h3>
           <div className="ligne">
             <strong>{commandeEnCours.id}</strong>
-            <span>{statutLabel(commandeEnCours.statut)}</span>
+            <span className={`pastille pastille-${tonStatut(commandeEnCours.statut)}`}>
+              {statutLabel(commandeEnCours.statut)}
+            </span>
           </div>
           <SuiviCommande commande={commandeEnCours} />
           <p className="etiquette">{commandeEnCours.lignes.map((l) => `${l.quantite} × ${l.nom}`).join(', ')}</p>
@@ -361,7 +372,7 @@ export function AccueilBoutiquier({
           <div className="resume-ambre"><strong>{nbAmbre}</strong><span>À surveiller</span></div>
           <div className="resume-rouge"><strong>{nbRouge}</strong><span>Urgent</span></div>
         </div>
-        <div className="ligne"><span>◆ Nouveau — pas encore en stock</span><strong>{nbNouveau} produit(s)</strong></div>
+        <div className="ligne"><span className="icone-texte"><Icone nom="losange" taille={12} /> Nouveau — pas encore en stock</span><strong>{nbNouveau} produit(s)</strong></div>
         <button type="button" className="btn btn-secondaire espacement-haut" onClick={() => nav.aller({ vue: 'inventaire' })}>
           Mon inventaire — stock, ventes du jour, comptage
         </button>
@@ -387,7 +398,7 @@ export function AccueilBoutiquier({
           )}
         </h3>
         <button type="button" className="btn btn-secondaire" onClick={() => nav.aller({ vue: 'notifications' })}>
-          Voir les notifications
+          Voir les notifications{magasin.notificationsNonLues > 0 ? ` (${magasin.notificationsNonLues})` : ''}
         </button>
       </div>
 
@@ -410,6 +421,14 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
   const [paiement, setPaiement] = useState<MoyenPaiement>('especes');
   const [message, setMessage] = useState('');
   const [erreurMinimum, setErreurMinimum] = useState('');
+  // 0.9.4 : toast « ajouté au panier » (classe .toast, zone sûre côté
+  // noyau) — affiché seulement quand une quantité augmente vraiment.
+  const [toastPanier, setToastPanier] = useState('');
+  useEffect(() => {
+    if (!toastPanier) return;
+    const minuteur = window.setTimeout(() => setToastPanier(''), 3000);
+    return () => window.clearTimeout(minuteur);
+  }, [toastPanier]);
   // Détail du panier replié / déplié depuis la barre collante (ouvert par
   // défaut tant que le panier n'est pas vide, comme l'ancienne carte).
   const [panierOuvert, setPanierOuvert] = useState(true);
@@ -480,10 +499,12 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
 
   function fixerQuantite(p: Produit, q: number) {
     const quantite = Math.max(0, Math.min(99, Number.isNaN(q) ? 0 : Math.floor(q)));
+    const avant = panier[p.id] ?? 0;
     const copie = { ...panier };
     if (quantite === 0) delete copie[p.id];
     else copie[p.id] = quantite;
     magasin.mettreAJour({ panier: copie });
+    if (quantite > avant) setToastPanier(`${p.nom} ajouté au panier`);
   }
 
   /** « Tout commander (le nécessaire) » : remet chaque produit en alerte au niveau
@@ -628,14 +649,14 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
               <div className="tuile-photo">
                 <img src={p.image} alt={p.nom} loading="lazy" />
                 {promo && <span className="badge-photo badge-photo-promo">Promo {libellePromotion(promo)}</span>}
-                {nouveau && <span className="badge-photo badge-photo-nouveau">◆ Nouveau</span>}
+                {nouveau && <span className="badge-photo badge-photo-nouveau"><Icone nom="losange" taille={10} /> Nouveau</span>}
               </div>
               <div className="corps">
                 <div className="nom">{p.nom}</div>
                 <div className="format">{p.formatLivraison} · {p.formatVente}</div>
                 <div className="prix">
                   {fcfa(prixDe(p))}
-                  {promo && <s>{fcfa(prixBrutDe(p))}</s>}
+                  {promo && <s style={{ color: '#57534e' }}>{fcfa(prixBrutDe(p))}</s>}
                 </div>
                 <div className="prix-legende">l’unité · (EXEMPLE)</div>
                 <div className={`statut statut-${statutTon}`}>
@@ -691,12 +712,12 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
           </div>
           <button
             type="button"
-            className="btn"
-            style={{ background: '#fff', color: '#14532d', marginTop: 10 }}
+            className="btn btn-ambre"
+            style={{ marginTop: 10 }}
             onClick={() => setPanierOuvert((o) => !o)}
             aria-expanded={panierOuvert}
           >
-            {panierOuvert ? 'Masquer mon panier' : 'Voir mon panier →'}
+            {panierOuvert ? 'Masquer mon panier' : <>Voir mon panier <Icone nom="fleche-droit" taille={18} /></>}
           </button>
         </div>
       )}
@@ -715,6 +736,27 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
                     <span>{q} × {p.nom}</span>
                     <span>{fcfa(prixDe(p) * q)}</span>
                   </div>
+                  <div className="ligne espacement-haut">
+                    <Compteur
+                      valeur={q}
+                      min={0}
+                      max={99}
+                      onChanger={(v) => fixerQuantite(p, v)}
+                      libelle={p.nom}
+                      compact
+                    />
+                    <button
+                      type="button"
+                      className="btn-lien"
+                      style={{ color: 'var(--rouge)' }}
+                      onClick={() => {
+                        fixerQuantite(p, 0);
+                        setToastPanier(`${p.nom} retiré du panier`);
+                      }}
+                    >
+                      Retirer
+                    </button>
+                  </div>
                   {promoLigne && (
                     <div className="etiquette">
                       Promo {libellePromotion(promoLigne)} : −{fcfa(remiseLigne)} ({fcfa(prixBrutDe(p))} → {fcfa(prixDe(p))} l’unité)
@@ -731,6 +773,14 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
             </>
           )}
           <div className="ligne"><span>Total à payer</span><span className="total">{fcfa(total)}</span></div>
+          <div className="bandeau-exemple espacement-haut">
+            Minimum de commande : {fcfa(REGLES.commandeMinimaleFcfa)} (EXEMPLE){' '}
+            {total >= REGLES.commandeMinimaleFcfa ? (
+              <span className="pastille pastille-ok">Atteint</span>
+            ) : (
+              <span className="pastille pastille-ambre">Il manque {fcfa(REGLES.commandeMinimaleFcfa - total)}</span>
+            )}
+          </div>
           <p className="etiquette">
             Fenêtre : jusqu’à {REGLES.fermetureCommandeJour} {REGLES.fermetureCommandeHeure} · Livraison {REGLES.jourLivraison} ·
             Minimum {fcfa(REGLES.commandeMinimaleFcfa)} (EXEMPLE)
@@ -756,7 +806,7 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
                       </span>
                     )}
                     {paiement === m.id && (
-                      <span style={{ color: '#14532d', fontWeight: 700 }}> · ✓ Choisi</span>
+                      <span style={{ color: '#14532d', fontWeight: 700 }}> · <span className="icone-texte"><Icone nom="coche" taille={16} /> Choisi</span></span>
                     )}
                   </span>
                 </label>
@@ -767,12 +817,18 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
             Envoyer la commande
           </button>
           {erreurMinimum && (
-            <div className="bandeau-exemple espacement-haut" role="alert">{erreurMinimum}</div>
+            <div className="bandeau-erreur espacement-haut" role="alert">{erreurMinimum}</div>
           )}
         </div>
       )}
 
       {message && <div className="bandeau-info espacement-haut">{message}</div>}
+      {toastPanier && (
+        <div className="toast" role="status">
+          <span className="toast-icone"><Icone nom="coche" taille={18} /></span>
+          <span style={{ flex: 1 }}>{toastPanier}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -890,7 +946,7 @@ export function CahierBoutiquier({ magasin, nav }: { magasin: Magasin; nav: Navi
             </span>
           </span>
           <span className="total" style={{ fontSize: 19 }}>{fcfa(c.montant)}</span>
-          <span style={{ fontSize: 20, color: '#14532d' }} aria-hidden="true">›</span>
+          <span style={{ fontSize: 20, color: '#14532d' }} aria-hidden="true"><Icone nom="chevron-droit" taille={20} /></span>
         </button>
       ))}
       {message && <div className="bandeau-info">{message}</div>}
@@ -965,11 +1021,15 @@ export function CommandesBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
 
       {commandes.length === 0 && <p>Aucune commande pour cette boutique.</p>}
       {commandes.map((c) => (
-        <div className="carte" key={c.id}>
+        <div key={c.id}>
+        <div className="carte">
           <div className="ligne">
             <strong>{c.id}</strong>
-            <span className="pastille pastille-ok">{statutLabel(c.statut)}</span>
+            <span className={`pastille pastille-${tonStatut(c.statut)}`}>{statutLabel(c.statut)}</span>
           </div>
+          {/* 0.9.4 : frise de suivi sur la carte (maquette 08) — sauf échec /
+              refus, dont le bandeau d'erreur porte déjà le message. */}
+          {c.statut !== 'echec_livraison' && c.statut !== 'refusee' && <SuiviCommande commande={c} />}
           <p className="etiquette">{c.creeLe} · {c.quartier}</p>
           <ul className="liste-simple">
             {c.lignes.map((l, i) => (
@@ -986,41 +1046,45 @@ export function CommandesBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
             <span className="total">{fcfa(c.total)}</span>
           </div>
           <p className="etiquette">
-            Paiement : {libellePaiement(c.paiement)} · Livreur : {c.livreur || 'Non assigné'}
+            Paiement : {libellePaiement(c.paiement)}
           </p>
+          {c.livreur ? (
+            <p className="etiquette">Livreur : {c.livreur}</p>
+          ) : (
+            <div className="ligne" style={{ marginTop: 8 }}>
+              <span className="etiquette">Livreur :</span>
+              <span className="pastille pastille-ambre">En attente d’assignation</span>
+            </div>
+          )}
           <div style={{ marginTop: 6, marginBottom: 8 }}>
             <PastillePaiement paiement={c.paiement} />
           </div>
           {/* v0.9.0 (circuit livreur, D39) : suivi en direct — livraison
               partielle et échec visibles, avec le même libellé que l'admin
               et le livreur. */}
-          {c.statut === 'livree_partielle' && (
-            <p className="bandeau-info">
-              Livraison partielle — une partie de votre commande reste à livrer. Le reste arrive avec la
-              prochaine tournée.
-            </p>
-          )}
           {c.statut === 'echec_livraison' && (
             <p className="bandeau-erreur">
               Livraison reportée{c.motifEchec ? ` — ${c.motifEchec}` : ''}. L’équipe Koroboro replanifie
               votre livraison et vous tient au courant.
             </p>
           )}
-          {(c.statut === 'livree' || c.statut === 'livree_partielle') && (
-            <button type="button" className="btn btn-primaire" onClick={() => nav.aller({ vue: 'reception', commandeId: c.id })}>
-              J’ai reçu ma livraison
-            </button>
-          )}
-          {(c.statut === 'livree' || c.statut === 'livree_partielle' || c.statut === 'receptionnee') && (
-            <button type="button" className="btn btn-secondaire espacement-haut" onClick={() => recommander(c)}>
-              Recommander
-            </button>
-          )}
+          <div className="pile-actions" style={{ marginTop: 12 }}>
+            {(c.statut === 'livree' || c.statut === 'livree_partielle') && (
+              <button type="button" className="btn btn-primaire" onClick={() => nav.aller({ vue: 'reception', commandeId: c.id })}>
+                J’ai reçu ma livraison
+              </button>
+            )}
+            {(c.statut === 'livree' || c.statut === 'livree_partielle' || c.statut === 'receptionnee') && (
+              <button type="button" className="btn btn-secondaire" onClick={() => recommander(c)}>
+                Recommander
+              </button>
+            )}
+          </div>
           {['assignee', 'acceptee', 'en_route', 'livree', 'livree_partielle', 'echec_livraison'].includes(c.statut) && (
-            <div style={{ marginTop: 8 }}>
+            <div className="centre" style={{ marginTop: 8 }}>
               <button
                 type="button"
-                className="btn btn-secondaire"
+                className="btn-lien"
                 onClick={() => setFilOuvert(filOuvert === c.id ? null : c.id)}
               >
                 {filOuvert === c.id ? 'Masquer les messages' : 'Messages avec le livreur et l’admin'}
@@ -1039,6 +1103,15 @@ export function CommandesBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
               )}
             </div>
           )}
+        </div>
+        {/* 0.9.4 (maquette 08) : bannière de livraison partielle SOUS la
+            commande concernée, pas dedans. */}
+        {c.statut === 'livree_partielle' && (
+          <p className="bandeau-exemple">
+            Livraison partielle — une partie de votre commande reste à livrer. Le reste arrive avec la
+            prochaine tournée.
+          </p>
+        )}
         </div>
       ))}
     </div>
@@ -1061,6 +1134,8 @@ export function grosCaracteresActifs(): boolean {
 export function MaBoutique({ magasin, nav, onRevoirGuide }: { magasin: Magasin; nav?: NavigationBoutiquier; onRevoirGuide?: () => void }) {
   const boutique = magasin.boutiques.find((b) => b.id === magasin.etat.boutiqueId)!;
   const [grosCaracteres, setGrosCaracteres] = useState(grosCaracteresActifs);
+  // 0.9.4 : la réinitialisation est destructive — confirmation avant.
+  const [confirmeReset, setConfirmeReset] = useState(false);
   /** Moyens de paiement enregistrés de cette boutique (v0.9.0, masqués). */
   const moyens = (magasin.etat.moyensEnregistres[magasin.etat.boutiqueId] ?? []).filter((m) => m.actif);
 
@@ -1117,7 +1192,7 @@ export function MaBoutique({ magasin, nav, onRevoirGuide }: { magasin: Magasin; 
                   {boutique.moyenPaiementDefaut.moyenId === m.id ? (
                     <span className="pastille pastille-ok">Par défaut</span>
                   ) : (
-                    <span className="pastille pastille-ok">Actif</span>
+                    <span className="pastille pastille-gris">Actif</span>
                   )}
                 </div>
               </li>
@@ -1180,9 +1255,20 @@ export function MaBoutique({ magasin, nav, onRevoirGuide }: { magasin: Magasin; 
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Données de démonstration</h3>
         <p className="etiquette">Réinitialise les commandes et le cahier de crédit aux données EXEMPLE.</p>
-        <button type="button" className="btn btn-secondaire" onClick={magasin.reinitialiserDonneesExemple}>
+        <button type="button" className="btn btn-danger-doux" onClick={() => setConfirmeReset(true)}>
           Réinitialiser les données EXEMPLE
         </button>
+        <Feuille
+          ouvert={confirmeReset}
+          titre="Réinitialiser les données EXEMPLE ?"
+          message="Vos commandes et votre cahier de crédit seront effacés et remplacés par les données EXEMPLE. Cette action ne peut pas être annulée."
+          libelleConfirmer="Oui, réinitialiser"
+          onConfirmer={() => {
+            setConfirmeReset(false);
+            magasin.reinitialiserDonneesExemple();
+          }}
+          onAnnuler={() => setConfirmeReset(false)}
+        />
       </div>
     </div>
   );

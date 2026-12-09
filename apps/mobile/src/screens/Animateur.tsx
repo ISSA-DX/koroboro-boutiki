@@ -25,6 +25,7 @@ import {
   CONTROLE_STANDARDS,
   MANQUES_DIAGNOSTIC,
   REGLES,
+  jourISO,
   joursDeStock,
   pastilleStock,
 } from '../data/seed';
@@ -33,6 +34,7 @@ import { fcfa } from '../lib/format';
 import type { useMagasin } from '../lib/store';
 import { formaterDate } from '../lib/store';
 import { BarreSynchro, FileActions } from '../components/ui';
+import { TitreEtape } from '../components/parcours';
 
 type Magasin = ReturnType<typeof useMagasin>;
 
@@ -238,7 +240,7 @@ function CarteVisite(props: {
                 onChange={() => basculerStandard(s)}
                 style={{ minHeight: 24, width: 24, margin: 0 }}
               />
-              <span>{s}</span>
+              <span style={{ flex: 1, minWidth: 0 }}>{s}</span>
             </label>
           ))}
 
@@ -307,7 +309,9 @@ export function VisitesAnimateur({ magasin }: { magasin: Magasin }) {
   const [nouvelleOuverte, setNouvelleOuverte] = useState(false);
   const [nouvelleBoutique, setNouvelleBoutique] = useState('');
   const [nouveauMotif, setNouveauMotif] = useState<string>(MOTIFS_VISITE[0]);
-  const [nouveauJour, setNouveauJour] = useState('Samedi 12 déc. 2026');
+  // v0.9.4 (maquette 04) : vrai champ date, pré-rempli avec aujourd'hui —
+  // plus de « Samedi 12 déc. 2026 » figé en texte libre.
+  const [nouveauJour, setNouveauJour] = useState(jourISO());
   const [visiteOuverte, setVisiteOuverte] = useState<string | null>(null);
 
   const visites = magasin.visites;
@@ -334,7 +338,7 @@ export function VisitesAnimateur({ magasin }: { magasin: Magasin }) {
       quartier: boutique.quartier,
       motif: nouveauMotif,
       statut: 'a_faire',
-      jour: nouveauJour.trim() || 'Samedi 12 déc. 2026',
+      jour: nouveauJour.trim() || jourISO(),
     };
     magasin.mettreAJour({ visitesAjoutees: [visite, ...magasin.etat.visitesAjoutees] });
     // Sans charge : la visite planifiée ici n'existe pas sur le serveur
@@ -370,8 +374,9 @@ export function VisitesAnimateur({ magasin }: { magasin: Magasin }) {
               <option key={m} value={m}>{m}</option>
             ))}
           </select>
-          <label htmlFor="nouveau-jour">Jour</label>
-          <input id="nouveau-jour" type="text" value={nouveauJour} onChange={(e) => setNouveauJour(e.target.value)} />
+          <label htmlFor="nouveau-jour">Jour de la visite</label>
+          <input id="nouveau-jour" type="date" value={nouveauJour} onChange={(e) => setNouveauJour(e.target.value)} />
+          <p className="etiquette">Choisissez le jour dans le calendrier.</p>
           <button type="button" className="btn btn-primaire" onClick={ajouterVisite}>
             Planifier la visite
           </button>
@@ -384,7 +389,7 @@ export function VisitesAnimateur({ magasin }: { magasin: Magasin }) {
       )}
 
       <h2>À faire</h2>
-      {aFaire.length === 0 && <p>Aucune visite à faire.</p>}
+      {aFaire.length === 0 && <p className="etiquette">Aucune visite à faire.</p>}
       {aFaire.map((v) => (
         <CarteVisite
           key={v.id}
@@ -415,7 +420,7 @@ export function VisitesAnimateur({ magasin }: { magasin: Magasin }) {
       )}
 
       <h2>Faites</h2>
-      {faites.length === 0 && <p>Aucune visite faite pour l’instant.</p>}
+      {faites.length === 0 && <p className="etiquette">Aucune visite faite pour l’instant.</p>}
       {faites.map((v) => (
         <CarteVisite
           key={v.id}
@@ -476,24 +481,32 @@ export function QuartierAnimateur({ magasin }: { magasin: Magasin }) {
       </div>
 
       <h2>Boutiques de mon quartier</h2>
+      {sansCommande.length === 0 && (
+        <p className="etiquette">Aucune boutique sans visite cette semaine.</p>
+      )}
       {boutiques.map((b) => (
         <div className="carte" key={b.id}>
           <div className="ligne">
             <strong>{b.nom}</strong>
-            <span className={`pastille ${b.statut === 'active' ? 'pastille-ok' : 'pastille-ambre'}`}>
-              {b.statut === 'active' ? 'Active' : 'En attente'}
+            <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {sansCommande.some((s) => s.id === b.id) && (
+                <span className="pastille pastille-ambre">À visiter en priorité</span>
+              )}
+              <span className={`pastille ${b.statut === 'active' ? 'pastille-ok' : 'pastille-ambre'}`}>
+                {b.statut === 'active' ? 'Active' : 'En attente'}
+              </span>
             </span>
           </div>
           <p className="etiquette">
             {b.gerant} · {b.capacite} · Commandes : {magasin.etat.commandes.filter((c) => c.boutiqueId === b.id).length}
           </p>
           {sansCommande.some((s) => s.id === b.id) && (
-            <p>⚠ Aucune commande depuis plus de 2 semaines (EXEMPLE) — à visiter en priorité.</p>
+            <p className="etiquette">Aucune commande depuis plus de 2 semaines (EXEMPLE) — à visiter en priorité.</p>
           )}
         </div>
       ))}
 
-      <h2>Alertes de rupture par boutique</h2>
+      <h2>Alertes rupture — Boutique Exemple #104</h2>
       <p className="etiquette">
         Seuils EXEMPLE — à confirmer : alerte ambre à {REGLES.seuilAmbreJours} jours de stock restants, rouge à {REGLES.seuilRougeJours} jour.
       </p>
@@ -511,26 +524,46 @@ export function QuartierAnimateur({ magasin }: { magasin: Magasin }) {
             </div>
           ))
         )}
-        <p className="etiquette">Stock de la boutique #104 uniquement dans cette maquette (EXEMPLE).</p>
+        <p className="etiquette">Stock de la boutique #104 uniquement dans cette maquette (EXEMPLE). Les autres boutiques n’ont pas déclaré leur stock — aucune alerte inventée.</p>
       </div>
       {signalReachat && (
         <div className="carte carte-ambre">
           <h3 style={{ marginTop: 0 }}>Signal de réachat</h3>
-          <p>
-            {alertesB104.length > 0
-              ? 'La boutique #104 a des produits bientôt en rupture : proposez-lui une commande lors de votre prochaine visite.'
-              : ''}
-            {sansCommande.length > 0
-              ? ` ${sansCommande.map((b) => b.nom).join(', ')} n’a pas commandé depuis plus de 2 semaines : visitez pour comprendre et proposer une commande.`
-              : ''}
-          </p>
+          {/* v0.9.4 (maquette 04) : deux puces distinctes, une par cause. */}
+          {(() => {
+            const riz = magasin.produits.find((p) => p.id === 'P01');
+            const huile = magasin.produits.find((p) => p.id === 'P02');
+            return (
+              <>
+                {riz && riz.ventes14j > 0 && (
+                  <p>
+                    <span className="chip">Riz Gambiaka vendu {riz.ventes14j} fois en 14 jours</span>
+                  </p>
+                )}
+                {huile && (
+                  <p>
+                    <span className="chip">
+                      Huile Dinor : {huile.stockB104} bidon(s), couverture ~{Math.max(0, Math.floor(joursDeStock(huile)))} jour(s)
+                    </span>
+                  </p>
+                )}
+                {sansCommande.length > 0 && (
+                  <p className="etiquette">
+                    {sansCommande.map((b) => b.nom).join(', ')} n’a pas commandé depuis plus de 2 semaines : visitez
+                    pour comprendre et proposer une commande.
+                  </p>
+                )}
+              </>
+            );
+          })()}
         </div>
       )}
 
-      <h2>Diagnostics enregistrés</h2>
-      {magasin.etat.diagnostics.length === 0 ? (
-        <p className="etiquette">Aucun diagnostic enregistré pour l’instant. Les diagnostics faits dans « Visites » apparaissent ici et sont visibles par l’admin (fiche boutique A09).</p>
-      ) : (
+      <div id="ancre-diagnostics">
+        <h2>Diagnostics enregistrés</h2>
+        {magasin.etat.diagnostics.length === 0 ? (
+          <p className="etiquette">Aucun diagnostic enregistré pour l’instant. Les diagnostics faits dans « Visites » apparaissent ici et sont visibles par l’admin (fiche boutique A09).</p>
+        ) : (
         magasin.etat.diagnostics.map((d) => (
           <div className="carte" key={d.id}>
             <div className="ligne"><strong>{d.boutiqueNom}</strong><span className="pastille pastille-ok">Diagnostic fait</span></div>
@@ -546,35 +579,41 @@ export function QuartierAnimateur({ magasin }: { magasin: Magasin }) {
           </div>
         ))
       )}
+      </div>
 
-      <h2>Aide à la commande (N05)</h2>
-      <div className="carte">
-        <p className="etiquette">Accompagnez le boutiquier sur sa commande, sans jamais commander à sa place sans sa validation.</p>
-        <label htmlFor="boutique-aide">Boutique à aider</label>
-        <select id="boutique-aide" value={boutiqueAide} onChange={(e) => setBoutiqueAide(e.target.value)}>
-          <option value="">Choisir une boutique…</option>
-          {boutiques.map((b) => (
-            <option key={b.id} value={b.id}>{b.nom}</option>
-          ))}
-        </select>
-        {boutiqueAide && (
-          <div>
-            <p><strong>Étapes guidées, avec le boutiquier :</strong></p>
-            <p>1) Choisir les produits dans le catalogue du quartier.</p>
-            <p>2) Vérifier le total ensemble (minimum {fcfa(REGLES.commandeMinimaleFcfa)} par commande — EXEMPLE).</p>
-            <p>3) Le boutiquier confirme lui-même sa commande, sur son téléphone ou avec son accord explicite.</p>
-            <div className="bandeau-exemple">
-              C’est toujours le boutiquier qui confirme sa commande. L’animateur guide, il ne décide pas à sa place.
+      <div id="ancre-aide-commande">
+        <h2>Aide à la commande (N05)</h2>
+        <div className="carte">
+          <p className="etiquette">Accompagnez le boutiquier sur sa commande, sans jamais commander à sa place sans sa validation.</p>
+          <p>
+            <strong>Minimum de commande : {fcfa(REGLES.commandeMinimaleFcfa)} par commande (EXEMPLE).</strong>
+          </p>
+          <label htmlFor="boutique-aide">Boutique à aider</label>
+          <select id="boutique-aide" value={boutiqueAide} onChange={(e) => setBoutiqueAide(e.target.value)}>
+            <option value="">Choisir une boutique…</option>
+            {boutiques.map((b) => (
+              <option key={b.id} value={b.id}>{b.nom}</option>
+            ))}
+          </select>
+          {boutiqueAide && (
+            <div>
+              {/* v0.9.4 (maquette 04) : les 3 étapes N05 en frise visuelle. */}
+              <TitreEtape numero={1} titre="Choisir les produits" sous="Dans le catalogue du quartier, avec le boutiquier." />
+              <TitreEtape numero={2} titre="Vérifier le total ensemble" sous={`Minimum ${fcfa(REGLES.commandeMinimaleFcfa)} par commande (EXEMPLE).`} />
+              <TitreEtape numero={3} titre="Le boutiquier confirme lui-même" sous="Sur son téléphone ou avec son accord explicite." />
+              <div className="bandeau-exemple">
+                C’est toujours le boutiquier qui confirme sa commande. L’animateur guide, il ne décide pas à sa place.
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );
 }
 
 /* --- File hors ligne de l'animateur ------------------------------------------ */
-export function FileAnimateur({ magasin }: { magasin: Magasin }) {
+export function FileAnimateur({ magasin, onRevoirGuide }: { magasin: Magasin; onRevoirGuide?: () => void }) {
   return (
     <div className="page">
       <Synchro magasin={magasin} />
@@ -589,6 +628,13 @@ export function FileAnimateur({ magasin }: { magasin: Magasin }) {
         derniereSynchro={magasin.etat.derniereSynchro}
         onSynchroniser={magasin.synchroniserMaintenant}
       />
+      {onRevoirGuide && (
+        <div className="espacement-haut">
+          <button type="button" className="btn btn-secondaire" onClick={onRevoirGuide}>
+            Revoir le guide de l’animateur
+          </button>
+        </div>
+      )}
     </div>
   );
 }
