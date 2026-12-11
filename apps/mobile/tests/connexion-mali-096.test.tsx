@@ -126,7 +126,7 @@ describe('connexion Mali 0.9.6 : règles CSS du décor', () => {
 });
 
 describe('connexion Mali 0.9.6 : écran d’entrée', () => {
-  test('champ de motifs, marches, silhouette et version 0.9.9', () => {
+  test('champ de motifs, marches, silhouette et version 0.9.10', () => {
     rendreEcran((m) => <EcranEntree magasin={m} onChoisir={vi.fn()} />);
     const champ = document.querySelector('.champ-motifs');
     expect(champ).toBeTruthy();
@@ -136,7 +136,7 @@ describe('connexion Mali 0.9.6 : écran d’entrée', () => {
     expect(document.querySelector('.marches-connexion')).toBeTruthy();
     expect(document.querySelector('.silhouette-djenne')).toBeTruthy();
     expect(document.querySelector('.silhouette-djenne')!.querySelectorAll('path')).toHaveLength(3);
-    expect(screen.getByText(/Version 0\.9\.9/)).toBeTruthy();
+    expect(screen.getByText(/Version 0\.9\.10/)).toBeTruthy();
     // Le décor est aria-hidden : il ne pollue pas les lecteurs d'écran.
     expect(champ!.getAttribute('aria-hidden')).toBe('true');
   });
