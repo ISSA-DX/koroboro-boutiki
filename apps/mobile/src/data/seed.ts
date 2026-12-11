@@ -1362,7 +1362,8 @@ export type TypeTransaction =
   | 'paiement_commande'
   | 'encaissement_livraison'
   | 'remise_especes'
-  | 'remboursement_credit';
+  | 'remboursement_credit'
+  | 'remboursement_commande';
 
 export type StatutTransaction = 'EN_ATTENTE' | 'PAYE' | 'SIMULATION_PAYE' | 'ECHEC';
 
@@ -1401,6 +1402,8 @@ export function libelleTypeTransaction(type: TypeTransaction): string {
       return 'Remise d’espèces à l’admin';
     case 'remboursement_credit':
       return 'Remboursement de crédit client';
+    case 'remboursement_commande':
+      return 'Remboursement de commande (retour)';
   }
 }
 
