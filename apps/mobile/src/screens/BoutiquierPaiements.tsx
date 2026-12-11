@@ -30,6 +30,7 @@ import type { useMagasin } from '../lib/store';
 import { BandeauExemple, BarreSynchro } from '../components/ui';
 import { Icone } from '../components/icones';
 import type { NavigationBoutiquier } from './Boutiquier';
+import { ResumeMoyens098, ScanCarte098 } from './Operations098';
 
 type Magasin = ReturnType<typeof useMagasin>;
 
@@ -210,6 +211,8 @@ export function MoyensPaiementBoutiquier({ magasin, nav }: { magasin: Magasin; n
         masqué ci-dessous est gardé.
       </div>
 
+      <ResumeMoyens098 />
+      <ScanCarte098 magasin={magasin} />
       <h2>Mes comptes enregistrés</h2>
       <p className="etiquette">
         Moyen de paiement par défaut : <strong>{defaut.labelMasque}</strong> — c’est celui qui sera

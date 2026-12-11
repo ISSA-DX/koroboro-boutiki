@@ -2689,6 +2689,11 @@ export function FinancesAdmin({ magasin, onNaviguer }: { magasin: Magasin; onNav
     <div className="page espace-admin">
       <Synchro magasin={magasin} />
       <h1>Finances &amp; recettes</h1>
+      <div className="carte carte-verte">
+        <h3 style={{ marginTop: 0 }}>Centre des opérations (0.9.8)</h3>
+        <p className="etiquette">Commandes, paiements, livraisons, crédit, retours et registre réconcilié — une seule source (EXEMPLE, SIMULÉ).</p>
+        <button type="button" className="btn btn-primaire" onClick={() => onNaviguer?.('operations')}>Ouvrir les opérations</button>
+      </div>
       <p className="etiquette">Tous les montants sont fictifs (EXEMPLE). Prix d’achat EXEMPLE par référence.</p>
       <RegleConfidentialite />
 
@@ -3138,6 +3143,11 @@ export function MenuAdmin({
     <div className="page espace-admin">
       <Synchro magasin={magasin} />
       <h1>Menu admin</h1>
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Opérations, retours &amp; photos (0.9.8)</h3>
+        <p className="etiquette">Centre des opérations, registre des paiements, retours/remboursements, photos et produits à approuver, demandes de produits (EXEMPLE, SIMULÉ).</p>
+        <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('operations')}>Ouvrir les opérations</button>
+      </div>
       <p className="etiquette">Toutes les sections de l’admin central — données EXEMPLE.</p>
       <RegleConfidentialite />
       <div className="carte">

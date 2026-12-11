@@ -63,6 +63,7 @@ import { CarteLivraison } from '../components/CarteLivraison';
 import type { ArretCarte } from '../components/CarteLivraison';
 import { FilMessages } from '../components/FilMessages';
 import { commandesRecuesLivreur, libelleStatut, lienNavigationExterne, messagesPourCommande } from '../lib/circuit';
+import { EspecesLivreur098 } from './Operations098';
 
 type Magasin = ReturnType<typeof useMagasin>;
 
@@ -1238,6 +1239,7 @@ export function CaisseLivreur({ magasin }: { magasin: Magasin }) {
     <div className="page">
       <Synchro magasin={magasin} />
       <h1>Ma caisse du jour</h1>
+      <div id="ancre-especes-098"><EspecesLivreur098 /></div>
       <p className="etiquette">Connecté : {tournee.livreur}</p>
       <p className="etiquette">{tournee.jour} · Données EXEMPLE.</p>
       <div className="bandeau-exemple">
