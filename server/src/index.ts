@@ -67,6 +67,10 @@ import { traiterAction, normaliserMotifSignalement, type ActionSyncRecue } from 
 import { boutiquesDuProduit, creerProduit, modifierProduit, produitVisible, retirerProduit } from './lib/catalogue.js';
 import { calculerInventaireBoutique } from './lib/inventaire.js';
 import { calculerStocks, jourCourant } from './lib/stock.js';
+import {
+  contientSecretPaiement, deciderRetourServeur, demandesProduit098, montant098Valide,
+  propositions098, reconciliation098, remises098, retours098, validerImageProduit, validerRetour,
+} from './lib/operations098.js';
 
 const prisma = new PrismaClient();
 export const app = express();
@@ -1277,6 +1281,102 @@ app.get('/api/transactions/:reference', exigerRole('ADMIN'), async (req, res) =>
     return;
   }
   res.json(serialiserTransaction(ligne));
+});
+
+
+// --- Opérations 0.9.8 (EXEMPLE / SIMULÉ, état mémoire de démonstration) -----
+app.get('/api/operations098/reconciliation', exigerRole('ADMIN'), (_req, res) => {
+  res.json(reconciliation098());
+});
+app.post('/api/retours', exigerRole('BOUTIQUIER'), (req, res) => {
+  // boutiqueId = session uniquement (jamais le corps) ; un boutiquier sans
+  // boutique est déjà refusé par le garde-fou global ci-dessus.
+  const r = validerRetour((req.body ?? {}) as Record<string, unknown>, req.boutiqueId);
+  if (r.erreur || !r.retour) { res.status(contientSecretPaiement(req.body) ? 422 : 400).json({ erreur: r.erreur }); return; }
+  const retour = { ...r.retour, id: `R-${retours098.length + 1}`, statut: 'demandee' as const, simulation: true as const };
+  retours098.unshift(retour);
+  res.status(201).json(retour);
+});
+app.get('/api/retours', exigerRole('ADMIN', 'BOUTIQUIER'), (req, res) => {
+  res.json(req.role === 'ADMIN' ? retours098 : retours098.filter((r) => r.boutiqueId === req.boutiqueId));
+});
+app.patch('/api/retours/:id/decision', exigerRole('ADMIN'), (req, res) => {
+  if (contientSecretPaiement(req.body)) { res.status(422).json({ erreur: 'Numéro de carte, PIN ou CVV refusé : masqué uniquement.' }); return; }
+  const i = retours098.findIndex((r) => r.id === String(req.params.id));
+  if (i < 0) { res.status(404).json({ erreur: 'Demande de retour introuvable.' }); return; }
+  const r = deciderRetourServeur(retours098[i], (req.body ?? {}) as Record<string, unknown>);
+  if (r.erreur || !r.retour) { res.status(400).json({ erreur: r.erreur }); return; }
+  retours098[i] = r.retour;
+  res.json(r.retour);
+});
+app.post('/api/remises-especes', exigerRole('LIVREUR'), (req, res) => {
+  if (contientSecretPaiement(req.body)) { res.status(422).json({ erreur: 'Numéro de carte, PIN ou CVV refusé : masqué uniquement.' }); return; }
+  const montant = req.body?.montant; const ecart = req.body?.ecart ?? 0;
+  if (!montant098Valide(montant, 0) || !montant098Valide(ecart, 0)) {
+    res.status(400).json({ erreur: 'Montant et écart en FCFA entiers, finis et plafonnés, requis.' }); return;
+  }
+  // Livreur = identité de session, jamais le corps de la requête.
+  const remise = { id: `TRX-RMB-2026-1219-${String(remises098.length + 1).padStart(2, '0')}`,
+    livreur: req.nom ?? 'Livreur (EXEMPLE)', montant: montant as number, ecart: ecart as number,
+    statut: 'en_attente_admin' as const, simulation: true as const };
+  remises098.unshift(remise);
+  res.status(201).json(remise);
+});
+app.get('/api/remises-especes', exigerRole('ADMIN', 'LIVREUR'), (req, res) => {
+  res.json(req.role === 'ADMIN' ? remises098 : remises098.filter((r) => r.livreur === req.nom));
+});
+app.patch('/api/remises-especes/:id/confirmer', exigerRole('ADMIN'), (req, res) => {
+  const remise = remises098.find((r) => r.id === String(req.params.id));
+  if (!remise) { res.status(404).json({ erreur: 'Remise introuvable.' }); return; }
+  remise.statut = 'confirmee';
+  res.json(remise);
+});
+app.post('/api/propositions-produit', exigerRole('BOUTIQUIER'), (req, res) => {
+  if (contientSecretPaiement(req.body)) { res.status(422).json({ erreur: 'Numéro de carte, PIN ou CVV refusé : masqué uniquement.' }); return; }
+  const image = validerImageProduit(req.body?.photo);
+  if (image.erreur) { res.status(422).json({ erreur: image.erreur }); return; }
+  const nom = String(req.body?.nom ?? '').trim(); const prix = req.body?.prix;
+  if (nom.length < 3 || !montant098Valide(prix, 1000)) {
+    res.status(400).json({ erreur: 'Nom (3 lettres minimum) et prix proposé (1 000 FCFA minimum, plafonné) requis.' }); return;
+  }
+  // Photo réellement conservée (bornée), boutiqueId de session uniquement.
+  const proposition = { id: `PROP-${propositions098.length + 1}`, boutiqueId: req.boutiqueId as string,
+    nom: nom.slice(0, 120), type: String(req.body?.type ?? 'Autre').slice(0, 60), prix: prix as number,
+    photoReference: image.valeur ?? null, statut: 'en_attente_validation' as const };
+  propositions098.unshift(proposition);
+  res.status(201).json(proposition);
+});
+app.get('/api/propositions-produit', exigerRole('ADMIN', 'BOUTIQUIER'), (req, res) => {
+  res.json(req.role === 'ADMIN' ? propositions098 : propositions098.filter((x) => x.boutiqueId === req.boutiqueId));
+});
+app.patch('/api/propositions-produit/:id/decision', exigerRole('ADMIN'), (req, res) => {
+  if (contientSecretPaiement(req.body)) { res.status(422).json({ erreur: 'Numéro de carte, PIN ou CVV refusé : masqué uniquement.' }); return; }
+  const proposition = propositions098.find((x) => x.id === String(req.params.id));
+  if (!proposition) { res.status(404).json({ erreur: 'Proposition introuvable.' }); return; }
+  if (proposition.statut !== 'en_attente_validation') { res.status(409).json({ erreur: 'Cette proposition a déjà été traitée.' }); return; }
+  if (req.body?.decision === 'refuser') {
+    const motifRefus = String(req.body?.motifRefus ?? '').trim();
+    if (!motifRefus) { res.status(400).json({ erreur: 'Motif du refus obligatoire, visible par le boutiquier.' }); return; }
+    proposition.statut = 'refusee'; proposition.motifRefus = motifRefus;
+  } else if (req.body?.decision === 'approuver') {
+    proposition.statut = 'approuvee';
+  } else { res.status(400).json({ erreur: 'Décision invalide : approuver ou refuser.' }); return; }
+  res.json(proposition);
+});
+app.post('/api/demandes-produit', exigerRole('BOUTIQUIER'), (req, res) => {
+  if (contientSecretPaiement(req.body)) { res.status(422).json({ erreur: 'Numéro de carte, PIN ou CVV refusé : masqué uniquement.' }); return; }
+  const image = validerImageProduit(req.body?.photo);
+  if (image.erreur) { res.status(422).json({ erreur: image.erreur }); return; }
+  // Photo réellement conservée (bornée), boutiqueId de session uniquement.
+  const demande = { id: `DEM-${demandesProduit098.length + 1}`, boutiqueId: req.boutiqueId as string,
+    nom: String(req.body?.nom ?? 'Produit photographié').slice(0, 120),
+    precision: String(req.body?.precision ?? '').slice(0, 300), statut: 'en_attente' as const,
+    photo: image.valeur ?? null };
+  demandesProduit098.unshift(demande);
+  res.status(201).json(demande);
+});
+app.get('/api/demandes-produit', exigerRole('ADMIN', 'BOUTIQUIER'), (req, res) => {
+  res.json(req.role === 'ADMIN' ? demandesProduit098 : demandesProduit098.filter((x) => x.boutiqueId === req.boutiqueId));
 });
 
 // --- Boutiques (admin + animateur de quartier) -------------------------------

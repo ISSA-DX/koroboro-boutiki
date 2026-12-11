@@ -56,6 +56,7 @@ import {
   TourneesAdmin,
 } from './screens/Admin';
 import { CaisseLivreur, FileLivreur, HistoriqueLivreur, TourneeLivreur } from './screens/Livreur';
+import { CentreOperationsAdmin, MesPaiementsBoutiquier, ProposerProduit098, RecherchePhoto098 } from './screens/Operations098';
 import { FileAnimateur, QuartierAnimateur, QUARTIER, VisitesAnimateur } from './screens/Animateur';
 
 /* --- Navigation par onglets -------------------------------------------------- */
@@ -246,6 +247,9 @@ const PARENT_DETAIL: Record<string, string> = {
   notifications: 'accueil',
   'fiche-client': 'cahier',
   'moyens-paiement': 'boutique',
+  'mes-paiements': 'commandes',
+  'proposer-produit': 'catalogue',
+  'recherche-photo': 'catalogue',
 };
 
 /* --- Tiroir hamburger par rôle (0.9.5, maquettes approuvées) ---------------
@@ -261,7 +265,7 @@ const PARENT_DETAIL: Record<string, string> = {
 interface AxeTiroir {
   label: string;
   onglet: string;
-  detailVue?: 'inventaire' | 'stock' | 'notifications' | 'moyens-paiement';
+  detailVue?: 'inventaire' | 'stock' | 'notifications' | 'moyens-paiement' | 'mes-paiements' | 'proposer-produit' | 'recherche-photo';
   ancre?: string;
 }
 
@@ -276,6 +280,9 @@ const MENU_TIROIR: Record<Role, AxeTiroir[]> = {
     { label: 'Mon stock', onglet: 'catalogue', detailVue: 'stock' },
     { label: 'Notifications', onglet: 'accueil', detailVue: 'notifications' },
     { label: 'Moyens de paiement', onglet: 'boutique', detailVue: 'moyens-paiement' },
+    { label: 'Mes paiements', onglet: 'commandes', detailVue: 'mes-paiements' },
+    { label: 'Proposer un produit', onglet: 'catalogue', detailVue: 'proposer-produit' },
+    { label: 'Rechercher par photo', onglet: 'catalogue', detailVue: 'recherche-photo' },
   ],
   admin: [
     { label: 'Tableau de bord', onglet: 'accueil' },
@@ -288,6 +295,8 @@ const MENU_TIROIR: Record<Role, AxeTiroir[]> = {
     { label: 'Fournisseurs', onglet: 'fournisseurs' },
     { label: 'Promotions', onglet: 'promotions' },
     { label: 'Paiements', onglet: 'paiements' },
+    { label: 'Opérations', onglet: 'operations' },
+    { label: 'Rechercher par photo', onglet: 'recherche-photo-admin' },
     { label: 'Comptes', onglet: 'demandes' },
     { label: 'Menu', onglet: 'menu' },
   ],
@@ -296,6 +305,7 @@ const MENU_TIROIR: Record<Role, AxeTiroir[]> = {
     { label: 'Carte de ma tournée', onglet: 'tournee', ancre: 'ancre-carte-tournee' },
     { label: 'Commandes reçues', onglet: 'tournee', ancre: 'ancre-commandes-recues' },
     { label: 'Caisse', onglet: 'caisse' },
+    { label: 'Espèces & caisse', onglet: 'caisse', ancre: 'ancre-especes-098' },
     { label: 'Historique', onglet: 'historique' },
     { label: 'File', onglet: 'file' },
   ],
@@ -304,6 +314,7 @@ const MENU_TIROIR: Record<Role, AxeTiroir[]> = {
     { label: 'Quartier', onglet: 'quartier' },
     { label: 'Diagnostics', onglet: 'quartier', ancre: 'ancre-diagnostics' },
     { label: 'Aide à la commande', onglet: 'quartier', ancre: 'ancre-aide-commande' },
+    { label: 'Alertes argent', onglet: 'quartier', ancre: 'ancre-alertes-098' },
     { label: 'File', onglet: 'file' },
   ],
 };
@@ -334,6 +345,12 @@ const ICONE_AXE: Record<string, NomIcone> = {
   Fournisseurs: 'camion',
   Promotions: 'pourcent',
   Paiements: 'carte',
+  Opérations: 'caisse',
+  'Mes paiements': 'carte',
+  'Proposer un produit': 'colis',
+  'Rechercher par photo': 'oeil',
+  'Espèces & caisse': 'caisse',
+  'Alertes argent': 'cloche',
   Comptes: 'utilisateur',
   Menu: 'menu-points',
   Caisse: 'caisse',
@@ -576,7 +593,7 @@ export default function App() {
   // spec v2 : 5 destinations max + tiroir/menu).
   // 0.9.7 (§13.2) : 'finances' est visible, 'tournees' devient masqué
   // (joignable par tiroir / tableau de bord / « À faire »).
-  const ongletsAdminCaches = ['tournees', 'fournisseurs', 'notifications', 'promotions', 'paiements', 'demandes'];
+  const ongletsAdminCaches = ['tournees', 'boutiques', 'fournisseurs', 'notifications', 'promotions', 'paiements', 'demandes', 'operations', 'recherche-photo-admin'];
   const idsAutorises =
     role === 'admin'
       ? [...onglets.map((o) => o.id), ...ongletsAdminCaches]
@@ -808,7 +825,7 @@ export default function App() {
               })}
             </nav>
             <div className="tiroir-pied">
-              Koroboro Boutiki · v0.9.7
+              Koroboro Boutiki · v0.9.8
               <br />
               Démo hors ligne — paiements simulés
             </div>
@@ -844,6 +861,13 @@ export default function App() {
       )}
       {role === 'boutiquier' && detail?.vue === 'moyens-paiement' && (
         <MoyensPaiementBoutiquier magasin={magasin} nav={nav} />
+      )}
+      {role === 'boutiquier' && detail?.vue === 'mes-paiements' && (
+        <MesPaiementsBoutiquier magasin={magasin} allerMoyens={() => setDetail({ vue: 'moyens-paiement' })} />
+      )}
+      {role === 'boutiquier' && detail?.vue === 'proposer-produit' && <ProposerProduit098 magasin={magasin} />}
+      {role === 'boutiquier' && detail?.vue === 'recherche-photo' && (
+        <RecherchePhoto098 magasin={magasin} role="boutiquier" allerCatalogue={() => nav.allerOnglet('catalogue')} />
       )}
 
       {(!detail || role !== 'boutiquier') && (
@@ -894,6 +918,10 @@ export default function App() {
           {role === 'admin' && ongletActif === 'notifications' && <NotificationsAdmin magasin={magasin} />}
           {role === 'admin' && ongletActif === 'promotions' && <PromotionsAdmin magasin={magasin} />}
           {role === 'admin' && ongletActif === 'paiements' && <PaiementsAdmin magasin={magasin} />}
+          {role === 'admin' && ongletActif === 'operations' && <CentreOperationsAdmin magasin={magasin} />}
+          {role === 'admin' && ongletActif === 'recherche-photo-admin' && (
+            <RecherchePhoto098 magasin={magasin} role="admin" allerCatalogue={() => setOnglet('prix')} />
+          )}
           {role === 'admin' && ongletActif === 'demandes' && <DemandesInscriptionAdmin magasin={magasin} />}
           {role === 'admin' && ongletActif === 'menu' && <MenuAdmin magasin={magasin} onNaviguer={setOnglet} onRevoirGuide={revoirLeGuide} />}
 

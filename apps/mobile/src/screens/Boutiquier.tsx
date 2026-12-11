@@ -28,6 +28,7 @@ import { SuiviCommande } from '../components/parcours';
 import { FilMessages } from '../components/FilMessages';
 import { Icone } from '../components/icones';
 import { libelleStatut, messagesPourCommande, tonStatut } from '../lib/circuit';
+import { PhotoCatalogue098 } from './Operations098';
 
 type Magasin = ReturnType<typeof useMagasin>;
 
@@ -42,6 +43,9 @@ export type VueBoutiquier =
   | { vue: 'notifications' }
   | { vue: 'fiche-client'; creditId: string }
   | { vue: 'moyens-paiement' }
+  | { vue: 'mes-paiements' }
+  | { vue: 'proposer-produit' }
+  | { vue: 'recherche-photo' }
   | { vue: 'detail-produit'; produitId: string };
 
 export interface NavigationBoutiquier {
@@ -705,6 +709,12 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
           </button>
         )}
       </div>
+      <div className="rangee-actions" style={{ marginBottom: 12 }}>
+        <button type="button" className="btn btn-secondaire" aria-label="Rechercher par photo" onClick={() => nav.aller({ vue: 'recherche-photo' })}>Rechercher par photo</button>
+        <button type="button" className="btn btn-secondaire" onClick={() => nav.aller({ vue: 'proposer-produit' })}>+ Proposer un produit</button>
+      </div>
+      <p className="etiquette">Proposer un produit : photo et informations envoyées à l’admin pour validation. Rechercher par photo : photographiez un produit pour voir quelles boutiques l’ont en stock (EXEMPLE).</p>
+      <PhotoCatalogue098 magasin={magasin} />
       <div className="chips">
         {categories.map((c) => (
           <button key={c} type="button" className={`chip ${categorie === c ? 'actif' : ''}`} onClick={() => setCategorie(c)}>
@@ -757,6 +767,7 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
                 )}
                 {promo && <span className="badge-photo badge-photo-promo">Promo {libellePromotion(promo)}</span>}
                 {nouveau && <span className="badge-photo badge-photo-nouveau"><Icone nom="losange" taille={10} /> Nouveau</span>}
+                {p.image === '/images/logo-symbole.png' && <span className="badge-photo badge-photo-stock-ambre">Sans photo</span>}
               </div>
               <div className="corps">
                 <div className="nom">{p.nom}</div>

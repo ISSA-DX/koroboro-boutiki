@@ -1919,3 +1919,12 @@ button.kpi-bouton .admin-kpi-label::after { content: ' ›'; }
   color: #92400e; background: #fef3c7; border: 1px dashed #d97706;
   border-radius: 999px; padding: 2px 8px;
 }
+
+/* 0.9.8 — paiements/opérations/photos : aucun débordement à 360 px. */
+.puces { flex-wrap: wrap; overflow-x: visible; }
+.puces .chip { min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }
+.ligne { display: flex; align-items: center; flex-wrap: wrap; }
+.champ { display: block; }
+.champ input, .champ select, .champ textarea { width: 100%; max-width: 100%; box-sizing: border-box; }
+.carte { overflow-wrap: anywhere; }
+.carte img { max-width: 100%; }

@@ -36,6 +36,7 @@ import { formaterDate } from '../lib/store';
 import { BarreSynchro, FileActions } from '../components/ui';
 import { Icone } from '../components/icones';
 import { TitreEtape } from '../components/parcours';
+import { AlertesAnimateur098 } from './Operations098';
 
 type Magasin = ReturnType<typeof useMagasin>;
 
@@ -517,6 +518,7 @@ export function QuartierAnimateur({
     <div className="page">
       <Synchro magasin={magasin} />
       <h1>Mon quartier</h1>
+      <div id="ancre-alertes-098"><AlertesAnimateur098 /></div>
       <p className="etiquette">{QUARTIER} · Données EXEMPLE. Vous ne voyez jamais les marges du réseau ni les autres quartiers.</p>
 
       {/* 0.9.7 §8.1 : 4 KPI cliquables (grille 2 colonnes, couleur
