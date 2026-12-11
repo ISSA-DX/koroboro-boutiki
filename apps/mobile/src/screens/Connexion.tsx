@@ -523,7 +523,7 @@ export function PiedConnexion({ magasin }: { magasin: Magasin }) {
         {horsLigne ? 'Revenir en ligne (démonstration)' : 'Simuler le mode hors ligne'}
       </button>
       <p className="etiquette centre">
-        Version 0.9.8 — connexion et inscription · Français simple · Prix en FCFA, toujours datés ·
+        Version 0.9.9 — connexion et inscription · Français simple · Prix en FCFA, toujours datés ·
         Aucune carte bancaire · Loi malienne n° 2013-015 (APDP)
       </p>
     </>
@@ -750,7 +750,7 @@ export function EcranEntree({
           </button>
         </div>
       </div>
-      <div className="roles-grille">
+      <div className="roles-grille roles-grille-boutons">
         <div className="role-cell">
           <button type="button" className="role-carte role-livreur" aria-label="Livreur" onClick={() => onChoisir('livreur')}>
             <span className="role-icone" aria-hidden="true">

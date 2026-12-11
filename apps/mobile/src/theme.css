@@ -1272,14 +1272,20 @@ html.gros-caracteres .btn, .gros-caracteres .btn { font-size: 19px; }
 .etape-libelle { margin-left: 2px; }
 /* Cartes de rôle : même grammaire que les cartes produit v3. */
 .roles-liste { display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; }
-.roles-grille { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.roles-grille { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: stretch; }
 /* 0.9.4 — débordements (entrée, 390/360 px) : en horizontal, « Animateur »
    + icône 52 px + chevron ne tiennent pas dans une colonne de ~160 px
    (page mesurée à 432 px, carte « Animateur » coupée). Les cartes de la
    grille passent en vertical (maquette 12 : icône en haut, titre +
    description dessous) et le chevron devient absolu en haut à droite : il
    ne consomme plus de largeur, mais reste visible (SVG 26 px, comme avant). */
+/* 0.9.9 — alignement Livreur/Animateur (retour d'Issa sur téléphone) :
+   la carte grandit dans sa colonne (flex: 1) pour que les deux cartes
+   aient la même hauteur malgré des descriptions de longueurs
+   différentes, et le bouton « Continuer comme… » reste collé en bas :
+   les deux boutons partagent alors les mêmes bords haut et bas. */
 .roles-grille .role-carte {
+  flex: 1 1 auto;
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
@@ -1322,6 +1328,18 @@ html.gros-caracteres .btn, .gros-caracteres .btn { font-size: 19px; }
 .pastille-mode-animateur { background: #dcfce7; color: #15803d; }
 .role-cell { display: flex; flex-direction: column; gap: 6px; }
 .btn-continuer { width: 100%; min-height: 44px; }
+/* 0.9.9 — même hauteur forcée dans les deux colonnes (libellé sur deux
+   lignes à 360/390 px) : bords haut et bas identiques des deux côtés. */
+.roles-grille .btn-continuer { flex: 0 0 auto; min-height: 72px; }
+/* 0.9.9 (suite) — à 390 px « Continuer comme Animateur » passe sur trois
+   lignes contre deux pour le Livreur : une hauteur minimale ne suffit
+   pas à égaliser les bords hauts. Les deux cellules deviennent
+   transparentes (display: contents) et la grille prend deux rangées
+   (cartes 1fr, boutons auto) remplies en colonnes : chaque bouton est
+   étiré à la hauteur de la rangée commune, donc mêmes bords haut et bas
+   quel que soit le nombre de lignes. */
+.roles-grille-boutons { grid-template-rows: 1fr auto; grid-auto-flow: column; }
+.roles-grille-boutons .role-cell { display: contents; }
 .roles-grille .role-carte .role-detail { flex-basis: auto; width: 100%; }
 /* Phrase du rôle sur l'écran de connexion du rôle (toujours visible). */
 .role-description { color: var(--accent-fonce); font-weight: 700; }
