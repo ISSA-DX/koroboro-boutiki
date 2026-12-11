@@ -136,13 +136,13 @@ export function CarteLivraison({
           />
           {/* v0.9.4 (maquette 11) : légende des couleurs sous la carte. */}
           <div className="legende-carte" aria-label="Légende de la carte">
-            <span><i aria-hidden="true" className="cle cle-vert" />Vert = livré</span>
+            <span><i aria-hidden="true" className="cle cle-vert" />Vert = Livré</span>
             {' · '}
-            <span><i aria-hidden="true" className="cle cle-rouge" />Rouge = problème</span>
+            <span><i aria-hidden="true" className="cle cle-rouge" />Rouge = Problème</span>
             {' · '}
-            <span><i aria-hidden="true" className="cle cle-ambre" />Ambre = en cours</span>
+            <span><i aria-hidden="true" className="cle cle-ambre" />Ambre = Prochain</span>
             {' · '}
-            <span><i aria-hidden="true" className="cle cle-gris" />Gris = à venir</span>
+            <span><i aria-hidden="true" className="cle cle-gris" />Gris = À livrer</span>
           </div>
           <p className="etiquette">
             Fond OpenStreetMap · Positions EXEMPLE · Itinéraire à vol d'oiseau (EXEMPLE).

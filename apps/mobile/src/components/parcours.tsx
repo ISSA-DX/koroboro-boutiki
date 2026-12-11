@@ -18,16 +18,18 @@ type Niveau = 'ok' | 'ambre' | 'rouge';
 /** Étapes du suivi vues par le boutiquier (v0.9.0, circuit livreur D39) :
  *  mêmes statuts que l'admin et le livreur — une commande « Assignée au
  *  livreur » ou « En livraison » se lit partout avec le même mot. */
+// 0.9.7 (spec §1.1/§3.1, Q9) : frise à 4 étapes — le statut
+// « en_attente » est couvert par l'absence d'étape faite + la pastille
+// de statut. Le nom du livreur ne s'affiche qu'à l'étape 3.
 const ETAPES_SUIVI: { cle: string; label: string; statuts: StatutCommande[] }[] = [
-  { cle: 'envoyee', label: 'Envoyée', statuts: ['en_attente', 'confirmee', 'preparee', 'assignee', 'acceptee', 'en_route', 'livree', 'livree_partielle', 'receptionnee'] },
   { cle: 'recue', label: 'Reçue par Koroboro', statuts: ['confirmee', 'preparee', 'assignee', 'acceptee', 'en_route', 'livree', 'livree_partielle', 'receptionnee'] },
-  { cle: 'assignee', label: 'Assignée au livreur', statuts: ['assignee', 'acceptee', 'en_route', 'livree', 'livree_partielle', 'receptionnee'] },
-  { cle: 'route', label: 'En route', statuts: ['en_route', 'livree', 'livree_partielle', 'receptionnee'] },
+  { cle: 'preparee', label: 'Préparée', statuts: ['preparee', 'assignee', 'acceptee', 'en_route', 'livree', 'livree_partielle', 'receptionnee'] },
+  { cle: 'route', label: 'En livraison', statuts: ['en_route', 'livree', 'livree_partielle', 'receptionnee'] },
   { cle: 'livree', label: 'Livrée', statuts: ['livree', 'livree_partielle', 'receptionnee'] },
 ];
 
 /** Frise de suivi : de l'envoi à la livraison, avec la prise en compte par l'admin. */
-export function SuiviCommande({ commande }: { commande: Commande }) {
+export function SuiviCommande({ commande, livreur }: { commande: Commande; livreur?: string }) {
   if (commande.statut === 'refusee') {
     return <div className="bandeau-erreur">Commande refusée par l’équipe Koroboro. Votre animateur vous appelle pour en parler.</div>;
   }
@@ -49,17 +51,22 @@ export function SuiviCommande({ commande }: { commande: Commande }) {
       </div>
     );
   }
+  // 0.9.7 : étape faite = coche verte ; première étape non faite =
+  // étape en cours (numéro + gras) ; les suivantes sont à venir (grises).
+  const indexEnCours = ETAPES_SUIVI.findIndex((e) => !e.statuts.includes(commande.statut));
   return (
-    // v0.9.4 (audit C §7) : 5 étapes en 5 colonnes — en grille 4 colonnes,
-    // « Livrée » retournait à la ligne et le connecteur était cassé.
-    <ol className="frise frise-5" aria-label="Suivi de la commande">
-      {ETAPES_SUIVI.map((e) => {
+    <ol className="frise frise-4" aria-label="Suivi de la commande">
+      {ETAPES_SUIVI.map((e, i) => {
         const faite = e.statuts.includes(commande.statut);
+        const enCours = !faite && i === indexEnCours;
+        const label = e.cle === 'route' && livreur ? `En livraison — ${livreur}` : e.label;
         return (
-          <li key={e.cle} className={faite ? 'faite' : ''}>
-            <span className="frise-point" aria-hidden="true">{faite ? <Icone nom="coche" taille={16} /> : null}</span>
-            <span>{e.label}</span>
-            <span className="sr-only">{faite ? ' — fait' : ' — pas encore'}</span>
+          <li key={e.cle} className={faite ? 'faite' : enCours ? 'en-cours' : ''}>
+            <span className="frise-point" aria-hidden="true">
+              {faite ? <Icone nom="coche" taille={16} /> : enCours ? i + 1 : null}
+            </span>
+            <span>{label}</span>
+            <span className="sr-only">{faite ? ' — fait' : enCours ? ' — en cours' : ' — pas encore'}</span>
           </li>
         );
       })}
