@@ -831,7 +831,7 @@ export function useMagasin() {
 
   /**
    * Applique une réception détaillée (B26) : seul le conforme entre en
-   * stock, les écarts (abîmé / manquant) sont tracés. Renvoie un message
+   * stock, les écarts (endommagé / manquant) sont tracés. Renvoie un message
    * d'erreur, ou undefined si tout va bien. La réception part aussi au
    * serveur (charge 'reception', docs/SYNC.md) — la commande est créée
    * sur le serveur avant, dans l'ordre FIFO de la file.
@@ -849,7 +849,7 @@ export function useMagasin() {
         return 'Quantités reçues invalides (nombres entiers de 0 ou plus).';
       }
       if (l.conforme + l.abime > attendue.quantite) {
-        return `Reçu + abîmé dépasse la quantité commandée pour ${attendue.nom} (${attendue.quantite}).`;
+        return `Reçu + endommagé dépasse la quantité commandée pour ${attendue.nom} (${attendue.quantite}).`;
       }
     }
     const date = formaterDate(new Date());

@@ -82,10 +82,10 @@ export type StatutCommande =
 /** Libellé + ton de pastille partagés pour chaque statut (v0.9.0). */
 export const LIBELLES_STATUT_COMMANDE: Record<StatutCommande, { label: string; ton: 'ok' | 'ambre' | 'rouge' | 'bleu' | 'gris' }> = {
   en_attente: { label: 'Envoyée — en attente', ton: 'ambre' },
-  confirmee: { label: 'Validée par Koroboro', ton: 'bleu' },
-  preparee: { label: 'En préparation', ton: 'bleu' },
-  assignee: { label: 'Assignée au livreur', ton: 'bleu' },
-  acceptee: { label: 'Acceptée par le livreur', ton: 'bleu' },
+  confirmee: { label: 'Validée par Koroboro', ton: 'ambre' },
+  preparee: { label: 'En préparation', ton: 'ambre' },
+  assignee: { label: 'Assignée au livreur', ton: 'ambre' },
+  acceptee: { label: 'Acceptée par le livreur', ton: 'ambre' },
   en_route: { label: 'En livraison', ton: 'ambre' },
   livree: { label: 'Livrée', ton: 'ok' },
   livree_partielle: { label: 'Livrée (partiel)', ton: 'ambre' },
@@ -180,7 +180,7 @@ export const MOTIFS_SIGNALEMENT = [
   'Boutique fermée',
   'Client absent',
   'Retard',
-  'Colis abîmé',
+  'Colis endommagé',
   'Produit manquant',
   'Refus partiel',
   'Route impraticable',
@@ -307,10 +307,10 @@ export interface LivraisonConfirmee {
   recuPar: string;
   creeLe: string;
   /** Vrai si une partie de la commande n'a pas été livrée (manquant /
-   *  abîmé) : la livraison est confirmée pour les lignes livrées et un
+   *  endommagé) : la livraison est confirmée pour les lignes livrées et un
    *  signalement est envoyé automatiquement pour le reste (v0.6.0). */
   partielle: boolean;
-  /** Lignes non livrées (manquant / abîmé) — vides si livraison complète. */
+  /** Lignes non livrées (manquant / endommagé) — vides si livraison complète. */
   lignesNonLivrees: { nom: string; quantite: number; etat: 'manquant' | 'abime' }[];
 }
 
@@ -381,7 +381,7 @@ export interface RemiseCaisse {
 }
 
 /** État d'une ligne de commande vérifiée par le livreur à l'arrêt
- *  (v0.6.0, livraison partielle) : livrée, manquante ou abîmée. */
+ *  (v0.6.0, livraison partielle) : livrée, manquante ou endommagée. */
 export type EtatLigneLivraison = 'livre' | 'manquant' | 'abime';
 
 /** Valeur des lignes livrées (prix unitaire × quantité) — sert au
@@ -395,7 +395,7 @@ export function montantLivre(
   return lignes.reduce((s, l, i) => (etats[i] === 'manquant' || etats[i] === 'abime' ? s : s + l.prix * l.quantite), 0);
 }
 
-/** Lignes non livrées d'un arrêt, avec leur état (manquant / abîmé). */
+/** Lignes non livrées d'un arrêt, avec leur état (manquant / endommagé). */
 export function lignesNonLivrees(
   lignes: LigneCommande[],
   etats: Record<number, EtatLigneLivraison>,
@@ -496,10 +496,10 @@ export interface JournalCredit {
 
 // --- Liste de prix hebdomadaire (EXEMPLE, datée — règle CDC n° 6) -----------
 export const LISTE_PRIX = {
-  id: 'LP-2026-49',
+  id: 'LP-2026-1213',
   label: 'Liste de prix de la semaine',
-  valideDu: '05 déc. 2026',
-  valideAu: '12 déc. 2026',
+  valideDu: '13 déc. 2026',
+  valideAu: '19 déc. 2026',
   mention: 'EXEMPLE — prix fictifs, à confirmer par Issa',
 };
 
@@ -728,8 +728,8 @@ export const COMMANDES_GRAINE: Commande[] = [
 
 // --- Tournée du jour (EXEMPLE) -------------------------------------------------
 export const TOURNEE: Tournee = {
-  id: 'T-2026-12-12',
-  jour: 'Samedi 12 déc. 2026',
+  id: 'T-2026-12-19',
+  jour: 'Samedi 19 déc. 2026',
   quartier: 'Kalaban Coura',
   livreur: 'Moussa Traoré',
   grossiste: 'Grossiste Exemple',
@@ -746,8 +746,8 @@ export const TOURNEE: Tournee = {
 export const TOURNEES: Tournee[] = [
   TOURNEE,
   {
-    id: 'T-2026-12-12-SB',
-    jour: 'Samedi 12 déc. 2026',
+    id: 'T-2026-12-19-SB',
+    jour: 'Samedi 19 déc. 2026',
     quartier: 'Sébénikoro',
     livreur: 'Ibrahim Diallo',
     grossiste: 'Grossiste Exemple',
@@ -756,8 +756,8 @@ export const TOURNEES: Tournee[] = [
     ],
   },
   {
-    id: 'T-2026-12-12-BD',
-    jour: 'Samedi 12 déc. 2026',
+    id: 'T-2026-12-19-BD',
+    jour: 'Samedi 19 déc. 2026',
     quartier: 'Badalabougou',
     livreur: 'Seydou Keïta',
     grossiste: 'Grossiste Exemple',
@@ -828,7 +828,7 @@ export const MOUVEMENTS_GRAINE: MouvementStock[] = [
 
 // --- Notifications (EXEMPLE — B16) ---------------------------------------------
 export const NOTIFICATIONS_GRAINE: NotificationBoutiquier[] = [
-  { id: 'N1', type: 'prix', titre: 'Nouvelle liste de prix de la semaine', texte: 'Liste valable du 05 au 12 déc. 2026 (EXEMPLE). Vérifiez les prix avant de commander.', date: '05 déc., 08:00', lue: false },
+  { id: 'N1', type: 'prix', titre: 'Nouvelle liste de prix de la semaine', texte: 'Liste valable du 13 au 19 déc. 2026 (EXEMPLE). Vérifiez les prix avant de commander.', date: '05 déc., 08:00', lue: false },
   { id: 'N2', type: 'livraison', titre: 'Commande KB-2026-0147 en route', texte: 'Livraison prévue samedi. Paiement : espèces à la livraison.', date: '05 déc., 09:20', lue: false },
   { id: 'N3', type: 'stock', titre: 'Huile Dinor 20 L : bientôt en rupture', texte: 'Il reste environ 2 jours de stock. Pensez à commander.', date: '05 déc., 08:05', lue: true },
   { id: 'N4', type: 'systeme', titre: 'Bienvenue sur Koroboro Boutiki', texte: 'Une seule source pour approvisionner votre boutique.', date: '04 déc., 18:00', lue: true },
@@ -842,9 +842,9 @@ export const MESSAGES_GRAINE: MessageLivraison[] = [
 
 // --- Visites de l'animateur (EXEMPLE) ------------------------------------------
 export const VISITES_GRAINE: Visite[] = [
-  { id: 'V1', boutiqueId: 'B104', boutiqueNom: 'Boutique Exemple #104', quartier: 'Kalaban Coura', motif: 'Alerte stock bas (Huile Dinor)', statut: 'a_faire', jour: 'Samedi 12 déc. 2026' },
+  { id: 'V1', boutiqueId: 'B104', boutiqueNom: 'Boutique Exemple #104', quartier: 'Kalaban Coura', motif: 'Alerte stock bas (Huile Dinor)', statut: 'a_faire', jour: 'Samedi 19 déc. 2026' },
   { id: 'V2', boutiqueId: 'B109', boutiqueNom: 'Boutique Exemple #109', quartier: 'Sébénikoro', motif: 'Suivi formation 3-taps', statut: 'faite', jour: 'Vendredi 04 déc. 2026' },
-  { id: 'V3', boutiqueId: 'B105', boutiqueNom: 'Boutique Exemple #105', quartier: 'Kalaban Coura', motif: 'Diagnostic des manques — nouvelle boutique', statut: 'a_faire', jour: 'Samedi 12 déc. 2026' },
+  { id: 'V3', boutiqueId: 'B105', boutiqueNom: 'Boutique Exemple #105', quartier: 'Kalaban Coura', motif: 'Diagnostic des manques — nouvelle boutique', statut: 'a_faire', jour: 'Samedi 19 déc. 2026' },
   { id: 'V4', boutiqueId: 'B106', boutiqueNom: 'Boutique Exemple #106', quartier: 'Kalaban Coura', motif: 'Suivi — première commande', statut: 'a_faire', jour: 'Lundi 14 déc. 2026' },
 ];
 
@@ -964,8 +964,8 @@ export interface Promotion {
 }
 
 export const PROMOTIONS_EXEMPLE: Promotion[] = [
-  { id: 'PR-01', produitId: 'P01', type: 'pourcentage', valeur: 10, debut: '2026-12-05', fin: '2026-12-12', actif: true, creeLe: '05 déc. 2026', creePar: 'Admin central' },
-  { id: 'PR-02', produitId: 'P14', type: 'montant_fixe', valeur: 500, debut: '2026-12-05', fin: '2026-12-12', actif: true, creeLe: '05 déc. 2026', creePar: 'Admin central' },
+  { id: 'PR-01', produitId: 'P01', type: 'pourcentage', valeur: 10, debut: '2026-12-13', fin: '2026-12-19', actif: true, creeLe: '05 déc. 2026', creePar: 'Admin central' },
+  { id: 'PR-02', produitId: 'P14', type: 'montant_fixe', valeur: 500, debut: '2026-12-13', fin: '2026-12-19', actif: true, creeLe: '05 déc. 2026', creePar: 'Admin central' },
 ];
 
 /** Remise en FCFA d'une promotion sur un prix unitaire. */

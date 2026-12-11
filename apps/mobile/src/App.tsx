@@ -1,8 +1,10 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as PointerEventReact } from 'react';
 import type { Role } from './data/seed';
-import { TOURNEE } from './data/seed';
+import { TOURNEE, tourneePour } from './data/seed';
 import { nomUtilisateurConnecte, useMagasin } from './lib/store';
+import { fusionnerCommandes, useAdmin } from './lib/adminStore';
+import { commandesRecuesLivreur } from './lib/circuit';
 import { Feuille } from './components/ui';
 import { Icone } from './components/icones';
 import type { NomIcone } from './components/icones';
@@ -71,12 +73,13 @@ const ONGLETS: Record<Role, Onglet[]> = {
     { id: 'commandes', label: 'Commandes' },
     { id: 'boutique', label: 'Ma boutique' },
   ],
+  // 0.9.7 (§13) : 5 onglets — Tournées sort de la barre (tiroir),
+  // Finances entre dans la barre. Boutiques reste joignable par le tiroir.
   admin: [
     { id: 'accueil', label: 'Accueil' },
     { id: 'commandes', label: 'Commandes' },
     { id: 'prix', label: 'Produits' },
-    { id: 'tournees', label: 'Tournées' },
-    { id: 'boutiques', label: 'Boutiques' },
+    { id: 'finances', label: 'Finances' },
     { id: 'menu', label: 'Menu' },
   ],
   livreur: [
@@ -183,6 +186,7 @@ function IconeNav({ id }: { id: string }) {
           <circle cx="12" cy="19" r="1.8" />
         </svg>
       );
+    case 'finances':
     case 'caisse':
       return (
         <svg {...commun}>
@@ -279,7 +283,8 @@ const MENU_TIROIR: Record<Role, AxeTiroir[]> = {
     { label: 'Produits', onglet: 'prix' },
     { label: 'Tournées', onglet: 'tournees' },
     { label: 'Boutiques', onglet: 'boutiques' },
-    { label: 'Finances', onglet: 'finances' },
+    // 0.9.7 §6 : Finances est dans la barre basse — ne pas la dupliquer
+    // dans le tiroir.
     { label: 'Fournisseurs', onglet: 'fournisseurs' },
     { label: 'Promotions', onglet: 'promotions' },
     { label: 'Paiements', onglet: 'paiements' },
@@ -391,6 +396,9 @@ export default function App() {
   const [guideTermine, setGuideTermine] = useState(false);
   // Vue de détail du boutiquier (hors onglets) : B09, B14, B16, B20–B26.
   const [detail, setDetail] = useState<VueBoutiquier | null>(null);
+  // 0.9.7 (§8.1) : filtre des visites animateur, porté par App comme le
+  // filtre d'inventaire boutiquier.
+  const [filtreVisites, setFiltreVisites] = useState<'diagnostics' | 'sans-commande' | 'a_faire' | null>(null);
   // 0.9.4 : filtre de l'inventaire boutiquier, porté par App et passé en
   // prop `filtre` à MonInventaire. « Alertes » (AccueilBoutiquier, track
   // Boutiquier, déjà en place) ouvre l'inventaire filtré « À surveiller »
@@ -412,6 +420,42 @@ export default function App() {
   const couchesFond = useRef<(HTMLDivElement | null)[]>([]);
   const ondesRef = useRef<HTMLDivElement>(null);
   const role = magasin.etat.role;
+  // 0.9.7 (§6–§8) : compteurs des badges de la barre basse et du tiroir,
+  // calculés localement, sur ce téléphone, depuis les mêmes sources que
+  // les écrans concernés. Badge masqué quand le compteur vaut 0.
+  const admin = useAdmin();
+  const commandesAdminFusionnees = role === 'admin' ? fusionnerCommandes(magasin.etat.commandes, admin.etat) : [];
+  const badgeCommandesAdmin = commandesAdminFusionnees.filter((c) => c.statut === 'en_attente').length;
+  const badgeDemandesAdmin = magasin.etat.demandesInscription.filter((d) => d.statut === 'en_attente').length;
+  // Tournées à valider (tiroir admin) : commandes confirmées en attente
+  // d'affectation à une tournée — même source que TourneesAdmin.
+  const badgeTourneesAdmin = commandesAdminFusionnees.filter(
+    (c) => (c.statut === 'confirmee' || c.statut === 'en_route') && !admin.etat.affectations[c.id],
+  ).length;
+  const badgeBoutiquesAdmin = magasin.boutiques.filter(
+    (b) => b.statut !== 'active' && !admin.etat.boutiquesApprouvees.includes(b.id),
+  ).length;
+  const tourneeLivreur = role === 'livreur' ? tourneePour(nomUtilisateurConnecte(magasin.etat) ?? TOURNEE.livreur) : TOURNEE;
+  const badgeTourneeLivreur = role === 'livreur' ? commandesRecuesLivreur(magasin.etat.commandes, tourneeLivreur.livreur).length : 0;
+  const badgeDiagnosticsAnimateur =
+    role === 'animateur'
+      ? magasin.visites
+          .filter((v) => v.quartier === QUARTIER)
+          .filter((v) => v.statut !== 'faite' && !magasin.etat.visitesFaites.includes(v.id) && !magasin.etat.visitesReportees.includes(v.id))
+          .filter((v) => !magasin.etat.diagnostics.some((d) => d.visiteId === v.id)).length
+      : 0;
+  function badgeOnglet(ongletId: string): number {
+    if (role === 'admin' && ongletId === 'commandes') return badgeCommandesAdmin;
+    if (role === 'admin' && ongletId === 'menu') return badgeDemandesAdmin;
+    if (role === 'livreur' && ongletId === 'tournee') return badgeTourneeLivreur;
+    if (role === 'animateur' && ongletId === 'visites') return badgeDiagnosticsAnimateur;
+    return 0;
+  }
+  function badgeTiroir(labelAxe: string): number {
+    if (role === 'admin' && labelAxe === 'Tournées') return badgeTourneesAdmin;
+    if (role === 'admin' && labelAxe === 'Boutiques') return badgeBoutiquesAdmin;
+    return 0;
+  }
 
   // v0.7.0 (design v2 « Comptoir ») : parallaxe du fond Mali au scroll —
   // facteurs 0,05 / 0,10 / 0,15, requestAnimationFrame, transform
@@ -530,7 +574,9 @@ export default function App() {
   const onglets = ONGLETS[role];
   // Sous-écrans admin accessibles depuis le menu (hors barre de navigation,
   // spec v2 : 5 destinations max + tiroir/menu).
-  const ongletsAdminCaches = ['finances', 'fournisseurs', 'notifications', 'promotions', 'paiements', 'demandes'];
+  // 0.9.7 (§13.2) : 'finances' est visible, 'tournees' devient masqué
+  // (joignable par tiroir / tableau de bord / « À faire »).
+  const ongletsAdminCaches = ['tournees', 'fournisseurs', 'notifications', 'promotions', 'paiements', 'demandes'];
   const idsAutorises =
     role === 'admin'
       ? [...onglets.map((o) => o.id), ...ongletsAdminCaches]
@@ -542,8 +588,14 @@ export default function App() {
   const ongletEffectif =
     role === 'boutiquier' && detail ? (PARENT_DETAIL[detail.vue] ?? ongletActif) : ongletActif;
   // Sur un sous-écran admin, c'est l'onglet « Menu » qui est mis en avant.
+  // 0.9.7 (§13.2) : exception Tournées — aucun onglet bas n'est actif
+  // (afficher « Menu » comme actif pour une tournée serait faux).
   const ongletNavActif =
-    role === 'admin' && ongletsAdminCaches.includes(ongletEffectif) ? 'menu' : ongletEffectif;
+    role === 'admin' && ongletEffectif === 'tournees'
+      ? ''
+      : role === 'admin' && ongletsAdminCaches.includes(ongletEffectif)
+        ? 'menu'
+        : ongletEffectif;
 
   // 0.9.5 (§ 2.1, ex-0.9.4) : navigation du tiroir hamburger — onglet,
   // vue de détail ou ancre (défilement vers l'élément, ajouté par les
@@ -702,7 +754,7 @@ export default function App() {
                   {role === 'boutiquier'
                     ? (magasin.boutiques.find((b) => b.id === magasin.etat.boutiqueId)?.nom ?? 'Ma boutique')
                     : role === 'admin'
-                      ? 'Espace admin'
+                      ? 'Administrateur'
                       : role === 'livreur'
                         ? (nomUtilisateurConnecte(magasin.etat) ?? TOURNEE.livreur)
                         : 'Animateur'}
@@ -711,7 +763,7 @@ export default function App() {
                   {role === 'boutiquier'
                     ? `${magasin.boutiques.find((b) => b.id === magasin.etat.boutiqueId)?.quartier ?? 'Kalaban Coura'} · Boutiquier`
                     : role === 'admin'
-                      ? 'Réseau pilote · Bamako'
+                      ? 'admin@koroboro.example · Réseau Bamako'
                       : role === 'livreur'
                         ? 'Tournée du samedi · Kalaban Coura'
                         : `Quartier ${QUARTIER}`}
@@ -745,6 +797,9 @@ export default function App() {
                       <Icone nom={ICONE_AXE[axe.label]} taille={24} />
                     </span>
                     <span className="tiroir-libelle">{axe.label}</span>
+                    {badgeTiroir(axe.label) > 0 && (
+                      <span className="badge-compte">{badgeTiroir(axe.label)}</span>
+                    )}
                     {axe.label === 'Notifications' && magasin.notificationsNonLues > 0 && (
                       <span className="pastille-compte">{magasin.notificationsNonLues}</span>
                     )}
@@ -753,7 +808,7 @@ export default function App() {
               })}
             </nav>
             <div className="tiroir-pied">
-              Koroboro Boutiki · v0.9.6
+              Koroboro Boutiki · v0.9.7
               <br />
               Démo hors ligne — paiements simulés
             </div>
@@ -847,8 +902,16 @@ export default function App() {
           {role === 'livreur' && ongletActif === 'historique' && <HistoriqueLivreur magasin={magasin} />}
           {role === 'livreur' && ongletActif === 'file' && <FileLivreur magasin={magasin} onRevoirGuide={revoirLeGuide} />}
 
-          {role === 'animateur' && ongletActif === 'visites' && <VisitesAnimateur magasin={magasin} />}
-          {role === 'animateur' && ongletActif === 'quartier' && <QuartierAnimateur magasin={magasin} />}
+          {role === 'animateur' && ongletActif === 'visites' && <VisitesAnimateur magasin={magasin} filtre={filtreVisites ?? undefined} />}
+          {role === 'animateur' && ongletActif === 'quartier' && (
+            <QuartierAnimateur
+              magasin={magasin}
+              onNaviguer={(ongletId, filtre) => {
+                setFiltreVisites(filtre ?? null);
+                setOnglet(ongletId);
+              }}
+            />
+          )}
           {role === 'animateur' && ongletActif === 'file' && <FileAnimateur magasin={magasin} onRevoirGuide={revoirLeGuide} />}
         </>
       )}
@@ -884,18 +947,20 @@ export default function App() {
                 « + Ajouter un produit » de l'onglet Produits (PrixAdmin). */}
             <button
               type="button"
-              className={`${ongletNavActif === o.id ? 'actif' : ''}${role === 'admin' && o.id === 'commandes' ? ' libelle-compact' : ''}`}
+              className={ongletNavActif === o.id ? 'actif' : ''}
               onClick={() => {
                 setDetail(null);
                 setFiltreInventaire(null);
                 setOnglet(o.id);
               }}
               aria-current={ongletNavActif === o.id ? 'page' : undefined}
+              aria-label={badgeOnglet(o.id) > 0 ? `${o.label}, ${badgeOnglet(o.id)} en attente` : undefined}
             >
               <span className="icone" aria-hidden="true">
                 <IconeNav id={o.id} />
               </span>
               <span className="libelle">{o.label}</span>
+              {badgeOnglet(o.id) > 0 && <span className="badge-compte">{badgeOnglet(o.id)}</span>}
             </button>
           </Fragment>
         ))}

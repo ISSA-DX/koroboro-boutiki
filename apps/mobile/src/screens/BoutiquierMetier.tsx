@@ -11,6 +11,7 @@
 
 import { useMemo, useState } from 'react';
 import {
+  LISTE_PRIX,
   PLAFOND_CREDIT_FCFA,
   REGLES,
   joursDeStock,
@@ -128,7 +129,7 @@ export function ConfirmationCommande({
           {commande.lignes.map((l) => `${l.quantite} × ${l.nom}${l.prixAvantPromotion !== undefined ? ` (promo : ${fcfa(l.prixAvantPromotion)} → ${fcfa(l.prix)})` : ''}`).join(', ')}
         </p>
         <p className="etiquette" style={{ color: '#bbf7d0' }}>
-          Prix figés de la liste du {commande.creeLe} (EXEMPLE — liste valable du 05 au 12 déc. 2026).
+          Prix figés de la liste du {commande.creeLe} (EXEMPLE — liste valable du {LISTE_PRIX.valideDu} au {LISTE_PRIX.valideAu}).
         </p>
         {/* Paiement (phase finale) : ChoixPaiement branché sur la confirmation.
             Le moyen choisi au panier est pré-sélectionné ; confirmer relit
@@ -640,7 +641,7 @@ function HistoriqueMouvements({ magasin }: { magasin: Magasin }) {
                   <span className="pastille pastille-rouge">Écart</span>
                 </div>
                 <p className="etiquette">
-                  Attendu : {e.attendu} · Reçu conforme : {e.recuConforme} · Abîmé : {e.abime} · Manquant : {e.manquant} · {e.date}
+                  Attendu : {e.attendu} · Reçu conforme : {e.recuConforme} · Endommagé : {e.abime} · Manquant : {e.manquant} · {e.date}
                 </p>
               </li>
             ))}
@@ -663,11 +664,13 @@ export function Reception({
 }) {
   const commande = magasin.etat.commandes.find((c) => c.id === commandeId);
   // Compteurs géants (design v2) : valeurs numériques, pas de champs à taper.
-  // Par défaut tout est conforme (conforme = attendu, abîmé = 0).
+  // Par défaut tout est conforme (conforme = attendu, endommagé = 0).
   const [conformes, setConformes] = useState<Record<string, number>>({});
   const [abimes, setAbimes] = useState<Record<string, number>>({});
-  // Lignes déjà touchées (au moins un +/−) : c'est la progression.
-  const [touches, setTouches] = useState<Record<string, boolean>>({});
+  // 0.9.7 §3.2 : lignes EXPLICITEMENT confirmées (« Reçu / Manquant /
+  // Endommagé ») — un simple toucher de compteur ne compte plus.
+  const [confirmees, setConfirmees] = useState<Record<string, 'recu' | 'manquant' | 'endommage'>>({});
+  const [choixOuvert, setChoixOuvert] = useState<string | null>(null);
   const [erreur, setErreur] = useState('');
   const [fait, setFait] = useState(false);
 
@@ -707,12 +710,22 @@ export function Reception({
   function reglerConforme(produitId: string, attendu: number, valeur: number) {
     const abime = abimeDe(produitId);
     setConformes((a) => ({ ...a, [produitId]: Math.max(0, Math.min(attendu - abime, valeur)) }));
-    setTouches((t) => ({ ...t, [produitId]: true }));
+    // Changer une quantité après confirmation rouvre la ligne : la
+    // confirmation portait sur les quantités précédentes.
+    setConfirmees((c) => {
+      const copie = { ...c };
+      delete copie[produitId];
+      return copie;
+    });
   }
   function reglerAbime(produitId: string, attendu: number, valeur: number) {
     const conforme = conformeDe(produitId, attendu);
     setAbimes((a) => ({ ...a, [produitId]: Math.max(0, Math.min(attendu - conforme, valeur)) }));
-    setTouches((t) => ({ ...t, [produitId]: true }));
+    setConfirmees((c) => {
+      const copie = { ...c };
+      delete copie[produitId];
+      return copie;
+    });
   }
 
   const confirmerReception = () => {
@@ -749,7 +762,7 @@ export function Reception({
                 <li key={e.id}>
                   <strong>{e.produit}</strong>
                   <p className="etiquette">
-                    Attendu : {e.attendu} · Reçu conforme : {e.recuConforme} · Abîmé : {e.abime} · Manquant : {e.manquant}
+                    Attendu : {e.attendu} · Reçu conforme : {e.recuConforme} · Endommagé : {e.abime} · Manquant : {e.manquant}
                   </p>
                 </li>
               ))}
@@ -766,9 +779,10 @@ export function Reception({
     );
   }
 
-  // Progression : cartons déjà vérifiés (au moins un +/− touché).
-  const nbVerifies = commande.lignes.filter((l) => touches[l.produitId]).length;
+  // 0.9.7 §3.2 : progression honnête — lignes confirmées explicitement.
+  const nbVerifies = commande.lignes.filter((l) => confirmees[l.produitId]).length;
   const pctVerifies = commande.lignes.length === 0 ? 0 : Math.round((nbVerifies / commande.lignes.length) * 100);
+  const toutConfirme = commande.lignes.length > 0 && nbVerifies === commande.lignes.length;
   const toutConforme = commande.lignes.every((l) => {
     const manquant = l.quantite - conformeDe(l.produitId, l.quantite) - abimeDe(l.produitId);
     return manquant === 0 && abimeDe(l.produitId) === 0;
@@ -780,14 +794,14 @@ export function Reception({
       <BoutonRetour nav={nav} onglet="commandes" />
       <h1>Réception {commande.id}</h1>
       <p className="etiquette">
-        Vérifiez chaque carton. Manquant = attendu − reçu conforme − abîmé. Seules les quantités conformes
+        Vérifiez chaque carton. Manquant = attendu − reçu conforme − endommagé. Seules les quantités conformes
         reçues entrent dans le stock.
       </p>
       <div className="carte">
         <div className="progression">
           <div className="ligne">
-            <span>Progression</span>
-            <strong>{nbVerifies} / {commande.lignes.length} carton(s) vérifié(s)</strong>
+            <span>Progression : {nbVerifies} lignes confirmées sur {commande.lignes.length}</span>
+            <strong>{nbVerifies} / {commande.lignes.length}</strong>
           </div>
           <div className="barre-progression">
             <div style={{ width: `${pctVerifies}%` }} />
@@ -831,23 +845,78 @@ export function Reception({
                 </div>
               </div>
               <div style={{ flex: 1 }}>
-                <label id={`label-abime-${l.produitId}`}>Abîmé</label>
+                <label id={`label-abime-${l.produitId}`}>Endommagé</label>
                 <div aria-labelledby={`label-abime-${l.produitId}`} style={{ marginTop: 6 }}>
                   <Compteur
                     valeur={abime}
                     min={0}
                     max={l.quantite - conforme}
                     onChanger={(v) => reglerAbime(l.produitId, l.quantite, v)}
-                    libelle={`Abîmé — ${l.nom}`}
+                    libelle={`Endommagé — ${l.nom}`}
                   />
                 </div>
               </div>
             </div>
             <p style={{ marginTop: 10 }}>
               Manquant : <strong style={{ color: manquant > 0 ? '#b91c1c' : '#14532d' }}>{manquant}</strong>
-              {abime > 0 && <span> · Abîmé : <strong style={{ color: '#b91c1c' }}>{abime}</strong></span>}
+              {abime > 0 && <span> · Endommagé : <strong style={{ color: '#b91c1c' }}>{abime}</strong></span>}
               {ligneConforme && <span style={{ color: '#14532d', fontWeight: 700 }}> · <span className="icone-texte"><Icone nom="coche" taille={16} /> Tout est conforme</span></span>}
             </p>
+            {/* 0.9.7 §3.2 : confirmation explicite par ligne. Le choix
+                doit correspondre aux quantités saisies : « Reçu » exige
+                0 manquant et 0 endommagé, « Manquant » exige un manquant,
+                « Endommagé » exige un endommagé. */}
+            {confirmees[l.produitId] ? (
+              <p style={{ marginTop: 8 }}>
+                {confirmees[l.produitId] === 'recu' ? (
+                  <span className="pastille pastille-ok"><span className="icone-texte"><Icone nom="coche" taille={16} /> Reçu</span></span>
+                ) : confirmees[l.produitId] === 'manquant' ? (
+                  <span className="pastille pastille-ambre">{conforme} reçu · {manquant} manquant</span>
+                ) : (
+                  <span className="pastille pastille-rouge">Endommagé</span>
+                )}
+              </p>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondaire btn-petit"
+                  style={{ width: 'auto' }}
+                  onClick={() => setChoixOuvert(choixOuvert === l.produitId ? null : l.produitId)}
+                  aria-expanded={choixOuvert === l.produitId}
+                >
+                  Confirmer…
+                </button>
+                {choixOuvert === l.produitId && (
+                  <div className="rangee-actions" style={{ marginTop: 8 }} role="group" aria-label={`Confirmer la ligne ${l.nom}`}>
+                    <button
+                      type="button"
+                      className="btn btn-secondaire btn-petit"
+                      disabled={manquant > 0 || abime > 0}
+                      onClick={() => { setConfirmees((c) => ({ ...c, [l.produitId]: 'recu' })); setChoixOuvert(null); }}
+                    >
+                      Reçu
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondaire btn-petit"
+                      disabled={manquant === 0}
+                      onClick={() => { setConfirmees((c) => ({ ...c, [l.produitId]: 'manquant' })); setChoixOuvert(null); }}
+                    >
+                      Manquant
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondaire btn-petit"
+                      disabled={abime === 0}
+                      onClick={() => { setConfirmees((c) => ({ ...c, [l.produitId]: 'endommage' })); setChoixOuvert(null); }}
+                    >
+                      Endommagé
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
           </div>
         );
       })}
@@ -855,9 +924,16 @@ export function Reception({
       {erreur && (
         <div className="bandeau-erreur" role="alert">{erreur}</div>
       )}
-      <button type="button" className="btn btn-primaire" onClick={confirmerReception}>
-        Confirmer la réception détaillée
-      </button>
+      <div className="barre-action-ajout">
+        {!toutConfirme && (
+          <p className="texte-erreur" style={{ color: '#92400e', fontWeight: 700 }}>
+            Confirmez chaque ligne avant de valider la réception ({nbVerifies} / {commande.lignes.length} confirmée(s)).
+          </p>
+        )}
+        <button type="button" className="btn btn-primaire" style={{ width: '100%' }} disabled={!toutConfirme} onClick={confirmerReception}>
+          Confirmer la réception
+        </button>
+      </div>
       <p className="etiquette espacement-haut">
         Tout est conforme ? Laissez les quantités telles quelles et confirmez : le stock sera mis à jour
         automatiquement. L’action passe par la file hors ligne si vous n’avez pas internet.

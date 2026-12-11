@@ -454,11 +454,22 @@ export type RoleConnexion = 'admin' | 'boutique' | 'livreur' | 'animateur';
 
 /** Ce que chaque compte permet — phrase affichée sur la carte choisie
  *  (au toucher / au clavier) et sur l'écran du rôle (créativité v2). */
+// 0.9.7 §11 : descriptions toujours visibles sous chaque carte (textes
+// exacts de la spec).
 export const DESCRIPTION_ROLE: Record<RoleConnexion, string> = {
-  admin: 'Pilote tout le réseau : boutiques, produits, finances et tournées.',
-  boutique: 'Gère sa boutique : stock, ventes, commandes et crédit client.',
-  livreur: 'Livre les commandes du réseau, tournée par tournée.',
-  animateur: 'Visite les boutiques et aide les boutiquiers sur le terrain.',
+  admin: 'Gère le réseau: boutiques, prix, tournées, crédits et finances.',
+  boutique: 'Commande ses produits, suit ses livraisons, gère son stock et son crédit.',
+  livreur: 'Reçoit sa tournée, livre les boutiques et encaisse à la porte.',
+  animateur: 'Visite les boutiques de son quartier, aide à commander et suit les stocks.',
+};
+
+/** Pastille du mode de connexion sur la carte du rôle (0.9.7 §11/§16.4) :
+ *  livreur et animateur = « Téléphone uniquement ». */
+export const MODE_CONNEXION: Record<RoleConnexion, string> = {
+  admin: 'E-mail uniquement',
+  boutique: 'Téléphone ou e-mail',
+  livreur: 'Téléphone uniquement',
+  animateur: 'Téléphone uniquement',
 };
 
 /** Cadre des écrans de connexion / inscription : la page, son champ de
@@ -512,7 +523,7 @@ export function PiedConnexion({ magasin }: { magasin: Magasin }) {
         {horsLigne ? 'Revenir en ligne (démonstration)' : 'Simuler le mode hors ligne'}
       </button>
       <p className="etiquette centre">
-        Version 0.9.6 — connexion et inscription · Français simple · Prix en FCFA, toujours datés ·
+        Version 0.9.7 — connexion et inscription · Français simple · Prix en FCFA, toujours datés ·
         Aucune carte bancaire · Loi malienne n° 2013-015 (APDP)
       </p>
     </>
@@ -692,64 +703,88 @@ export function EcranEntree({
       <h1>Connexion</h1>
       <p className="etiquette">Bienvenue sur Koroboro Boutiki — qui êtes-vous ? Choisissez votre espace.</p>
       <div className="roles-liste">
-        <button
-          type="button"
-          className="role-carte role-carte-principale role-admin"
-          aria-label="Admin — Espace Admin"
-          onClick={() => onChoisir('admin')}
-        >
-          <span className="role-icone" aria-hidden="true">
-            <IconeRole role="admin" />
-          </span>
-          <span className="role-texte">
-            <span className="role-titre">Admin</span>
-            <span className="role-desc">Espace Admin — pour l’équipe Koroboro Boutiki</span>
-          </span>
-          <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
-          <AccentRole role="admin" />
-          <span className="role-detail">{DESCRIPTION_ROLE.admin}</span>
-        </button>
-        <button
-          type="button"
-          className="role-carte role-carte-principale role-boutique"
-          aria-label="Ma boutique"
-          onClick={() => onChoisir('boutique')}
-        >
-          <span className="role-icone" aria-hidden="true">
-            <IconeRole role="boutique" />
-          </span>
-          <span className="role-texte">
-            <span className="role-titre">Ma boutique</span>
-            <span className="role-desc">Ma boutique — pour les gérants de boutique</span>
-          </span>
-          <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
-          <AccentRole role="boutique" />
-          <span className="role-detail">{DESCRIPTION_ROLE.boutique}</span>
-        </button>
+        <div className="role-cell">
+          <button
+            type="button"
+            className="role-carte role-carte-principale role-admin"
+            aria-label="Admin — Espace Admin"
+            onClick={() => onChoisir('admin')}
+          >
+            <span className="role-icone" aria-hidden="true">
+              <IconeRole role="admin" />
+            </span>
+            <span className="role-texte">
+              <span className="role-titre">Admin</span>
+              <span className="role-desc">Espace Admin — pour l’équipe Koroboro Boutiki</span>
+            </span>
+            <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
+            <AccentRole role="admin" />
+            <span className="role-detail">{DESCRIPTION_ROLE.admin}</span>
+            <span className="pastille-mode pastille-mode-admin">{MODE_CONNEXION.admin}</span>
+          </button>
+          <button type="button" className="btn btn-secondaire btn-continuer" onClick={() => onChoisir('admin')}>
+            Continuer comme Admin
+          </button>
+        </div>
+        <div className="role-cell">
+          <button
+            type="button"
+            className="role-carte role-carte-principale role-boutique"
+            aria-label="Ma boutique"
+            onClick={() => onChoisir('boutique')}
+          >
+            <span className="role-icone" aria-hidden="true">
+              <IconeRole role="boutique" />
+            </span>
+            <span className="role-texte">
+              <span className="role-titre">Ma boutique</span>
+              <span className="role-desc">Ma boutique — pour les gérants de boutique</span>
+            </span>
+            <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
+            <AccentRole role="boutique" />
+            <span className="role-detail">{DESCRIPTION_ROLE.boutique}</span>
+            <span className="pastille-mode pastille-mode-boutique">{MODE_CONNEXION.boutique}</span>
+          </button>
+          <button type="button" className="btn btn-secondaire btn-continuer" onClick={() => onChoisir('boutique')}>
+            Continuer comme Boutiquier
+          </button>
+        </div>
       </div>
       <div className="roles-grille">
-        <button type="button" className="role-carte role-livreur" aria-label="Livreur" onClick={() => onChoisir('livreur')}>
-          <span className="role-icone" aria-hidden="true">
-            <IconeRole role="livreur" />
-          </span>
-          <span className="role-texte">
-            <span className="role-titre">Livreur</span>
-            <span className="role-desc">Tournées et livraisons</span>
-          </span>
-          <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
-          <span className="role-detail">{DESCRIPTION_ROLE.livreur}</span>
-        </button>
-        <button type="button" className="role-carte role-animateur" aria-label="Animateur" onClick={() => onChoisir('animateur')}>
-          <span className="role-icone" aria-hidden="true">
-            <IconeRole role="animateur" />
-          </span>
-          <span className="role-texte">
-            <span className="role-titre">Animateur</span>
-            <span className="role-desc">Visites de quartier</span>
-          </span>
-          <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
-          <span className="role-detail">{DESCRIPTION_ROLE.animateur}</span>
-        </button>
+        <div className="role-cell">
+          <button type="button" className="role-carte role-livreur" aria-label="Livreur" onClick={() => onChoisir('livreur')}>
+            <span className="role-icone" aria-hidden="true">
+              <IconeRole role="livreur" />
+            </span>
+            <span className="role-texte">
+              <span className="role-titre">Livreur</span>
+              <span className="role-desc">Tournées et livraisons</span>
+            </span>
+            <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
+            <span className="role-detail">{DESCRIPTION_ROLE.livreur}</span>
+            <span className="pastille-mode pastille-mode-livreur">{MODE_CONNEXION.livreur}</span>
+          </button>
+          <button type="button" className="btn btn-secondaire btn-continuer" onClick={() => onChoisir('livreur')}>
+            Continuer comme Livreur
+          </button>
+        </div>
+        <div className="role-cell">
+          <button type="button" className="role-carte role-animateur" aria-label="Animateur" onClick={() => onChoisir('animateur')}>
+            <span className="role-icone" aria-hidden="true">
+              <IconeRole role="animateur" />
+            </span>
+            <span className="role-texte">
+              <span className="role-titre">Animateur</span>
+              <span className="role-desc">Visites de quartier</span>
+            </span>
+            <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
+            <span className="role-detail">{DESCRIPTION_ROLE.animateur}</span>
+            <span className="pastille-mode pastille-mode-animateur">{MODE_CONNEXION.animateur}</span>
+          </button>
+          <button type="button" className="btn btn-secondaire btn-continuer" onClick={() => onChoisir('animateur')}>
+            Continuer comme Animateur
+          </button>
+        </div>
       </div>
       <button type="button" className="btn-lien espacement-haut" onClick={() => onChoisir('inscription')}>
         Pas encore de compte ? Créer un compte

@@ -74,7 +74,8 @@ function itemActif(label: string) {
 
 function ongletBasActif(label: string) {
   const nav = screen.getByRole('navigation', { name: 'Navigation principale' });
-  return within(nav).getByRole('button', { name: label }).classList.contains('actif');
+  // 0.9.7 §13 : les onglets badgés portent « {label}, {n} en attente » en nom accessible.
+  return within(nav).getByRole('button', { name: new RegExp(label) }).classList.contains('actif');
 }
 
 describe('menu hamburger 0.9.6 : hamburger présent, puces absentes', () => {
@@ -103,7 +104,8 @@ describe('menu hamburger 0.9.6 : hamburger présent, puces absentes', () => {
 describe('menu hamburger 0.9.6 : axes par rôle', () => {
   test.each([
     ['boutiquier', ['Accueil', 'Catalogue', 'Cahier', 'Commandes', 'Ma boutique', 'Inventaire', 'Mon stock', 'Notifications', 'Moyens de paiement']],
-    ['admin', ['Tableau de bord', 'Commandes', 'Produits', 'Tournées', 'Boutiques', 'Finances', 'Fournisseurs', 'Promotions', 'Paiements', 'Comptes', 'Menu']],
+    // 0.9.7 §6 : Finances est dans la barre basse, pas dans le tiroir.
+    ['admin', ['Tableau de bord', 'Commandes', 'Produits', 'Tournées', 'Boutiques', 'Fournisseurs', 'Promotions', 'Paiements', 'Comptes', 'Menu']],
     ['livreur', ['Tournée', 'Carte de ma tournée', 'Commandes reçues', 'Caisse', 'Historique', 'File']],
     ['animateur', ['Visites', 'Quartier', 'Diagnostics', 'Aide à la commande', 'File']],
   ] as const)('axes exacts du tiroir (%s)', (role, axes) => {
@@ -119,7 +121,8 @@ describe('menu hamburger 0.9.6 : axes par rôle', () => {
 
   test.each([
     ['boutiquier', 'Boutique Exemple #104', 'Kalaban Coura · Boutiquier'],
-    ['admin', 'Espace admin', 'Réseau pilote · Bamako'],
+    // 0.9.7 §6 : en-tête du tiroir admin = Administrateur + compte EXEMPLE.
+    ['admin', 'Administrateur', 'admin@koroboro.example · Réseau Bamako'],
     ['livreur', 'Moussa Traoré', 'Tournée du samedi · Kalaban Coura'],
     ['animateur', 'Animateur', 'Quartier Kalaban Coura'],
   ] as const)('identité du tiroir (%s)', (role, titre, sousTitre) => {
@@ -128,7 +131,7 @@ describe('menu hamburger 0.9.6 : axes par rôle', () => {
     const tiroir = ouvrirTiroir();
     expect(within(tiroir).getByText(titre)).toBeTruthy();
     expect(within(tiroir).getByText(sousTitre)).toBeTruthy();
-    expect(within(tiroir).getByText(/Koroboro Boutiki · v0\.9\.6/)).toBeTruthy();
+    expect(within(tiroir).getByText(/Koroboro Boutiki · v0\.9\.7/)).toBeTruthy();
     expect(within(tiroir).getByText(/Démo hors ligne — paiements simulés/)).toBeTruthy();
   });
 
@@ -145,7 +148,7 @@ describe('menu hamburger 0.9.6 : axes par rôle', () => {
     render(<App />);
     const tiroir = ouvrirTiroir();
     const lignes = within(tiroir).getAllByRole('button').filter((b) => b.classList.contains('tiroir-item'));
-    expect(lignes).toHaveLength(11);
+    expect(lignes).toHaveLength(10)  // 0.9.7 §6 : Finances a quitté le tiroir admin (10 lignes);
     for (const ligne of lignes) {
       expect(ligne.querySelector('svg')).toBeTruthy();
       expect(ligne.textContent).not.toMatch(/[⌂▦✎☰⚑₣➤⋮↻✓◆●%]/);
@@ -194,14 +197,23 @@ describe('menu hamburger 0.9.6 : ouverture et fermeture', () => {
     expect(within(navBasse).getAllByRole('button')).toHaveLength(5);
   });
 
-  test('admin : les axes cachés (Finances, Comptes…) sont atteignables depuis le tiroir', () => {
+  test('admin : les axes cachés (Comptes…) sont atteignables depuis le tiroir, Finances est dans la barre (0.9.7 §13)', () => {
     connecterRole('admin');
     render(<App />);
     ouvrirTiroir();
     expect(itemActif('Tableau de bord')).toBe(true);
-    fireEvent.click(itemTiroir('Finances'));
+    // 0.9.7 §6/§13 : Finances a quitté les axes cachés — c'est un onglet
+    // de la barre, et le tiroir ne la duplique pas.
+    const nav = screen.getByRole('navigation', { name: 'Navigation principale' });
+    expect(within(nav).getByRole('button', { name: /Finances/ })).toBeTruthy();
+    expect(within(screen.getByRole('complementary', { name: 'Menu de navigation' })).queryByRole('button', { name: 'Section Finances' })).toBeNull();
+    fireEvent.click(within(nav).getByRole('button', { name: /Finances/ }));
+    expect(ongletBasActif('Finances')).toBe(true);
+    // Comptes (demandes d'inscription) reste un axe caché, joignable par le tiroir.
+    // (Le tiroir est resté ouvert : la barre basse ne le referme pas.)
+    fireEvent.click(itemTiroir('Comptes'));
     ouvrirTiroir();
-    expect(itemActif('Finances')).toBe(true);
+    expect(itemActif('Comptes')).toBe(true);
     // Sous-écran admin : c'est l'onglet « Menu » qui est mis en avant en bas.
     expect(ongletBasActif('Menu')).toBe(true);
     fireEvent.click(itemTiroir('Produits'));
@@ -288,7 +300,7 @@ describe('menu hamburger 0.9.6 : déconnexion et barre basse', () => {
 
   test.each([
     ['boutiquier', 5],
-    ['admin', 6],
+    ['admin', 5],
     ['livreur', 4],
     ['animateur', 3],
   ] as const)('barre basse inchangée (%s : %s boutons)', (role, nombre) => {

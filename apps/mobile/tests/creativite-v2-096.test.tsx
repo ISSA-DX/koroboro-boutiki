@@ -94,11 +94,12 @@ function connecterRole(role: string) {
   localStorage.setItem(CLE_GUIDE, JSON.stringify(['admin', 'boutiquier', 'livreur', 'animateur']));
 }
 
+// 0.9.7 §11 : textes exacts des descriptions de rôle.
 const PHRASES: Record<string, string> = {
-  admin: 'Pilote tout le réseau : boutiques, produits, finances et tournées.',
-  boutique: 'Gère sa boutique : stock, ventes, commandes et crédit client.',
-  livreur: 'Livre les commandes du réseau, tournée par tournée.',
-  animateur: 'Visite les boutiques et aide les boutiquiers sur le terrain.',
+  admin: 'Gère le réseau: boutiques, prix, tournées, crédits et finances.',
+  boutique: 'Commande ses produits, suit ses livraisons, gère son stock et son crédit.',
+  livreur: 'Reçoit sa tournée, livre les boutiques et encaisse à la porte.',
+  animateur: 'Visite les boutiques de son quartier, aide à commander et suit les stocks.',
 };
 
 describe('créativité v2 : thème adaptatif par rôle (règles CSS)', () => {
@@ -158,12 +159,15 @@ describe('créativité v2 : thème et phrase sur les écrans de connexion', () =
     // Les libellés accessibles restent exactement les noms de rôle.
     expect(screen.getByRole('button', { name: 'Livreur' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Animateur' })).toBeTruthy();
-    // Soulèvement au toucher + déplié de la phrase.
+    // Soulèvement au toucher ; 0.9.7 §11 : la phrase est TOUJOURS
+    // visible (plus de déplié au toucher).
     const actif = blocCss('.role-carte:active {');
     expect(actif).toContain('translateY(-3px)');
     expect(actif).toContain('border-color: var(--accent)');
-    expect(CSS).toContain('.role-carte:active .role-detail');
-    expect(CSS).toContain('max-height: 64px');
+    const detail = blocCss('.role-carte .role-detail {');
+    expect(detail).toContain('max-height: none');
+    expect(detail).toContain('opacity: 1');
+    expect(CSS).not.toContain('.role-carte:active .role-detail');
   });
 
   test('inscription : le formulaire suit le rôle choisi, le choix reste ambre', () => {
@@ -299,13 +303,13 @@ describe('créativité v2 : tiroir sous l’en-tête, en cascade', () => {
     const lignes = within(tiroir)
       .getAllByRole('button')
       .filter((b) => b.classList.contains('tiroir-item'));
-    expect(lignes).toHaveLength(11);
+    expect(lignes).toHaveLength(10)  // 0.9.7 §6 : Finances a quitté le tiroir admin (10 lignes);
     expect(lignes.map((b) => b.style.getPropertyValue('--i'))).toEqual([
-      '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10',
+      '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
     ]);
-    // L'ordre et les libellés ne changent pas.
+    // L'ordre et les libellés ne changent pas (0.9.7 §6 : sans Finances).
     expect(lignes.map((b) => b.querySelector('.tiroir-libelle')?.textContent)).toEqual([
-      'Tableau de bord', 'Commandes', 'Produits', 'Tournées', 'Boutiques', 'Finances',
+      'Tableau de bord', 'Commandes', 'Produits', 'Tournées', 'Boutiques',
       'Fournisseurs', 'Promotions', 'Paiements', 'Comptes', 'Menu',
     ]);
   });

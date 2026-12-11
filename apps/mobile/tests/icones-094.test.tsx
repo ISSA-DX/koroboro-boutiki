@@ -162,27 +162,30 @@ describe('icônes 0.9.4 : accueils par rôle, aucun glyphe-icône', () => {
     },
   );
 
-  test('boutiquier : chevrons SVG des cartes du matin (`.fleche`)', () => {
+  test('boutiquier : chevrons SVG des liens de l’accueil (0.9.7 §1, pas de glyphe ›)', () => {
     connecterRole('boutiquier');
     render(<App />);
-    const fleches = assertSvgPresents('.fleche', 1);
-    for (const f of fleches) {
-      expect(f.textContent).not.toMatch(GLYPHES_INTERDITS);
-      expect(f.textContent).not.toMatch(/›/);
+    // Les cartes du matin sont supprimées en 0.9.7 ; les liens « Voir le
+    // détail » (commande active) et « Ajouter à la prochaine commande »
+    // (tiroir-caisse) portent un chevron SVG, pas le glyphe ›.
+    for (const label of ['Voir le détail', 'Ajouter à la prochaine commande']) {
+      const lien = screen.getByText(new RegExp(label)).closest('button, a')!;
+      expect(lien.querySelector('svg')).toBeTruthy();
+      expect(lien.textContent).not.toMatch(/›/);
     }
+    assertSansGlyphesIcones(document);
   });
 
-  test('admin : les 8 KPI portent chacun une icône SVG distincte', () => {
+  test('admin : les 6 KPI portent chacun une icône SVG distincte (0.9.7 §5)', () => {
     connecterRole('admin');
     render(<App />);
-    const icones = assertSvgPresents('.admin-kpi-icone', 8);
-    expect(icones).toHaveLength(8);
-    // 8 icônes différentes (maison, alerte, hausse, ecart, colis, grille,
-    // liste, crayon — audit #18) : le 1er chemin de chaque SVG diffère.
+    const icones = assertSvgPresents('.admin-kpi-icone', 6);
+    expect(icones).toHaveLength(6);
+    // 6 icônes différentes : le 1er chemin de chaque SVG diffère.
     const chemins = new Set(
       icones.map((el) => el.querySelector('svg path')?.getAttribute('d')),
     );
-    expect(chemins.size).toBe(8);
+    expect(chemins.size).toBe(6);
     for (const el of icones) {
       expect(el.textContent).not.toMatch(/[⌂⚠↗≠✚▦☰✎]/);
     }
@@ -193,8 +196,8 @@ describe('icônes 0.9.4 : accueils par rôle, aucun glyphe-icône', () => {
     render(<App />);
     expect(within(navBasse()).queryByRole('button', { name: 'Ajouter un produit' })).toBeNull();
     expect(document.querySelector('.action-centrale')).toBeNull();
-    // Les 6 onglets gardent chacun leur icône SVG.
-    expect(within(navBasse()).getAllByRole('button')).toHaveLength(6);
+    // Les 5 onglets gardent chacun leur icône SVG (0.9.7 §13).
+    expect(within(navBasse()).getAllByRole('button')).toHaveLength(5);
   });
 
   test('connexion : point de statut CSS, pas le glyphe ●', () => {
@@ -300,16 +303,16 @@ describe('icônes 0.9.4 : paiements', () => {
 });
 
 describe('icônes 0.9.4 : frise de suivi', () => {
-  test('frise 5 étapes : chaque étape faite porte une coche SVG', () => {
+  test('frise 4 étapes (0.9.7 §1.1/Q9) : chaque étape faite porte une coche SVG', () => {
     rendreEcran((m) => {
       const commande = m.etat.commandes.find((c) => c.statut === 'livree')
         ?? m.etat.commandes[0];
       return <SuiviCommande commande={commande} />;
     });
     const frise = screen.getByRole('list', { name: 'Suivi de la commande' });
-    expect(frise.classList.contains('frise-5')).toBe(true);
+    expect(frise.classList.contains('frise-4')).toBe(true);
     const points = Array.from(frise.querySelectorAll('.frise-point'));
-    expect(points).toHaveLength(5);
+    expect(points).toHaveLength(4);
     const coches = points.filter((p) => p.querySelector('svg'));
     expect(coches.length).toBeGreaterThanOrEqual(1);
     for (const p of points) {

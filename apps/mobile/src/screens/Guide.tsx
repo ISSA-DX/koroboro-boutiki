@@ -169,7 +169,7 @@ const ETAPES: Record<'admin' | 'boutiquier' | 'livreur' | 'animateur', EtapeGuid
     },
     {
       titre: 'Livrer et encaisser',
-      texte: 'Vérifiez chaque produit (Livré, Manquant ou Abîmé), touchez « Le boutiquier a reçu », puis confirmez l’encaissement.',
+      texte: 'Vérifiez chaque produit (Livré, Manquant ou Endommagé), touchez « Le boutiquier a reçu », puis confirmez l’encaissement.',
       icone: 'coche',
       bandeau: 'Les commandes payées par mobile money sont déjà payées : rien à encaisser.',
     },

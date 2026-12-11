@@ -34,6 +34,7 @@ import { fcfa } from '../lib/format';
 import type { useMagasin } from '../lib/store';
 import { formaterDate } from '../lib/store';
 import { BarreSynchro, FileActions } from '../components/ui';
+import { Icone } from '../components/icones';
 import { TitreEtape } from '../components/parcours';
 
 type Magasin = ReturnType<typeof useMagasin>;
@@ -306,7 +307,9 @@ function CarteVisite(props: {
 }
 
 /* --- Visites : planning (N02), compte rendu (N03), diagnostic (N04) -------- */
-export function VisitesAnimateur({ magasin }: { magasin: Magasin }) {
+// 0.9.7 §8.1 : filtre initial porté par App (depuis les KPI cliquables
+// du quartier) : 'diagnostics' | 'sans-commande' | 'a_faire' | undefined.
+export function VisitesAnimateur({ magasin, filtre }: { magasin: Magasin; filtre?: 'diagnostics' | 'sans-commande' | 'a_faire' }) {
   const [message, setMessage] = useState('');
   const [nouvelleOuverte, setNouvelleOuverte] = useState(false);
   const [nouvelleBoutique, setNouvelleBoutique] = useState('');
@@ -321,7 +324,21 @@ export function VisitesAnimateur({ magasin }: { magasin: Magasin }) {
   const estFaite = (v: Visite) => v.statut === 'faite' || magasin.etat.visitesFaites.includes(v.id);
   const estReportee = (v: Visite) => magasin.etat.visitesReportees.includes(v.id) && !estFaite(v);
 
-  const aFaire = visites.filter((v) => !estFaite(v) && !estReportee(v));
+  const aFaireToutes = visites.filter((v) => !estFaite(v) && !estReportee(v));
+  const diagnosticsATerminerFiltre = aFaireToutes.filter(
+    (v) => !magasin.etat.diagnostics.some((d) => d.visiteId === v.id),
+  );
+  const boutiquesSansCommande = magasin.boutiques.filter(
+    (b) => b.quartier === QUARTIER && !magasin.etat.commandes.some((c) => c.boutiqueId === b.id),
+  );
+  // 0.9.7 §8.1 : le filtre du KPI ne masque que la liste « À faire » ;
+  // les listes « Reportées » et « Faites » restent complètes.
+  const aFaire =
+    filtre === 'diagnostics'
+      ? diagnosticsATerminerFiltre
+      : filtre === 'sans-commande'
+        ? aFaireToutes.filter((v) => boutiquesSansCommande.some((b) => b.id === v.boutiqueId))
+        : aFaireToutes;
   const faites = visites.filter((v) => estFaite(v));
   const reportees = visites.filter((v) => estReportee(v));
 
@@ -355,6 +372,11 @@ export function VisitesAnimateur({ magasin }: { magasin: Magasin }) {
       <Synchro magasin={magasin} />
       <h1>Mes visites</h1>
       <p className="etiquette">Quartier : {QUARTIER} (EXEMPLE) · {aFaire.length} visite(s) à faire.</p>
+      {filtre && (
+        <p className="etiquette">
+          Filtre : {filtre === 'diagnostics' ? 'Diagnostics à terminer' : filtre === 'sans-commande' ? 'Boutiques sans commande récente' : 'Visites à faire'} — les visites faites et reportées restent visibles ci-dessous.
+        </p>
+      )}
 
       {!nouvelleOuverte ? (
         <button type="button" className="btn btn-primaire" onClick={() => setNouvelleOuverte(true)}>
@@ -441,8 +463,22 @@ export function VisitesAnimateur({ magasin }: { magasin: Magasin }) {
 }
 
 /* --- Tableau de bord du quartier (N01) + aide à la commande (N05) ----------- */
-export function QuartierAnimateur({ magasin }: { magasin: Magasin }) {
+export function QuartierAnimateur({
+  magasin,
+  onNaviguer,
+}: {
+  magasin: Magasin;
+  /** 0.9.7 §8.1 : navigation vers Visites (avec filtre) depuis les KPI. */
+  onNaviguer?: (onglet: string, filtre?: 'diagnostics' | 'sans-commande' | 'a_faire') => void;
+}) {
   const [boutiqueAide, setBoutiqueAide] = useState('');
+
+  function allerAideCommande(boutiqueId?: string) {
+    if (boutiqueId) setBoutiqueAide(boutiqueId);
+    window.setTimeout(() => {
+      document.getElementById('ancre-aide-commande')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  }
 
   const boutiques = magasin.boutiques.filter((b) => b.quartier === QUARTIER);
   const visites = magasin.visites.filter((v) => v.quartier === QUARTIER);
@@ -468,6 +504,14 @@ export function QuartierAnimateur({ magasin }: { magasin: Magasin }) {
   // Signal de réachat : une boutique avec une alerte rouge ou ambre doit être
   // revisitée en priorité et se voir proposer une commande.
   const signalReachat = alertesB104.length > 0 || sansCommande.length > 0;
+  // 0.9.7 §8.1 : « Visites aujourd'hui » = visites à faire (liste du jour) ;
+  // « Commandes saisies » = commandes des boutiques du quartier dans
+  // l'app (aucun compteur dédié « saisie par l'animateur » n'existe en
+  // 0.9.6 — on compte les commandes du quartier, jamais un chiffre inventé).
+  const visitesAujourdhui = aFaire.length;
+  const commandesSaisies = magasin.etat.commandes.filter((c) =>
+    boutiques.some((b) => b.id === c.boutiqueId),
+  ).length;
 
   return (
     <div className="page">
@@ -475,11 +519,32 @@ export function QuartierAnimateur({ magasin }: { magasin: Magasin }) {
       <h1>Mon quartier</h1>
       <p className="etiquette">{QUARTIER} · Données EXEMPLE. Vous ne voyez jamais les marges du réseau ni les autres quartiers.</p>
 
-      <div className="carte carte-verte">
+      {/* 0.9.7 §8.1 : 4 KPI cliquables (grille 2 colonnes, couleur
+          animateur). Chaque KPI est un bouton pleine carte. */}
+      <div className="grille-kpi">
+        <button type="button" className="carte admin-kpi kpi-bouton" style={{ marginBottom: 0 }} onClick={() => onNaviguer?.('visites', 'diagnostics')} aria-label={`Diagnostics à terminer, ${diagnosticsATerminer.length} — ouvrir les visites`}>
+          <div className="admin-kpi-label">Diagnostics à terminer</div>
+          <div className="admin-kpi-valeur">{diagnosticsATerminer.length}</div>
+          <div className="admin-kpi-sous">Visites sans diagnostic</div>
+        </button>
+        <button type="button" className="carte admin-kpi kpi-bouton" style={{ marginBottom: 0 }} onClick={() => onNaviguer?.('visites', 'sans-commande')} aria-label={`Boutiques sans commande récente, ${sansCommande.length} — ouvrir les visites`}>
+          <div className="admin-kpi-label">Boutiques sans commande récente</div>
+          <div className={`admin-kpi-valeur${sansCommande.length > 0 ? ' admin-kpi-alerte' : ''}`}>{sansCommande.length}</div>
+          <div className="admin-kpi-sous">À visiter en priorité</div>
+        </button>
+        <button type="button" className="carte admin-kpi kpi-bouton" style={{ marginBottom: 0 }} onClick={() => onNaviguer?.('visites', 'a_faire')} aria-label={`Visites aujourd'hui, ${visitesAujourdhui} — ouvrir les visites`}>
+          <div className="admin-kpi-label">Visites aujourd’hui</div>
+          <div className="admin-kpi-valeur">{visitesAujourdhui}</div>
+          <div className="admin-kpi-sous">Visites à faire</div>
+        </button>
+        <button type="button" className="carte admin-kpi kpi-bouton ton-vert" style={{ marginBottom: 0 }} onClick={() => allerAideCommande()} aria-label={`Commandes saisies, ${commandesSaisies} — ouvrir l'aide à la commande`}>
+          <div className="admin-kpi-label">Commandes saisies</div>
+          <div className="admin-kpi-valeur">{commandesSaisies}</div>
+          <div className="admin-kpi-sous">Commandes du quartier</div>
+        </button>
+      </div>
+      <div className="carte">
         <div className="ligne"><span>Boutiques du quartier</span><strong>{boutiques.length} ({boutiques.filter((b) => b.statut === 'active').length} actives)</strong></div>
-        <div className="ligne"><span>Visites à faire</span><strong>{aFaire.length}</strong></div>
-        <div className="ligne"><span>Diagnostics à terminer</span><strong>{diagnosticsATerminer.length}</strong></div>
-        <div className="ligne"><span>Boutiques sans commande récente</span><strong>{sansCommande.length}</strong></div>
       </div>
 
       <h2>Boutiques de mon quartier</h2>
@@ -510,6 +575,9 @@ export function QuartierAnimateur({ magasin }: { magasin: Magasin }) {
 
       <h2>Alertes rupture — Boutique Exemple #104</h2>
       <p className="etiquette">
+        Seule la Boutique Exemple #104 a déclaré son stock. Les autres boutiques n’ont pas encore de stock déclaré.
+      </p>
+      <p className="etiquette">
         Seuils EXEMPLE — à confirmer : alerte ambre à {REGLES.seuilAmbreJours} jours de stock restants, rouge à {REGLES.seuilRougeJours} jour.
       </p>
       <div className="carte">
@@ -519,14 +587,19 @@ export function QuartierAnimateur({ magasin }: { magasin: Magasin }) {
         ) : (
           alertesB104.map((al) => (
             <div className="ligne" key={al.produit}>
-              <span>{al.produit} — {al.label}</span>
+              <span>{al.produit}</span>
               <span className={`pastille ${al.niveau === 'rouge' ? 'pastille-rouge' : 'pastille-ambre'}`}>
-                {al.niveau === 'rouge' ? 'Rupture bientôt' : 'Bientôt en rupture'}
+                {Number.isFinite(al.jours) ? `${Math.max(0, al.jours)} jour(s) restant(s)` : al.label}
               </span>
             </div>
           ))
         )}
         <p className="etiquette">Stock de la boutique #104 uniquement dans cette maquette (EXEMPLE). Les autres boutiques n’ont pas déclaré leur stock — aucune alerte inventée.</p>
+        {alertesB104.length > 0 && (
+          <button type="button" className="btn-lien" onClick={() => allerAideCommande('B104')}>
+            <span className="icone-texte">Proposer une commande à la boutique <Icone nom="chevron-droit" taille={16} /></span>
+          </button>
+        )}
       </div>
       {signalReachat && (
         <div className="carte carte-ambre">
@@ -560,6 +633,41 @@ export function QuartierAnimateur({ magasin }: { magasin: Magasin }) {
           })()}
         </div>
       )}
+
+      {/* 0.9.7 §8.3 : visites du jour + saisie de commande avec le
+          boutiquier (l'animateur ne commande jamais à sa place). */}
+      <div className="carte">
+        <div className="ligne">
+          <h3 style={{ marginTop: 0 }}>Visites du jour</h3>
+          <span className="etiquette-exemple">EXEMPLE</span>
+        </div>
+        {aFaire.length === 0 ? (
+          <p className="etiquette">Aucune visite prévue aujourd’hui.</p>
+        ) : (
+          <ul className="liste-simple">
+            {aFaire.map((v) => (
+              <li key={v.id}>
+                <div className="ligne">
+                  <span><strong>{v.boutiqueNom}</strong> — {v.quartier}</span>
+                  <span className="pastille pastille-ambre">À faire</span>
+                </div>
+                <p className="etiquette">{v.motif} · {v.jour}</p>
+                {sansCommande.some((b) => b.id === v.boutiqueId) && (
+                  <p className="etiquette">Sans commande depuis plus de 2 semaines (EXEMPLE) — à visiter en priorité.</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        <button
+          type="button"
+          className="btn animateur"
+          style={{ width: '100%', minHeight: 56, marginTop: 12 }}
+          onClick={() => allerAideCommande()}
+        >
+          <span className="icone-texte"><Icone nom="crayon" taille={20} /> Saisir une commande</span>
+        </button>
+      </div>
 
       <div id="ancre-diagnostics">
         <h2>Diagnostics enregistrés</h2>
