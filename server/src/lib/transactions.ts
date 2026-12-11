@@ -13,7 +13,8 @@ export type TypeTransactionServeur =
   | 'paiement_commande'
   | 'encaissement_livraison'
   | 'remise_especes'
-  | 'remboursement_credit';
+  | 'remboursement_credit'
+  | 'remboursement_commande';
 
 export interface NouvelleTransaction {
   reference: string;

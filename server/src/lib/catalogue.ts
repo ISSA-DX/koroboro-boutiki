@@ -11,6 +11,7 @@
 
 import type { PrismaClient } from '@prisma/client';
 import { erreurMetier } from './commandes.js';
+import { validerImageProduit } from './operations098.js';
 import { MONTANT_MAX_FCFA, QUANTITE_MAX, TEXTE_COURT_MAX } from './securite.js';
 
 /** Boutiques d'un produit (null = toutes). */
@@ -58,6 +59,14 @@ function texte(v: unknown): string {
 /** Texte plafonné (v0.9.0, D37) : un champ ne doit jamais accepter une chaîne sans limite. */
 function textePlafonne(v: unknown, max: number): string {
   return texte(v).slice(0, max);
+}
+
+/** 0.9.8 : photo produit validée (data-URL bornée ou référence) — jamais
+ *  tronquée en silence comme l'ancien plafond de 500 caractères. */
+function imageValidee(v: unknown): string | null {
+  const r = validerImageProduit(v);
+  if (r.erreur) throw erreurMetier(422, r.erreur);
+  return r.valeur ?? null;
 }
 
 /**
@@ -118,7 +127,7 @@ export async function creerProduit(prisma: PrismaClient, d: DonneesNouveauProdui
       categorie,
       formatLivraison,
       formatVente,
-      image: textePlafonne(d.image, 500) || null,
+      image: imageValidee(d.image),
       boutiques: boutiques.length > 0 ? JSON.stringify(boutiques) : null,
       ventesSemaine,
       prix: {
@@ -158,7 +167,7 @@ export async function modifierProduit(prisma: PrismaClient, id: string, d: Donne
   if (d.formatVente !== undefined) {
     data.formatVente = textePlafonne(d.formatVente, 80) || String(data.formatLivraison ?? existant.formatLivraison);
   }
-  if (d.image !== undefined) data.image = textePlafonne(d.image, 500) || null;
+  if (d.image !== undefined) data.image = imageValidee(d.image);
   if (d.ventesSemaine !== undefined && d.ventesSemaine !== null) {
     const v = Number(d.ventesSemaine);
     if (!Number.isInteger(v) || v < 0 || v > QUANTITE_MAX) throw erreurMetier(400, 'Ventes estimées invalides (entier positif).');
