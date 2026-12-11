@@ -19,7 +19,7 @@
 // de crédit. Cette règle est affichée à l'écran.
 // ---------------------------------------------------------------------------
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   LISTE_PRIX,
@@ -30,6 +30,7 @@ import {
   jourISO,
   libellePromotion,
   libelleStatutDemande,
+  normaliserRecherche,
   libelleStatutDemandeInscription,
   libelleStatutTransaction,
   libelleTypeMoyenDefaut,
@@ -85,7 +86,6 @@ import { GraphiquesAdmin } from '../components/GraphiquesAdmin';
 import { CartesPilotageAdmin, VueReseauAdmin } from '../components/VueReseauAdmin';
 import { resumeCredit } from '../lib/tableau-bord-admin';
 import { datesRemiseParDefaut } from '../lib/promotions';
-import { ventesParBoutique } from '../lib/graphiques-admin';
 import { estVisible } from '../lib/catalogue';
 import { AjoutProduitAdmin, ModifierProduitAdmin, PorteeProduit, ProduitsRetiresAdmin, RetraitProduitAdmin } from './AdminCatalogue';
 
@@ -130,6 +130,23 @@ function RegleConfidentialite() {
   );
 }
 
+/** 0.9.7 (correctif cosmétique, trouvaille n° 1) : les montants FCFA sont
+    formatés avec des espaces insécables (« 154 500 F CFA ») — sans point
+    de coupure, la valeur débordait de la carte à 360 px. Le <wbr> avant
+    « CFA » autorise la coupure là (« 154 500 F » / « CFA ») ; le texte,
+    la valeur et l'aria-label restent strictement identiques. */
+function couperValeurKpi(valeur: string): ReactNode {
+  const idx = valeur.indexOf('CFA');
+  if (idx <= 0) return valeur;
+  return (
+    <>
+      {valeur.slice(0, idx)}
+      <wbr />
+      {valeur.slice(idx)}
+    </>
+  );
+}
+
 function Kpi(props: {
   label: string;
   valeur: string;
@@ -139,9 +156,12 @@ function Kpi(props: {
   icone?: NomIcone;
   /** Couleur d'accent de la carte : vert (défaut), or, rouge, bleu. */
   ton?: 'vert' | 'or' | 'rouge' | 'bleu';
+  /** 0.9.7 §5.1 : destination de navigation — la carte devient un bouton. */
+  destination?: string;
+  onNaviguer?: (onglet: string) => void;
 }) {
-  return (
-    <div className={`carte admin-kpi${props.ton ? ` ton-${props.ton}` : ''}`} style={{ marginBottom: 0 }}>
+  const contenu = (
+    <>
       {props.icone && (
         <span className="admin-kpi-icone" aria-hidden="true">
           <Icone nom={props.icone} taille={24} />
@@ -149,9 +169,27 @@ function Kpi(props: {
       )}
       <div className="admin-kpi-label">{props.label}</div>
       <div className={`admin-kpi-valeur${props.alerte ? ' admin-kpi-alerte' : ''}`}>
-        {props.valeur}
+        {couperValeurKpi(props.valeur)}
       </div>
       <div className="admin-kpi-sous">{props.sous}</div>
+    </>
+  );
+  if (props.destination && props.onNaviguer) {
+    return (
+      <button
+        type="button"
+        className={`carte admin-kpi kpi-bouton${props.ton ? ` ton-${props.ton}` : ''}`}
+        style={{ marginBottom: 0 }}
+        onClick={() => props.onNaviguer!(props.destination!)}
+        aria-label={`${props.label}, ${props.valeur} — ${props.sous}`}
+      >
+        {contenu}
+      </button>
+    );
+  }
+  return (
+    <div className={`carte admin-kpi${props.ton ? ` ton-${props.ton}` : ''}`} style={{ marginBottom: 0 }}>
+      {contenu}
     </div>
   );
 }
@@ -276,7 +314,7 @@ export function construireNotifications(magasin: Magasin, admin: Admin): Notific
         id: `notif-lit-${l.id}`,
         type: 'litige',
         titre: `${LITIGE_TYPE_LABEL[l.type]} — ${l.produit} (${l.commandeId})`,
-        detail: `${l.boutiqueNom} · ${l.quartier} · Attendu ${l.attendu} · Reçu ${l.recu} · Abîmé ${l.abime} · Manquant ${l.manquant} · Statut : ${LITIGE_STATUT_LABEL[l.statut]}`,
+        detail: `${l.boutiqueNom} · ${l.quartier} · Attendu ${l.attendu} · Reçu ${l.recu} · Endommagé ${l.abime} · Manquant ${l.manquant} · Statut : ${LITIGE_STATUT_LABEL[l.statut]}`,
         date: l.date,
       });
     });
@@ -766,18 +804,10 @@ export function AccueilAdmin({
   const nbRuptures = alertesDistinctes.ruptures.length;
   const nbASurveiller = alertesDistinctes.aSurveiller.length;
   const livrees = commandesFiltrees.filter((c) => c.statut === 'livree');
-  const margeJour = livrees.reduce((s, c) => s + margeCommande(c), 0);
   const especesLivrees = livrees.filter((c) => c.paiement === 'especes');
   const attendu = especesLivrees.reduce((s, c) => s + c.total, 0);
   const encaisse = especesLivrees.reduce((s, c) => s + encaisseCommande(c), 0);
   const ecart = attendu - encaisse;
-  const litigesOuverts = admin.etat.litiges.filter((l) => l.statut !== 'cloture').length;
-  // 0.8.0 : totaux réseau des nouvelles cartes KPI (ventes 14 j, crédit).
-  const ventes14j = ventesParBoutique(boutiquesFiltrees, {
-    commandes: commandesFiltrees,
-    stocksB104: magasin.etat.stocks,
-    creditsB104: magasin.etat.credits,
-  });
   const creditReseau = resumeCredit(boutiquesFiltrees, magasin.etat.credits);
   // Commandes par boutique (v0.4.1) : le nombre de commandes est affiché
   // boutique par boutique, avec la même règle partagée (performanceBoutique)
@@ -793,6 +823,47 @@ export function AccueilAdmin({
     return { boutique: b, enCours: perf.commandesEnCours, livrees: perf.commandesLivrees };
   });
   const totalReseauCommandes = commandesParBoutique.reduce((s, v) => s + v.enCours + v.livrees, 0);
+  // 0.9.7 §5.2 : actions « À faire » — calculées, jamais recopiées.
+  // (Q4 : aucun crédit en retard n'existe dans les données — la ligne
+  // « Relancer les crédits en retard » n'apparaît donc pas.)
+  const demandesEnAttente = magasin.etat.demandesInscription.filter((d) => d.statut === 'en_attente');
+  const enLivraison = commandesFiltrees.filter((c) => c.statut === 'en_route' || c.statut === 'assignee' || c.statut === 'acceptee');
+  const commandesPourTournee = commandesFiltrees.filter(
+    (c) => (c.statut === 'confirmee' || c.statut === 'en_route') && !admin.etat.affectations[c.id],
+  );
+  const nbProduitsCatalogue = magasin.produits.length;
+  const sucre = magasin.produits.find((p) => p.id === 'P03');
+  const boutiquesSucreRupture = sucre
+    ? boutiquesFiltrees.filter((b) => {
+        const stock = stockDeclare(b.id, sucre);
+        return stock !== null && (stock <= 0 || !sucre.enStock);
+      })
+    : [];
+  const lignesAFaire = [
+    demandesEnAttente.length > 0
+      ? { cle: 'comptes', titre: `Approuver ${demandesEnAttente.length} compte(s) boutiquier`, detail: 'Demandes en attente depuis hier', destination: 'demandes' }
+      : null,
+    commandesPourTournee.length > 0
+      ? { cle: 'tournee', titre: 'Valider la tournée de demain', detail: `${commandesPourTournee.length} commande(s) · Tournée ${TOURNEE.id}`, destination: 'tournees' }
+      : null,
+    nbProduitsCatalogue > 0
+      ? { cle: 'prix', titre: 'Publier la liste de prix', detail: `Brouillon prêt · ${nbProduitsCatalogue} produits`, destination: 'prix' }
+      : null,
+    boutiquesSucreRupture.length > 0
+      ? { cle: 'sucre', titre: 'Réapprovisionner le sucre', detail: `Rupture dans ${boutiquesSucreRupture.length} boutique(s)`, destination: 'boutiques' }
+      : null,
+  ].filter((l): l is { cle: string; titre: string; detail: string; destination: string } => l !== null);
+  // 0.9.7 §5.3 : ventes du réseau, par boutique (ventes 14 j, même
+  // source que les performances — jamais recopiées).
+  const ventesReseau = boutiquesFiltrees.map((b) => {
+    const perf = performanceBoutique(b.id, {
+      commandes: commandesFiltrees,
+      stocksB104: magasin.etat.stocks,
+      creditsB104: magasin.etat.credits,
+    });
+    return { boutique: b, montant: perf.ventes14jValeurFcfa };
+  });
+  const totalVentesReseau = ventesReseau.reduce((t, v) => t + v.montant, 0);
 
   const [messageActe, setMessageActe] = useState<string | null>(null);
 
@@ -883,43 +954,81 @@ export function AccueilAdmin({
         </p>
       </div>
 
-      {onNaviguer && (
-        <div className="carte admin-a-traiter">
-          <h3 style={{ marginTop: 0 }}>À traiter aujourd’hui</h3>
-          {/* 0.9.4 (maquette 02) : 2 boutons seulement — une seule action
-              primaire par carte. « Dossiers en attente » n'apparaît que
-              s'il y a un dossier à traiter. Les raccourcis Stock,
-              Finances et « + Ajouter un produit » restent dans la
-              navigation (barre basse, onglets, Menu). */}
-          <div className="pile-actions">
+      {/* 0.9.7 §5.2 : liste « À faire » — remplace « À traiter
+          aujourd'hui ». Une ligne n'apparaît que si son compteur > 0 ;
+          le badge = nombre de lignes affichées. Les deux actions
+          décisives restent en bas de la carte. */}
+      <div className="carte admin-a-traiter">
+        <h3 style={{ marginTop: 0 }}>
+          <span className="icone-texte"><Icone nom="alerte" taille={20} /> À faire</span>
+          {lignesAFaire.length > 0 && (
+            <span className="pastille pastille-rouge" style={{ marginLeft: 8 }}>{lignesAFaire.length}</span>
+          )}
+        </h3>
+        {lignesAFaire.length === 0 ? (
+          <p className="etiquette" style={{ marginBottom: 0 }}>Rien à faire pour le moment.</p>
+        ) : (
+          <ul className="liste-simple">
+            {lignesAFaire.map((l) => (
+              <li key={l.cle}>
+                <div className="ligne">
+                  <span>
+                    <strong>{l.titre}</strong>
+                    <br />
+                    <span className="etiquette">{l.detail}</span>
+                  </span>
+                  {onNaviguer && (
+                    <button type="button" className="btn btn-secondaire btn-petit" style={{ width: 'auto' }} onClick={() => onNaviguer(l.destination)}>
+                      Voir
+                    </button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {onNaviguer && (
+          <div className="pile-actions espacement-haut">
             <button type="button" className="btn btn-primaire" onClick={() => onNaviguer('commandes')}>
               Valider les commandes ({enAttente.length})
             </button>
             {enAttenteBoutiques > 0 && (
               <button type="button" className="btn btn-secondaire" onClick={() => onNaviguer('boutiques')}>
-                Dossiers en attente ({enAttenteBoutiques})
+                Voir les dossiers en attente ({enAttenteBoutiques})
               </button>
             )}
           </div>
-        </div>
-      )}
+        )}
+      </div>
+      {/* 0.9.7 §5.1 : 6 KPI en 2 colonnes dès 360 px, valeurs calculées,
+          chaque carte est un bouton vers l'écran concerné. La 7ᵉ carte
+          orpheline est supprimée : « Ventes 14 j » reste dans les vues
+          réseau ci-dessous, « Crédit clients dû » est le KPI 4 (Q4 :
+          aucune échéance n'existe, donc pas de « Crédits en retard »). */}
       <div className="grille-kpi">
-        <Kpi label="Boutiques actives" valeur={`${actives} / ${boutiquesFiltrees.length}`} sous={`${enAttenteBoutiques} dossier(s) en attente`} icone="maison" ton="vert" />
-        {/* 0.9.4 : la valeur est un vrai nombre (contrat §4.1) — le nombre
-            réel calculé par le magasin. Sur la graine : 13 produit(s) à
-            surveiller (même produit compté dans chaque quartier) dont
-            3 en rupture (Thé Achoura dans les 3 quartiers) — pas le
-            « 3 · 1 en rupture » de la maquette 02, chiffre du brief et
-            non de la graine. */}
-        <Kpi label="Alertes rupture" valeur={`${nbASurveiller}`} sous={`produit(s) à surveiller · ${nbRuptures} en rupture`} alerte={nbRuptures > 0} icone="alerte" ton={nbRuptures > 0 ? 'rouge' : 'vert'} />
-        <Kpi label="Marge du jour" valeur={fcfa(margeJour)} sous="Ventes livrées moins achats (EXEMPLE)" icone="hausse" ton="vert" />
-        <Kpi label="Écart d’encaissement (espèces)" valeur={fcfa(ecart)} sous={ecart === 0 ? 'Aucun écart — tout est encaissé.' : 'À vérifier avec le livreur.'} alerte={ecart !== 0} icone="ecart" ton={ecart !== 0 ? 'rouge' : 'vert'} />
-        <Kpi label="Écarts de réception" valeur={`${litigesOuverts}`} sous="litige(s) ouvert(s) — manquants ou abîmés signalés par les boutiquiers" alerte={litigesOuverts > 0} icone="colis" ton={litigesOuverts > 0 ? 'rouge' : 'vert'} />
-        <Kpi label="Ventes 14 j — Total réseau" valeur={fcfa(ventes14j.totalValeurFcfa)} sous={`${ventes14j.totalUnites} unités vendues (EXEMPLE)`} icone="grille" ton="bleu" />
-        {/* 0.9.4 (maquette 02) : 8ᵉ KPI — complète la grille 2 colonnes.
-            Valeur = le vrai nombre de commandes en attente du magasin. */}
-        <Kpi label="Commandes en attente" valeur={`${enAttente.length}`} sous="En attente de validation (EXEMPLE)" icone="liste" ton="bleu" />
-        <Kpi label="Crédit clients dû" valeur={fcfa(creditReseau.totalDu)} sous={`${creditReseau.nbClients} client(s) à crédit (EXEMPLE)`} icone="crayon" ton="or" />
+        <Kpi label="Commandes en attente" valeur={`${enAttente.length}`} sous="En attente de validation (EXEMPLE)" icone="liste" ton="bleu" destination="commandes" onNaviguer={onNaviguer} />
+        <Kpi label="En livraison" valeur={`${enLivraison.length}`} sous="Assignées, acceptées ou en route (EXEMPLE)" icone="camion" ton="bleu" destination="tournees" onNaviguer={onNaviguer} />
+        <Kpi label="Produits en rupture" valeur={`${nbRuptures}`} sous={`${nbASurveiller} produit(s) à surveiller (EXEMPLE)`} alerte={nbRuptures > 0} icone="alerte" ton={nbRuptures > 0 ? 'rouge' : 'vert'} destination="boutiques" onNaviguer={onNaviguer} />
+        <Kpi label="Crédit clients dû" valeur={fcfa(creditReseau.totalDu)} sous={`${creditReseau.nbClients} client(s) à crédit (EXEMPLE)`} icone="crayon" ton="or" destination="finances" onNaviguer={onNaviguer} />
+        <Kpi label="Espèces à collecter" valeur={fcfa(ecart)} sous={ecart === 0 ? 'Aucun écart — tout est encaissé.' : 'À vérifier avec le livreur.'} alerte={ecart !== 0} icone="ecart" ton={ecart !== 0 ? 'rouge' : 'vert'} destination="finances" onNaviguer={onNaviguer} />
+        <Kpi label="Comptes en attente" valeur={`${demandesEnAttente.length}`} sous="Demandes d’inscription en attente (EXEMPLE)" icone="utilisateur" ton="bleu" destination="demandes" onNaviguer={onNaviguer} />
+      </div>
+
+      {/* 0.9.7 §5.3 : ventes du réseau, par boutique — détail d'abord,
+          total étiqueté ensuite (règle dure D22). */}
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Ventes du réseau <span className="etiquette-exemple">EXEMPLE</span></h3>
+        <p className="etiquette">Par boutique · ventes 14 jours.</p>
+        {ventesReseau.map((v) => (
+          <div className="ligne" key={v.boutique.id}>
+            <span>{v.boutique.nom} · {v.boutique.quartier}</span>
+            <strong>{fcfa(v.montant)}</strong>
+          </div>
+        ))}
+        <div className="ligne" style={{ borderTop: '1px solid #d9d9d9', paddingTop: 8, marginTop: 8 }}>
+          <span>Total réseau</span>
+          <strong>{fcfa(totalVentesReseau)}</strong>
+        </div>
       </div>
 
       {/* 0.8.0 (D34) : vue réseau façon SerQ — donut par type, statuts, top boutiques, récapitulatif à partager. */}
@@ -2716,7 +2825,7 @@ export function FournisseursAdmin({ magasin }: { magasin: Magasin }) {
       ))}
 
       <h2>Registre des litiges ({ouverts} ouvert(s))</h2>
-      <p className="etiquette">Litiges issus des réceptions (colis abîmé ou manquant, signalés par les boutiquiers ou les livreurs). Suivis jusqu’à leur clôture : remplacement ou avoir.</p>
+      <p className="etiquette">Litiges issus des réceptions (colis endommagé ou manquant, signalés par les boutiquiers ou les livreurs). Suivis jusqu’à leur clôture : remplacement ou avoir.</p>
       <label>
         Filtrer par statut
         <select value={filtre} onChange={(e) => setFiltre(e.target.value as 'tous' | StatutLitige)}>
@@ -2737,7 +2846,7 @@ export function FournisseursAdmin({ magasin }: { magasin: Magasin }) {
           </div>
           <p>{l.produit} — commande {l.commandeId}</p>
           <p className="etiquette">{l.boutiqueNom} · {l.quartier} · {l.date}</p>
-          <p className="etiquette">Attendu : {l.attendu} · Reçu conforme : {l.recu} · Abîmé : {l.abime} · Manquant : {l.manquant}</p>
+          <p className="etiquette">Attendu : {l.attendu} · Reçu conforme : {l.recu} · Endommagé : {l.abime} · Manquant : {l.manquant}</p>
           {/* 0.9.4 : un seul patron de rangée d'actions (.rangee-actions),
               audit B §8.2. */}
           <div className="rangee-actions">
@@ -3056,7 +3165,7 @@ export function MenuAdmin({
       </div>
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Fournisseurs &amp; litiges</h3>
-        <p className="etiquette">Grossistes du pilote et registre des litiges (colis abîmé ou manquant) issus des réceptions.</p>
+        <p className="etiquette">Grossistes du pilote et registre des litiges (colis endommagé ou manquant) issus des réceptions.</p>
         <button type="button" className={`btn ${litigesOuverts > 0 ? 'btn-primaire' : 'btn-secondaire'}`} onClick={() => onNaviguer('fournisseurs')}>
           Ouvrir fournisseurs &amp; litiges ({litigesOuverts} ouvert(s))
         </button>
@@ -3330,8 +3439,26 @@ export function PaiementsAdmin({ magasin }: { magasin: Magasin }) {
     setDemandeRefusId(null);
   }
 
+  // 0.9.7 §10.1 : recherche + puces de filtre du registre.
+  const [rechercheRegistre, setRechercheRegistre] = useState('');
+  const [filtreRegistre, setFiltreRegistre] = useState<'tout' | 'orange_money' | 'moov_money' | 'wave' | 'especes' | 'en_attente'>('tout');
+  const champRegistreRef = useRef<HTMLInputElement | null>(null);
   const moyensParBoutique = magasin.etat.moyensEnregistres;
   const registre = magasin.etat.registreTransactions;
+  const registreFiltre = registre.filter((t) => {
+    const rech = normaliserRecherche(rechercheRegistre.trim());
+    const okRech =
+      rech === '' ||
+      normaliserRecherche(t.reference).includes(rech) ||
+      normaliserRecherche(t.commandeId ?? '').includes(rech);
+    const okFiltre =
+      filtreRegistre === 'tout'
+        ? true
+        : filtreRegistre === 'en_attente'
+          ? t.statut === 'EN_ATTENTE'
+          : t.moyen === filtreRegistre;
+    return okRech && okFiltre;
+  });
   const recus = registre.filter((t) => t.statut === 'PAYE' || t.statut === 'SIMULATION_PAYE');
   // 0.9.4 (audit B §13.1) : payé et simulation ne sont JAMAIS mélangés
   // dans un seul total — deux totaux, deux ventilations par moyen, et
@@ -3422,6 +3549,9 @@ export function PaiementsAdmin({ magasin }: { magasin: Magasin }) {
     <div className="page espace-admin">
       <Synchro magasin={magasin} />
       <h1>Paiements &amp; registre</h1>
+      <div className="bandeau-simulation">
+        Paiements SIMULÉS (EXEMPLE) — aucun argent réel n’a bougé. Comptes affichés masqués.
+      </div>
       <p className="etiquette">
         Moyens de paiement enregistrés (masqués), règlements reçus sur le compte entreprise,
         registre des transactions avec journal d’audit. Données EXEMPLE.
@@ -3542,11 +3672,11 @@ export function PaiementsAdmin({ magasin }: { magasin: Magasin }) {
 
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Règlements reçus sur le compte entreprise</h3>
-        <div className="ligne"><span>Reçu (payé)</span><strong>{fcfa(totalPaye)}</strong></div>
-        <div className="ligne"><span>Simulation</span><strong>{fcfa(totalSimulation)}</strong></div>
+        <div className="ligne"><span>Payé (réel, à vérifier)</span><strong>{fcfa(totalPaye)}</strong></div>
+        <div className="ligne"><span>Simulation (démo)</span><strong>{fcfa(totalSimulation)}</strong></div>
         <p className="etiquette">
-          Payé et simulation sont séparés : aucun vrai paiement n’est effectué en démonstration
-          (SIMULATION). Les paiements en espèces « En attente » ne sont pas dans ces totaux : ils
+          Les montants payés et les montants simulés sont toujours séparés — jamais mélangés.
+          Les paiements en espèces « En attente » ne sont pas dans ces totaux : ils
           n’arrivent sur le compte qu’une fois encaissés par le livreur et remis à l’admin.
         </p>
         <h3 style={{ marginTop: 16 }}>Payé, par moyen</h3>
@@ -3577,7 +3707,47 @@ export function PaiementsAdmin({ magasin }: { magasin: Magasin }) {
       </div>
 
       <div className="carte">
-        <h3 style={{ marginTop: 0 }}>Registre des transactions ({registre.length})</h3>
+        <h3 style={{ marginTop: 0 }}>Registre des transactions ({registreFiltre.length})</h3>
+        <div className="champ-recherche-wrap">
+          <input
+            ref={champRegistreRef}
+            className="champ-recherche"
+            type="search"
+            placeholder="Rechercher une référence…"
+            value={rechercheRegistre}
+            onChange={(e) => setRechercheRegistre(e.target.value)}
+            aria-label="Rechercher une référence"
+          />
+          {rechercheRegistre !== '' && (
+            <button
+              type="button"
+              className="champ-effacer"
+              aria-label="Effacer la recherche"
+              onClick={() => {
+                setRechercheRegistre('');
+                champRegistreRef.current?.focus();
+              }}
+            >
+              <Icone nom="croix" taille={20} />
+            </button>
+          )}
+        </div>
+        <div className="chips" role="group" aria-label="Filtrer le registre par moyen">
+          {(
+            [
+              ['tout', 'Tout'],
+              ['orange_money', 'Orange Money'],
+              ['moov_money', 'Moov'],
+              ['wave', 'Wave'],
+              ['especes', 'Espèces'],
+              ['en_attente', 'En attente'],
+            ] as const
+          ).map(([id, label]) => (
+            <button key={id} type="button" className={`chip ${filtreRegistre === id ? 'actif' : ''}`} onClick={() => setFiltreRegistre(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
         <button type="button" className="btn btn-secondaire" disabled={!magasin.enLigne} onClick={() => void actualiserServeur()}>
           Actualiser (serveur)
         </button>
@@ -3585,11 +3755,11 @@ export function PaiementsAdmin({ magasin }: { magasin: Magasin }) {
           <div className="bandeau-erreur espacement-haut" role="alert">{erreur}</div>
         )}
         {message && <div className="bandeau-info espacement-haut">{message}</div>}
-        {registre.length === 0 && <p>Aucune transaction pour le moment.</p>}
-        {registre.map((t) => (
+        {registreFiltre.length === 0 && <p>Aucune transaction pour ce filtre.</p>}
+        {registreFiltre.map((t) => (
           <div key={t.reference} style={{ padding: '8px 0', borderBottom: '1px solid #d9d9d9' }}>
             <div className="ligne">
-              <span><strong>{t.reference}</strong> · {libelleTypeTransaction(t.type)}</span>
+              <span><strong>{t.reference}</strong> · {t.commandeId ?? libelleTypeTransaction(t.type)}</span>
               <strong>{fcfa(t.montant)}</strong>
             </div>
             <p className="etiquette">

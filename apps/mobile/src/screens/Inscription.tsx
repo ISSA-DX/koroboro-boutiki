@@ -44,6 +44,57 @@ const TYPES_DEFAUT: { id: TypeMoyenDefaut; label: string }[] = [
 
 const RESEAUX_CARTE = ['Visa', 'Mastercard', 'Autre carte'] as const;
 
+/** 0.9.7 §9.2 : quartiers proposés à l'inscription = quartiers des
+ *  boutiques graine (Kalaban Coura, Sébénikoro, Badalabougou).
+ *  Hamdallaye et ACI 2000 ne figurent dans aucune donnée graine : ils ne
+ *  sont pas proposés — ne pas inventer. « Autre » ouvre un champ libre. */
+const QUARTIERS_INSCRIPTION = ['Kalaban Coura', 'Sébénikoro', 'Badalabougou'] as const;
+
+/** Champ « Quartier » en liste (0.9.7 §9.2), avec « Autre (à préciser) ». */
+function ChampQuartier({
+  id,
+  valeur,
+  autre,
+  onChanger,
+  onChangerAutre,
+  erreur,
+  erreurAutre,
+  onBlur,
+}: {
+  id: string;
+  valeur: string;
+  autre: string;
+  onChanger: (v: string) => void;
+  onChangerAutre: (v: string) => void;
+  erreur?: string;
+  erreurAutre?: string;
+  onBlur?: () => void;
+}) {
+  return (
+    <div className={`champ${erreur ? ' champ-erreur' : ''}`}>
+      <label htmlFor={id}>Quartier *</label>
+      <select id={id} value={valeur} onChange={(e) => onChanger(e.target.value)} onBlur={onBlur} aria-invalid={erreur ? true : undefined}>
+        <option value="">— Choisir —</option>
+        {QUARTIERS_INSCRIPTION.map((q) => (
+          <option key={q} value={q}>{q}</option>
+        ))}
+        <option value="Autre (à préciser)">Autre (à préciser)</option>
+      </select>
+      {erreur && <MessageErreur message={erreur} />}
+      {valeur === 'Autre (à préciser)' && (
+        <ChampSaisie
+          id={`${id}-autre`}
+          label="Précisez votre quartier *"
+          valeur={autre}
+          onChanger={onChangerAutre}
+          erreur={erreurAutre}
+          placeholder="Votre quartier"
+        />
+      )}
+    </div>
+  );
+}
+
 /** Choix du moyen de paiement par défaut (même logique que la création
  *  admin D41) : le numéro saisi sert à construire le libellé masqué,
  *  puis il est jeté — aucune donnée bancaire conservée. */
@@ -138,7 +189,14 @@ function ChoixMoyenDefaut({
 }
 
 /** Formulaire d'inscription boutiquier (D46) : mêmes champs que la
- *  création admin D41. Envoi → demande « en attente » côté admin. */
+ *  création admin D41. Envoi → demande « en attente » côté admin.
+ *  0.9.7 §9.1 : validation à la sortie de chaque champ (onBlur) avec
+ *  message sous le champ ; bouton désactivé tant qu'un champ requis est
+ *  invalide ou vide ; focus sur le premier champ invalide au tap.
+ *  0.9.7 §9.2 : quartier en liste ; repère libellé « Repère (point de
+ *  repère) ». Pas de champ « code » : le code est attribué par l'admin
+ *  après approbation (démo 1234) — la règle « code à 4 chiffres » de la
+ *  spec ne peut pas s'appliquer à ce formulaire. */
 function FormulaireInscriptionBoutiquier({
   magasin,
   onEnvoyee,
@@ -152,40 +210,59 @@ function FormulaireInscriptionBoutiquier({
   const [gerant, setGerant] = useState('');
   const [telephone, setTelephone] = useState('');
   const [quartier, setQuartier] = useState('');
+  const [quartierAutre, setQuartierAutre] = useState('');
   const [repere, setRepere] = useState('');
   const [typeDefaut, setTypeDefaut] = useState<TypeMoyenDefaut>('especes');
   const [detailCompte, setDetailCompte] = useState('');
   const [reseauCarte, setReseauCarte] = useState<string>('Visa');
   const [derniersChiffres, setDerniersChiffres] = useState('');
-  const [erreur, setErreur] = useState('');
+  const [message, setMessage] = useState('');
   const [enCours, setEnCours] = useState(false);
+  const [touches, setTouches] = useState<Record<string, boolean>>({});
+
+  const erreurs: Record<string, string> = {
+    nom: nom.trim().length >= 2 ? '' : 'Indiquez le nom de la boutique.',
+    gerant: gerant.trim().length >= 2 ? '' : 'Indiquez le nom du gérant ou de la gérante.',
+    telephone: telephone.replace(/\D/g, '').length >= 8 ? '' : 'Numéro incomplet — vérifiez le numéro.',
+    quartier: quartier !== '' ? '' : 'Choisissez votre quartier.',
+    quartierAutre: quartier === 'Autre (à préciser)' ? (quartierAutre.trim().length >= 2 ? '' : 'Précisez votre quartier.') : '',
+    repere: repere.trim().length >= 3 ? '' : 'Indiquez un repère pour que le livreur vous trouve.',
+  };
+  const quartierFinal = quartier === 'Autre (à préciser)' ? quartierAutre.trim() : quartier;
+  const champsOrdre = ['nom', 'gerant', 'telephone', 'quartier', 'quartierAutre', 'repere'] as const;
+  const formulaireValide = champsOrdre.every((c) => erreurs[c] === '') && quartierFinal !== '';
+  const erreurAffichee = (c: string) => (touches[c] ? erreurs[c] : '');
 
   function envoyer() {
+    if (!formulaireValide) {
+      setTouches({ nom: true, gerant: true, telephone: true, quartier: true, quartierAutre: true, repere: true });
+      const premier = champsOrdre.find((c) => erreurs[c] !== '');
+      if (premier) document.getElementById(`inscription-boutiquier-${premier}`)?.focus();
+      return;
+    }
     setEnCours(true);
-    // Même logique que la création admin (D41) : la saisie brute sert à
-    // construire le libellé masqué, puis elle est jetée.
     const { defaut: moyenDefaut, erreur: erreurMoyen } = moyenDefautDepuisSaisie(
       typeDefaut,
       typeDefaut === 'carte_bancaire' ? derniersChiffres : detailCompte,
       typeDefaut === 'carte_bancaire' ? reseauCarte : undefined,
     );
     if (erreurMoyen || !moyenDefaut) {
-      setErreur(erreurMoyen ?? 'Choisissez un moyen de paiement par défaut.');
+      setMessage(erreurMoyen ?? 'Choisissez un moyen de paiement par défaut.');
       setEnCours(false);
       return;
     }
     const { demande, erreur: erreurStore } = magasin.soumettreDemandeInscription({
       role: 'boutiquier',
-      nom,
-      gerant,
-      telephone,
-      quartier,
-      repere,
+      nom: nom.trim(),
+      gerant: gerant.trim(),
+      telephone: telephone.replace(/\D/g, ''),
+      quartier: quartierFinal,
+      repere: repere.trim(),
       moyenDefaut,
     });
     setEnCours(false);
     if (erreurStore || !demande) {
-      setErreur(erreurStore ?? 'L’envoi de la demande a échoué.');
+      setMessage(erreurStore ?? 'L’envoi de la demande a échoué.');
       return;
     }
     onEnvoyee(demande);
@@ -193,72 +270,67 @@ function FormulaireInscriptionBoutiquier({
 
   return (
     <div className="connexion-carte">
+      <button type="button" className="btn-lien" onClick={onRetour}>‹ Retour aux profils</button>
       <h1>Créer un compte boutique</h1>
       <p className="etiquette">
         Votre demande sera envoyée à l’admin. Une fois approuvée, vous pourrez vous connecter avec votre numéro de
         téléphone et le code 1234 (démonstration, EXEMPLE).
       </p>
+      <div className="bandeau-info">
+        Après l’envoi, l’admin vérifie votre demande. Vous pourrez vous connecter dès qu’elle est approuvée.
+      </div>
       <ChampSaisie
-        id="inscription-nom"
-        label="Nom de la boutique"
+        id="inscription-boutiquier-nom"
+        label="Nom de la boutique *"
         aide="Le nom de votre boutique de quartier."
         valeur={nom}
-        onChanger={(v) => {
-          setNom(v);
-          if (erreur) setErreur('');
-        }}
-        placeholder="Boutique Exemple"
-        autoComplete="organization"
+        onChanger={setNom}
+        erreur={erreurAffichee('nom')}
+        onBlur={() => setTouches((a) => ({ ...a, nom: true }))}
+        placeholder="Ex. : Boutique de Mariam"
       />
       <ChampSaisie
-        id="inscription-gerant"
-        label="Gérant ou gérante"
-        aide="Votre nom complet."
+        id="inscription-boutiquier-gerant"
+        label="Gérant ou gérante *"
         valeur={gerant}
-        onChanger={(v) => {
-          setGerant(v);
-          if (erreur) setErreur('');
-        }}
-        placeholder="Aminata Traoré"
-        autoComplete="name"
+        onChanger={setGerant}
+        erreur={erreurAffichee('gerant')}
+        onBlur={() => setTouches((a) => ({ ...a, gerant: true }))}
+        placeholder="Ex. : Mariam Diallo"
       />
       <ChampSaisie
-        id="inscription-telephone"
-        label="Numéro de téléphone"
+        id="inscription-boutiquier-telephone"
+        label="Téléphone *"
         aide="Votre numéro de téléphone à 8 chiffres (sans le +223). Il servira à vous connecter."
-        valeur={telephone}
-        onChanger={(v) => {
-          setTelephone(v.replace(/\D/g, '').slice(0, 8));
-          if (erreur) setErreur('');
-        }}
         type="tel"
         inputMode="tel"
-        maxLength={8}
-        placeholder="70 00 00 01"
-        autoComplete="tel"
+        valeur={telephone}
+        onChanger={(v) => setTelephone(v.replace(/[^0-9]/g, '').slice(0, 8))}
+        erreur={erreurAffichee('telephone')}
+        onBlur={() => setTouches((a) => ({ ...a, telephone: true }))}
         prefixe={<span className="champ-prefixe">+223</span>}
+        placeholder="XX XX XX XX"
+        maxLength={8}
       />
-      <ChampSaisie
-        id="inscription-quartier"
-        label="Quartier"
-        aide="Le quartier où se trouve votre boutique."
+      <ChampQuartier
+        id="inscription-boutiquier-quartier"
         valeur={quartier}
-        onChanger={(v) => {
-          setQuartier(v);
-          if (erreur) setErreur('');
-        }}
-        placeholder="Kalaban Coura"
+        autre={quartierAutre}
+        onChanger={setQuartier}
+        onChangerAutre={setQuartierAutre}
+        erreur={erreurAffichee('quartier')}
+        erreurAutre={erreurAffichee('quartierAutre')}
+        onBlur={() => setTouches((a) => ({ ...a, quartier: true }))}
       />
       <ChampSaisie
-        id="inscription-repere"
-        label="Repère"
-        aide="Un repère pour trouver votre boutique (ex. près du marché)."
+        id="inscription-boutiquier-repere"
+        label="Repère (point de repère) *"
+        aide="pour que le livreur vous trouve"
         valeur={repere}
-        onChanger={(v) => {
-          setRepere(v);
-          if (erreur) setErreur('');
-        }}
-        placeholder="Près du marché"
+        onChanger={setRepere}
+        erreur={erreurAffichee('repere')}
+        onBlur={() => setTouches((a) => ({ ...a, repere: true }))}
+        placeholder="Ex. : près du marché, rue du dispensaire"
       />
       <ChoixMoyenDefaut
         typeDefaut={typeDefaut}
@@ -270,19 +342,19 @@ function FormulaireInscriptionBoutiquier({
         derniersChiffres={derniersChiffres}
         setDerniersChiffres={setDerniersChiffres}
       />
-      {erreur && <MessageErreur message={erreur} />}
-      <button type="button" className="btn btn-primaire" onClick={envoyer} disabled={enCours}>
+      {message && <MessageErreur message={message} />}
+      <button type="button" className="btn btn-primaire" disabled={!formulaireValide || enCours} onClick={envoyer}>
         {enCours ? 'Envoi en cours…' : 'Envoyer ma demande'}
       </button>
-      <button type="button" className="btn-lien espacement-haut" onClick={onRetour}>
-        Retour
-      </button>
+      <p className="etiquette">En envoyant, vous acceptez les règles du pilote (EXEMPLE).</p>
     </div>
   );
 }
 
 /** Formulaire d'inscription livreur / animateur (D46) : nom, téléphone,
- *  quartier. Envoi → demande « en attente » côté admin. */
+ *  quartier. Envoi → demande « en attente » côté admin.
+ *  0.9.7 §9.1/§9.2 : même validation au blur et même liste de quartiers
+ *  que le formulaire boutiquier (sans le repère). */
 function FormulaireInscriptionTerrain({
   magasin,
   role,
@@ -297,17 +369,37 @@ function FormulaireInscriptionTerrain({
   const [nom, setNom] = useState('');
   const [telephone, setTelephone] = useState('');
   const [quartier, setQuartier] = useState('');
+  const [quartierAutre, setQuartierAutre] = useState('');
   const [erreur, setErreur] = useState('');
   const [enCours, setEnCours] = useState(false);
+  const [touches, setTouches] = useState<Record<string, boolean>>({});
+  const prefixe = `inscription-${role}`;
   const titre = role === 'livreur' ? 'Créer un compte livreur' : 'Créer un compte animateur';
 
+  const erreurs: Record<string, string> = {
+    nom: nom.trim().length >= 2 ? '' : 'Indiquez votre nom complet.',
+    telephone: telephone.replace(/\D/g, '').length >= 8 ? '' : 'Numéro incomplet — vérifiez le numéro.',
+    quartier: quartier !== '' ? '' : 'Choisissez votre quartier.',
+    quartierAutre: quartier === 'Autre (à préciser)' ? (quartierAutre.trim().length >= 2 ? '' : 'Précisez votre quartier.') : '',
+  };
+  const quartierFinal = quartier === 'Autre (à préciser)' ? quartierAutre.trim() : quartier;
+  const champsOrdre = ['nom', 'telephone', 'quartier', 'quartierAutre'] as const;
+  const formulaireValide = champsOrdre.every((c) => erreurs[c] === '') && quartierFinal !== '';
+  const erreurAffichee = (c: string) => (touches[c] ? erreurs[c] : '');
+
   function envoyer() {
+    if (!formulaireValide) {
+      setTouches({ nom: true, telephone: true, quartier: true, quartierAutre: true });
+      const premier = champsOrdre.find((c) => erreurs[c] !== '');
+      if (premier) document.getElementById(`${prefixe}-${premier}`)?.focus();
+      return;
+    }
     setEnCours(true);
     const { demande, erreur: erreurStore } = magasin.soumettreDemandeInscription({
       role,
-      nom,
-      telephone,
-      quartier,
+      nom: nom.trim(),
+      telephone: telephone.replace(/\D/g, ''),
+      quartier: quartierFinal,
     });
     setEnCours(false);
     if (erreurStore || !demande) {
@@ -324,27 +416,34 @@ function FormulaireInscriptionTerrain({
         Votre demande sera envoyée à l’admin. Une fois approuvée, vous pourrez vous connecter avec votre numéro de
         téléphone et le code personnel que l’admin vous attribuera.
       </p>
+      <div className="bandeau-info">
+        Après l’envoi, l’admin vérifie votre demande. Vous pourrez vous connecter dès qu’elle est approuvée.
+      </div>
       <ChampSaisie
-        id="inscription-nom"
-        label="Nom complet"
+        id={`${prefixe}-nom`}
+        label="Nom complet *"
         aide="Votre nom et prénom."
         valeur={nom}
         onChanger={(v) => {
           setNom(v);
           if (erreur) setErreur('');
         }}
+        erreur={erreurAffichee('nom')}
+        onBlur={() => setTouches((a) => ({ ...a, nom: true }))}
         placeholder="Moussa Traoré"
         autoComplete="name"
       />
       <ChampSaisie
-        id="inscription-telephone"
-        label="Numéro de téléphone"
+        id={`${prefixe}-telephone`}
+        label="Numéro de téléphone *"
         aide="Votre numéro de téléphone à 8 chiffres (sans le +223). Il servira à vous connecter."
         valeur={telephone}
         onChanger={(v) => {
           setTelephone(v.replace(/\D/g, '').slice(0, 8));
           if (erreur) setErreur('');
         }}
+        erreur={erreurAffichee('telephone')}
+        onBlur={() => setTouches((a) => ({ ...a, telephone: true }))}
         type="tel"
         inputMode="tel"
         maxLength={8}
@@ -352,21 +451,21 @@ function FormulaireInscriptionTerrain({
         autoComplete="tel"
         prefixe={<span className="champ-prefixe">+223</span>}
       />
-      <ChampSaisie
-        id="inscription-quartier"
-        label="Quartier"
-        aide="Le quartier où vous travaillez."
+      <ChampQuartier
+        id={`${prefixe}-quartier`}
         valeur={quartier}
-        onChanger={(v) => {
-          setQuartier(v);
-          if (erreur) setErreur('');
-        }}
-        placeholder="Kalaban Coura"
+        autre={quartierAutre}
+        onChanger={setQuartier}
+        onChangerAutre={setQuartierAutre}
+        erreur={erreurAffichee('quartier')}
+        erreurAutre={erreurAffichee('quartierAutre')}
+        onBlur={() => setTouches((a) => ({ ...a, quartier: true }))}
       />
       {erreur && <MessageErreur message={erreur} />}
-      <button type="button" className="btn btn-primaire" onClick={envoyer} disabled={enCours}>
+      <button type="button" className="btn btn-primaire" onClick={envoyer} disabled={!formulaireValide || enCours}>
         {enCours ? 'Envoi en cours…' : 'Envoyer ma demande'}
       </button>
+      <p className="etiquette">En envoyant, vous acceptez les règles du pilote (EXEMPLE).</p>
       <button type="button" className="btn-lien espacement-haut" onClick={onRetour}>
         Retour
       </button>
@@ -389,6 +488,9 @@ function ConfirmationDemande({
       <p className="etiquette">
         Votre compte est en attente de vérification par l’admin. Vous pourrez vous connecter une fois l’admin approuvé.
         Si la demande est refusée, le motif s’affichera quand vous essayerez de vous connecter.
+      </p>
+      <p className="etiquette">
+        L’admin vérifie généralement sous 24 h — sinon, appelez votre animateur de quartier.
       </p>
       <div className="carte">
         <h3 style={{ marginTop: 0 }}>Récapitulatif de votre demande</h3>
@@ -466,6 +568,9 @@ export function EcranInscription({
           <p className="etiquette">
             Votre demande sera vérifiée par l’admin avant l’activation du compte. Choisissez votre rôle pour commencer.
           </p>
+          <div className="bandeau-info">
+            L’espace Admin n’a pas d’inscription — l’admin est créé par Koroboro.
+          </div>
           <div className="roles-liste">
             <button
               type="button"
@@ -516,9 +621,7 @@ export function EcranInscription({
               <span className="role-chevron" aria-hidden="true"><Icone nom="chevron-droit" taille={26} /></span>
             </button>
           </div>
-          <p className="etiquette espacement-haut">
-            L’espace Admin n’a pas d’inscription : le compte admin est créé par le système.
-          </p>
+
           <button type="button" className="btn-lien espacement-haut" onClick={onRetour}>
             Retour à la connexion
           </button>

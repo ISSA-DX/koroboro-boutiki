@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  COMPTES_TEST,
   LISTE_PRIX,
+  TOURNEE,
   MOYENS_PAIEMENT,
   PLAFOND_CREDIT_FCFA,
   REGLES,
@@ -17,7 +19,7 @@ import {
   quantiteSuggeree,
 } from '../data/seed';
 import type { Commande, MoyenEnregistre, MoyenPaiement, Produit, Promotion } from '../data/seed';
-import { estNouveauProduit } from '../data/admin';
+import { estNouveauProduit, ventes14jPour } from '../data/admin';
 import { fcfa } from '../lib/format';
 import { prixPublie, useAdmin } from '../lib/adminStore';
 import type { useMagasin } from '../lib/store';
@@ -45,6 +47,39 @@ export type VueBoutiquier =
 export interface NavigationBoutiquier {
   aller: (vue: VueBoutiquier) => void;
   allerOnglet: (onglet: string) => void;
+}
+
+
+/** Recommander une commande terminée (0.9.7 §1.2) : remise dans le panier
+ *  aux prix de la liste en vigueur ; le réachat est compté comme signal
+ *  du pilote à J+90. Une seule logique, partagée par l'accueil et
+ *  l'onglet Commandes. */
+export function recommanderCommande(
+  magasin: Magasin,
+  nav: NavigationBoutiquier,
+  commande: Commande,
+  onMessage?: (message: string) => void,
+) {
+  const panier: Record<string, number> = {};
+  for (const l of commande.lignes) {
+    const p = magasin.produits.find((x) => x.id === l.produitId);
+    if (p && p.enStock) panier[l.produitId] = l.quantite;
+  }
+  const numero = magasin.etat.reorderCount + 1;
+  magasin.mettreAJour({ panier, reorderCount: numero });
+  magasin.enregistrerAction('commande', `Commande ${commande.id} recommandée (réachat n° ${numero})`);
+  onMessage?.(
+    `Commande ${commande.id} remise dans le panier — vérifiez les prix de la liste en vigueur puis envoyez. Réachat n° ${numero} du pilote (EXEMPLE).`,
+  );
+  nav.allerOnglet('catalogue');
+}
+
+/** Téléphone EXEMPLE d'un livreur (comptes de test) — pour « Appeler le
+ *  livreur ». Jamais inventé : absent = pas de lien d'appel. */
+export function telephoneLivreur(nom: string): string | null {
+  const compte = COMPTES_TEST.find((c) => c.nom === nom);
+  if (!compte) return null;
+  return `+223 ${compte.telephoneLocal.replace(/(\d{2})(?=\d)/g, '$1 ')}`;
 }
 
 function FileAttente({ magasin }: { magasin: Magasin }) {
@@ -203,8 +238,6 @@ export function AccueilBoutiquier({
   const suggestion = magasin.produits
     .map((p) => ({ p, q: quantiteSuggeree(p, magasin.stockDe(p.id)) }))
     .filter((l) => l.q > 0);
-  const totalSuggere = suggestion.reduce((s, l) => s + prixDe(l.p) * l.q, 0);
-  const articlesPanier = Object.values(magasin.etat.panier).reduce((t, q) => t + q, 0);
 
   // Cahier de crédit (mêmes chiffres que l'onglet Cahier).
   const totalDettes = magasin.etat.credits.reduce((s, c) => s + c.montant, 0);
@@ -218,6 +251,25 @@ export function AccueilBoutiquier({
     nav.allerOnglet('catalogue');
   }
 
+  // 0.9.7 §1.2 : dernière commande TERMINÉE de CETTE boutique, la plus
+  // récente (même source que recommander()).
+  const derniereTerminee = [...commandes]
+    .filter((c) => c.boutiqueId === magasin.etat.boutiqueId && (c.statut === 'livree' || c.statut === 'receptionnee'))
+    .sort((a, b) => b.id.localeCompare(a.id))[0];
+  // 0.9.7 §1.3 (Q10) : meilleures ventes = ventes 14 j par produit de
+  // la boutique, tri décroissant, top 3. Prix de la liste en vigueur.
+  const meilleuresVentes = [...magasin.produits]
+    .map((p) => ({ produit: p, ventes: ventes14jPour(magasin.etat.boutiqueId, p), prix: prixDe(p) }))
+    .filter((v) => v.ventes > 0)
+    .sort((a, b) => b.ventes - a.ventes)
+    .slice(0, 3);
+  // 0.9.7 §1.4 : produits en alerte (seuils D2 : ambre ≤ 3 j, rouge ≤ 1 j).
+  const alertesStock = magasin.produits
+    .map((p) => ({ produit: p, jours: joursDeStock(p, magasin.stockDe(p.id)), pastille: pastilleStock(p, magasin.stockDe(p.id)) }))
+    .filter((a) => a.pastille.niveau !== 'ok');
+  const nbAlertesStock = alertesStock.length;
+  const telLivreurActif = commandeEnCours?.livreur ? telephoneLivreur(commandeEnCours.livreur) : null;
+
   return (
     <div className="page">
       <Synchro magasin={magasin} />
@@ -225,31 +277,10 @@ export function AccueilBoutiquier({
 
       <h1 style={{ marginBottom: 4 }}>Bonjour, {boutique?.nom ?? 'Boutique Exemple'}</h1>
       <p className="etiquette" style={{ marginBottom: 2 }}>
-        {boutique?.gerant} · {boutique?.quartier} · Membre du réseau (EXEMPLE)
-      </p>
-      <p className="etiquette">
-        Commandez avant {REGLES.fermetureCommandeJour} {REGLES.fermetureCommandeHeure} · Livraison{' '}
-        {REGLES.jourLivraison} · Minimum {fcfa(REGLES.commandeMinimaleFcfa)} (EXEMPLE)
+        {boutique?.quartier ?? 'Kalaban Coura'} · Bamako
       </p>
 
-      {/* Tiroir-caisse : l'argent gagné aujourd'hui, d'abord. */}
-      <div className="tiroir">
-        <span className="libelle">Ventes d’aujourd’hui</span>
-        <div className="tiroir-montant">{fcfa(totalVentesJour)}</div>
-        <div className="sous">
-          {nbVentesJour} vente{nbVentesJour > 1 ? 's' : ''} · {nbProduitsVendus} produit{nbProduitsVendus > 1 ? 's' : ''} vendu{nbProduitsVendus > 1 ? 's' : ''}
-        </div>
-        <button
-          type="button"
-          className="btn btn-ambre espacement-haut"
-          style={{ boxShadow: 'none' }}
-          onClick={() => nav.aller({ vue: 'inventaire' })}
-        >
-          <Icone nom="plus" taille={20} /> Enregistrer une vente
-        </button>
-      </div>
-
-      {/* Actions rapides (style Wave / Orange Money). */}
+      {/* Actions rapides (0.9.6, destinations déjà différenciées). */}
       <div className="actions-rapides">
         <button type="button" className="action-rapide" onClick={() => nav.aller({ vue: 'inventaire' })}>
           <span className="qa-icone ambre"><IconeAction nom="caisse" /></span>
@@ -263,8 +294,6 @@ export function AccueilBoutiquier({
           <span className="qa-icone"><IconeAction nom="crayon" /></span>
           Cahier
         </button>
-        {/* 0.9.4 : « Alertes » ouvre l'inventaire filtré « À surveiller »,
-            une destination différente de « Vendre ». */}
         <button type="button" className="action-rapide" onClick={() => nav.aller({ vue: 'inventaire', filtre: 'À surveiller' })}>
           <span className="qa-icone ambre">
             <IconeAction nom="alerte" />
@@ -274,66 +303,38 @@ export function AccueilBoutiquier({
         </button>
       </div>
 
-      <h2>À faire aujourd’hui — 3 gestes</h2>
-      <button type="button" className="carte-matin" onClick={() => nav.aller({ vue: 'inventaire' })}>
-        <span className="carte-matin-numero">1</span>
-        <span>
-          <span className="titre">Vérifier les urgences</span>
-          <br />
-          <span className="detail">
-            <strong style={{ color: '#b91c1c' }}>{nbRouge} produit(s) urgent(s)</strong> · {nbAmbre} à
-            surveiller · dont {nbNouveau} nouveau(x) produit(s) à recevoir
-          </span>
-        </span>
-        <span className="fleche" aria-hidden="true"><Icone nom="chevron-droit" taille={20} /></span>
-      </button>
-      <button
-        type="button"
-        className="carte-matin"
-        onClick={suggestion.length > 0 ? preparerCommande : () => nav.allerOnglet('catalogue')}
-      >
-        <span className="carte-matin-numero">2</span>
-        <span>
-          <span className="titre">Commander le nécessaire</span>
-          <br />
-          <span className="detail">
-            {suggestion.length > 0 ? (
-              <>
-                Votre panier est déjà prêt : <strong>{suggestion.length} produit(s) — {fcfa(totalSuggere)}</strong>{' '}
-                (EXEMPLE). Vérifiez et envoyez.
-              </>
+      {/* 0.9.7 §1.1 : carte « Commande active » en tête d'écran. Masquée
+          s'il n'y a aucune commande en cours (rien n'est inventé). */}
+      {commandeEnCours && (
+        <div className="carte">
+          <div className="ligne">
+            <span className="icone-texte">
+              <Icone nom="colis" taille={20} /> <strong>Commande active</strong>
+            </span>
+            <span className={`pastille pastille-${tonStatut(commandeEnCours.statut)}`}>
+              {statutLabel(commandeEnCours.statut)}
+            </span>
+          </div>
+          <p>
+            Commande <strong>{commandeEnCours.id}</strong> ·{' '}
+            {commandeEnCours.lignes.reduce((n, l) => n + l.quantite, 0)} articles ·{' '}
+            <strong>{fcfa(commandeEnCours.total)}</strong>
+          </p>
+          <SuiviCommande commande={commandeEnCours} livreur={commandeEnCours.livreur || undefined} />
+          <div className="ligne">
+            {telLivreurActif ? (
+              <a className="btn-lien" href={`tel:${telLivreurActif.replace(/\D/g, '')}`}>
+                <span className="icone-texte"><Icone nom="telephone" taille={18} /> Appeler le livreur</span>
+              </a>
             ) : (
-              <>Votre stock couvre déjà {REGLES.couvertureJours} jours : rien d’urgent à commander.</>
+              <span className="etiquette">Livreur : {commandeEnCours.livreur || 'En attente d’assignation'}</span>
             )}
-            {articlesPanier > 0 && (
-              <> Votre panier contient déjà {articlesPanier} article(s).</>
-            )}
-          </span>
-        </span>
-        <span className="fleche" aria-hidden="true"><Icone nom="chevron-droit" taille={20} /></span>
-      </button>
-      <button type="button" className="carte-matin" onClick={() => nav.allerOnglet('commandes')}>
-        <span className="carte-matin-numero vert">3</span>
-        <span>
-          <span className="titre">Suivre ma commande</span>
-          <br />
-          <span className="detail">
-            {commandeEnCours ? (
-              <>
-                Commande {commandeEnCours.id} ·{' '}
-                <span className={`pastille pastille-${tonStatut(commandeEnCours.statut)}`}>
-                  {statutLabel(commandeEnCours.statut)}
-                </span>{' '}
-                · Livraison <strong>{REGLES.jourLivraison}</strong> ·{' '}
-                {fcfa(commandeEnCours.total)} (EXEMPLE)
-              </>
-            ) : (
-              <>Aucune commande en cours.</>
-            )}
-          </span>
-        </span>
-        <span className="fleche" aria-hidden="true"><Icone nom="chevron-droit" taille={20} /></span>
-      </button>
+            <button type="button" className="btn-lien" onClick={() => nav.allerOnglet('commandes')}>
+              <span className="icone-texte">Voir le détail <Icone nom="chevron-droit" taille={16} /></span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {aReceptionner.length > 0 && (
         <div className="carte carte-ambre">
@@ -348,22 +349,89 @@ export function AccueilBoutiquier({
         </div>
       )}
 
-      {/* Suivi de la commande en cours (frise 4 étapes, même composant). */}
-      {commandeEnCours && (
+      {/* 0.9.7 §1.2 : « Commander de nouveau » — dernière commande terminée. */}
+      {derniereTerminee && (
         <div className="carte">
-          <h3 style={{ marginTop: 0 }}>Commande en cours</h3>
           <div className="ligne">
-            <strong>{commandeEnCours.id}</strong>
-            <span className={`pastille pastille-${tonStatut(commandeEnCours.statut)}`}>
-              {statutLabel(commandeEnCours.statut)}
+            <span className="icone-texte">
+              <Icone nom="historique" taille={20} /> <strong>Commander de nouveau</strong>
             </span>
           </div>
-          <SuiviCommande commande={commandeEnCours} />
-          <p className="etiquette">{commandeEnCours.lignes.map((l) => `${l.quantite} × ${l.nom}`).join(', ')}</p>
-          <div className="ligne"><span>Total</span><strong>{fcfa(commandeEnCours.total)}</strong></div>
-          <small>Livraison {REGLES.jourLivraison} · Paiement à la livraison</small>
+          <p className="etiquette">Votre dernière commande, prête à repartir en un geste.</p>
+          <div className="ligne">
+            <span>
+              <strong>{derniereTerminee.id} · {derniereTerminee.lignes.reduce((n, l) => n + l.quantite, 0)} articles</strong>
+              <br />
+              <span className="etiquette">
+                {derniereTerminee.lignes.slice(0, 3).map((l) => `${l.nom} ×${l.quantite}`).join(' · ')}
+                {derniereTerminee.lignes.length > 3 ? '…' : ''}
+              </span>
+            </span>
+            <strong>{fcfa(derniereTerminee.total)}</strong>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
+            <button
+              type="button"
+              className="btn boutique btn-petit"
+              style={{ width: 'auto' }}
+              onClick={() => recommanderCommande(magasin, nav, derniereTerminee)}
+            >
+              Recommander
+            </button>
+          </div>
         </div>
       )}
+
+      {/* 0.9.7 §1.3 : meilleures ventes — calculées depuis les ventes 14 j. */}
+      {meilleuresVentes.length > 0 && (
+        <div className="carte">
+          <div className="ligne">
+            <strong>Meilleures ventes</strong>
+            <span className="etiquette-exemple">EXEMPLE</span>
+          </div>
+          <p className="etiquette">Ce qui part le plus vite dans votre boutique.</p>
+          <ul className="liste-simple">
+            {meilleuresVentes.map((v) => (
+              <li key={v.produit.id}>
+                <div className="ligne">
+                  <span>{v.produit.nom}</span>
+                  <strong>{fcfa(v.prix)}</strong>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* 0.9.7 §1.4 : tiroir-caisse — descend sous les trois cartes. */}
+      <div className="tiroir">
+        <div className="ligne">
+          <span className="libelle">Tiroir-caisse — aujourd’hui</span>
+          {nbAlertesStock > 0 && <span className="pastille pastille-rouge">{nbAlertesStock} alertes stock</span>}
+        </div>
+        <div className="tiroir-montant">{fcfa(totalVentesJour)}</div>
+        <div className="sous">Ventes d’aujourd’hui</div>
+        <div className="sous">
+          {nbVentesJour} vente{nbVentesJour > 1 ? 's' : ''} · {nbProduitsVendus} produit{nbProduitsVendus > 1 ? 's' : ''} vendu{nbProduitsVendus > 1 ? 's' : ''}
+        </div>
+        {alertesStock.length > 0 && (
+          <p style={{ margin: '8px 0 0' }}>
+            {alertesStock.slice(0, 2).map((a) => `${a.produit.nom} : ${Math.max(0, Math.floor(a.jours))} jour${Math.floor(a.jours) > 1 ? 's' : ''} restant${Math.floor(a.jours) > 1 ? 's' : ''}`).join(' · ')}
+            {alertesStock.length > 2 ? ` · +${alertesStock.length - 2} autre(s)` : ''}
+          </p>
+        )}
+        <button type="button" className="btn-lien" style={{ marginTop: 8 }} onClick={preparerCommande}>
+          <span className="icone-texte">Ajouter à la prochaine commande <Icone nom="chevron-droit" taille={16} /></span>
+        </button>
+        <button
+          type="button"
+          className="btn btn-ambre espacement-haut"
+          style={{ boxShadow: 'none' }}
+          onClick={() => nav.aller({ vue: 'inventaire' })}
+        >
+          <Icone nom="plus" taille={20} /> Enregistrer une vente
+        </button>
+      </div>
 
       <h2>Mon stock en un coup d’œil</h2>
       <div className="carte">
@@ -402,6 +470,16 @@ export function AccueilBoutiquier({
         </button>
       </div>
 
+      {/* 0.9.7 §1.5 : bouton plein écran vers le catalogue. */}
+      <button
+        type="button"
+        className="btn boutique"
+        style={{ width: '100%', minHeight: 56, marginTop: 16 }}
+        onClick={() => nav.allerOnglet('catalogue')}
+      >
+        <span className="icone-texte"><Icone nom="grille" taille={20} /> Commander — Catalogue</span>
+      </button>
+
       <FileAttente magasin={magasin} />
     </div>
   );
@@ -417,6 +495,7 @@ export function AccueilBoutiquier({
        change ce que voit le boutiquier. */
 export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: NavigationBoutiquier }) {
   const [recherche, setRecherche] = useState('');
+  const champRechercheRef = useRef<HTMLInputElement | null>(null);
   const [categorie, setCategorie] = useState('Toutes');
   const [paiement, setPaiement] = useState<MoyenPaiement>('especes');
   const [message, setMessage] = useState('');
@@ -599,13 +678,33 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
         {listeEnVigueur.label} — valable du {listeEnVigueur.valideDu} au {listeEnVigueur.valideAu} ·{' '}
         {listeEnVigueur.source} · Prix en FCFA.
       </p>
-      <input
-        className="champ-recherche"
-        type="text"
-        placeholder="Rechercher un produit… (les accents ne comptent pas)"
-        value={recherche}
-        onChange={(e) => setRecherche(e.target.value)}
-      />
+      {/* 0.9.7 §2.1 : placeholder court + bouton effacer 44 px
+          (.champ-effacer existant). La note sur les accents est sous la
+          grille (§2.3), une seule fois. */}
+      <div className="champ-recherche-wrap">
+        <input
+          ref={champRechercheRef}
+          className="champ-recherche"
+          type="text"
+          placeholder="Rechercher un produit…"
+          value={recherche}
+          onChange={(e) => setRecherche(e.target.value)}
+          aria-label="Rechercher un produit"
+        />
+        {recherche !== '' && (
+          <button
+            type="button"
+            className="champ-effacer"
+            aria-label="Effacer la recherche"
+            onClick={() => {
+              setRecherche('');
+              champRechercheRef.current?.focus();
+            }}
+          >
+            <Icone nom="croix" taille={20} />
+          </button>
+        )}
+      </div>
       <div className="chips">
         {categories.map((c) => (
           <button key={c} type="button" className={`chip ${categorie === c ? 'actif' : ''}`} onClick={() => setCategorie(c)}>
@@ -648,6 +747,14 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
             <div key={p.id} className={`tuile${q > 0 ? ' tuile-choisie' : ''}`}>
               <div className="tuile-photo">
                 <img src={p.image} alt={p.nom} loading="lazy" />
+                {/* 0.9.7 §2.3 : badge de stock sur la photo — En stock /
+                    Bientôt épuisé / Rupture (même statut que pastilleStock).
+                    Produit Nouveau : seul le badge « Nouveau » s'affiche. */}
+                {!nouveau && (
+                  <span className={`badge-photo ${statutTon === 'ok' ? 'badge-photo-stock-ok' : statutTon === 'ambre' ? 'badge-photo-stock-ambre' : 'badge-photo-stock-rouge'}`}>
+                    {statutTon === 'ok' ? 'En stock' : statutTon === 'ambre' ? 'Bientôt épuisé' : 'Rupture'}
+                  </span>
+                )}
                 {promo && <span className="badge-photo badge-photo-promo">Promo {libellePromotion(promo)}</span>}
                 {nouveau && <span className="badge-photo badge-photo-nouveau"><Icone nom="losange" taille={10} /> Nouveau</span>}
               </div>
@@ -686,6 +793,9 @@ export function CatalogueBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
           );
         })}
       </div>
+      <p className="etiquette" style={{ marginTop: 8 }}>
+        « Nouveau » reste commandable. Les accents ne comptent pas dans la recherche.
+      </p>
       {visibles.length === 0 && (
         <div className="etat-vide">
           <h3>Aucun produit trouvé</h3>
@@ -841,8 +951,13 @@ export function CahierBoutiquier({ magasin, nav }: { magasin: Magasin; nav: Navi
   const [montant, setMontant] = useState('');
   const [telephone, setTelephone] = useState('');
   const [message, setMessage] = useState('');
+  // 0.9.7 §4.2 : confirmation du paiement simulé du crédit réseau.
+  const [paiementSimule, setPaiementSimule] = useState(false);
 
   const totalDettes = magasin.etat.credits.reduce((s, c) => s + c.montant, 0);
+  // 0.9.7 §4.2 : la commande graine KB-2026-0145 existe-t-elle dans
+  // l'état ? Sa référence n'est affichée que si oui.
+  const commandeCreditExemple = magasin.etat.commandes.find((c) => c.id === 'KB-2026-0145');
   const restePlafond = Math.max(0, PLAFOND_CREDIT_FCFA - totalDettes);
 
   function ajouterCredit() {
@@ -896,6 +1011,63 @@ export function CahierBoutiquier({ magasin, nav }: { magasin: Magasin; nav: Navi
         100 % privé · Les dettes de vos clients ne sont ni partagées ni vendues (loi APDP).
         Fonctionne entièrement hors ligne.
       </p>
+      {/* 0.9.7 §4.2 : crédit RÉSEAU accordé au boutiquier — NOUVEAU concept,
+          distinct du cahier clients ci-dessous. Valeurs EXEMPLE, étiquetées
+          SIMULÉ : aucun argent réel n'est prêté pour l'instant, aucun
+          partenaire financier agréé. Voir spec Q3 (décision d'Issa requise
+          avant toute valeur réelle). */}
+      <div className="bandeau-simulation">
+        Crédit SIMULÉ (EXEMPLE) — aucun argent réel n’est prêté pour l’instant. Le crédit réel demandera un partenaire financier agréé.
+      </div>
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Votre crédit en un coup d’œil <span className="etiquette-exemple">EXEMPLE</span></h3>
+        <div className="ligne"><span>Plafond accordé</span><strong>150 000 FCFA</strong></div>
+        <div className="ligne"><span>Montant dû</span><strong style={{ color: '#b91c1c' }}>45 000 FCFA</strong></div>
+        <div className="ligne"><span>Disponible</span><strong style={{ color: '#14532d' }}>105 000 FCFA</strong></div>
+        <div className="ligne"><span>Prochaine échéance</span><strong>18 déc. 2026</strong></div>
+        <p className="etiquette" style={{ marginBottom: 0 }}>Utilisé : 45 000 / 150 000 FCFA</p>
+        <div className="barre-credit" role="progressbar" aria-valuenow={30} aria-valuemin={0} aria-valuemax={100} aria-label="Crédit utilisé : 30 %">
+          <div style={{ width: '30%' }} />
+        </div>
+      </div>
+      <div className="carte">
+        <h3 style={{ marginTop: 0 }}>Comment augmenter votre crédit ?</h3>
+        <p>Payez à temps 3 fois de suite et votre plafond peut augmenter. Le crédit grandit avec votre historique, jamais d’un coup.</p>
+        <ul className="liste-simple">
+          <li><span className="icone-texte"><Icone nom="coche" taille={16} /> Remboursement à temps nº 1 — fait</span></li>
+          <li><span className="icone-texte"><Icone nom="coche" taille={16} /> Remboursement à temps nº 2 — fait</span></li>
+          <li>3 · Remboursement à temps nº 3 — en cours (échéance 18 déc.)</li>
+        </ul>
+      </div>
+      <div className="carte">
+        <div className="ligne">
+          <h3 style={{ marginTop: 0 }}>Historique</h3>
+          <span className="etiquette-exemple">EXEMPLE</span>
+        </div>
+        <ul className="liste-simple">
+          <li>
+            <div className="ligne"><span><strong>Remboursement — 30 000 FCFA</strong></span><span className="pastille pastille-ok">À temps</span></div>
+            <p className="etiquette">04 déc. 2026 · Orange Money</p>
+          </li>
+          <li>
+            <div className="ligne"><span><strong>Crédit utilisé — 45 000 FCFA</strong></span><span className="pastille pastille-gris">En cours</span></div>
+            <p className="etiquette">02 déc. 2026{commandeCreditExemple ? ` · Commande ${commandeCreditExemple.id}` : ''}</p>
+          </li>
+          <li>
+            <div className="ligne"><span><strong>Remboursement — 25 000 FCFA</strong></span><span className="pastille pastille-ok">À temps</span></div>
+            <p className="etiquette">27 nov. 2026 · Espèces</p>
+          </li>
+        </ul>
+        <button type="button" className="btn boutique" style={{ width: '100%' }} onClick={() => setPaiementSimule(true)}>
+          Payer 45 000 FCFA
+        </button>
+        {paiementSimule && (
+          <div className="bandeau-simulation espacement-haut">
+            Paiement SIMULÉ de 45 000 FCFA confirmé (EXEMPLE) — aucun argent réel n’a bougé.
+          </div>
+        )}
+      </div>
+
       <div className="carte carte-verte">
         <h3 style={{ marginTop: 0 }}>Total des dettes</h3>
         <p className="total" style={{ color: '#fff' }}>{fcfa(totalDettes)}</p>
@@ -972,21 +1144,10 @@ export function CommandesBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
     .sort((a, b) => b.id.localeCompare(a.id));
   const prochainSeuil = magasin.etat.reorderCount >= SEUIL_REACHAT_J90;
 
+  // 0.9.7 §1.2 : recopie partagée (recommanderCommande, module) — une
+  // seule logique de recopie dans toute l'app.
   function recommander(commande: Commande) {
-    // Remise dans le panier aux prix de la liste en vigueur (B12) ; le réachat
-    // est compté comme signal du pilote à J+90 (prototype corrigé).
-    const panier: Record<string, number> = {};
-    for (const l of commande.lignes) {
-      const p = magasin.produits.find((x) => x.id === l.produitId);
-      if (p && p.enStock) panier[l.produitId] = l.quantite;
-    }
-    const numero = magasin.etat.reorderCount + 1;
-    magasin.mettreAJour({ panier, reorderCount: numero });
-    magasin.enregistrerAction('commande', `Commande ${commande.id} recommandée (réachat n° ${numero})`);
-    setMessage(
-      `Commande ${commande.id} remise dans le panier — vérifiez les prix de la liste en vigueur puis envoyez. Réachat n° ${numero} du pilote (EXEMPLE).`,
-    );
-    nav.allerOnglet('catalogue');
+    recommanderCommande(magasin, nav, commande, setMessage);
   }
 
   return (
@@ -1029,8 +1190,11 @@ export function CommandesBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
           </div>
           {/* 0.9.4 : frise de suivi sur la carte (maquette 08) — sauf échec /
               refus, dont le bandeau d'erreur porte déjà le message. */}
-          {c.statut !== 'echec_livraison' && c.statut !== 'refusee' && <SuiviCommande commande={c} />}
+          {c.statut !== 'echec_livraison' && c.statut !== 'refusee' && <SuiviCommande commande={c} livreur={c.livreur || undefined} />}
           <p className="etiquette">{c.creeLe} · {c.quartier}</p>
+          <p className="etiquette">
+            {c.lignes.reduce((n, l) => n + l.quantite, 0)} articles · {fcfa(c.total)} · Livraison : {TOURNEE.jour}
+          </p>
           <ul className="liste-simple">
             {c.lignes.map((l, i) => (
               <li key={i}>
@@ -1056,51 +1220,51 @@ export function CommandesBoutiquier({ magasin, nav }: { magasin: Magasin; nav: N
               <span className="pastille pastille-ambre">En attente d’assignation</span>
             </div>
           )}
-          <div style={{ marginTop: 6, marginBottom: 8 }}>
-            <PastillePaiement paiement={c.paiement} />
-          </div>
-          {/* v0.9.0 (circuit livreur, D39) : suivi en direct — livraison
-              partielle et échec visibles, avec le même libellé que l'admin
-              et le livreur. */}
+          {/* 0.9.7 §3.1 : bandeau d'échec AVANT la pastille de paiement. */}
           {c.statut === 'echec_livraison' && (
             <p className="bandeau-erreur">
-              Livraison reportée{c.motifEchec ? ` — ${c.motifEchec}` : ''}. L’équipe Koroboro replanifie
+              <strong>Livraison reportée{c.motifEchec ? ` — ${c.motifEchec}` : ''}.</strong> L’équipe Koroboro replanifie
               votre livraison et vous tient au courant.
             </p>
           )}
+          <div style={{ marginTop: 6, marginBottom: 8 }}>
+            <PastillePaiement paiement={c.paiement} />
+          </div>
+          {/* 0.9.7 §3.1 : une seule action principale ; Recommander et
+              Messages deviennent deux liens discrets sur une même ligne. */}
           <div className="pile-actions" style={{ marginTop: 12 }}>
             {(c.statut === 'livree' || c.statut === 'livree_partielle') && (
               <button type="button" className="btn btn-primaire" onClick={() => nav.aller({ vue: 'reception', commandeId: c.id })}>
-                J’ai reçu ma livraison
-              </button>
-            )}
-            {(c.statut === 'livree' || c.statut === 'livree_partielle' || c.statut === 'receptionnee') && (
-              <button type="button" className="btn btn-secondaire" onClick={() => recommander(c)}>
-                Recommander
+                <span className="icone-texte"><Icone nom="coche" taille={18} /> J’ai reçu ma livraison</span>
               </button>
             )}
           </div>
-          {['assignee', 'acceptee', 'en_route', 'livree', 'livree_partielle', 'echec_livraison'].includes(c.statut) && (
-            <div className="centre" style={{ marginTop: 8 }}>
+          <div className="ligne" style={{ marginTop: 8 }}>
+            {(c.statut === 'livree' || c.statut === 'livree_partielle' || c.statut === 'receptionnee') && (
+              <button type="button" className="btn-lien" onClick={() => recommander(c)}>
+                Recommander
+              </button>
+            )}
+            {['assignee', 'acceptee', 'en_route', 'livree', 'livree_partielle', 'echec_livraison'].includes(c.statut) && (
               <button
                 type="button"
                 className="btn-lien"
                 onClick={() => setFilOuvert(filOuvert === c.id ? null : c.id)}
               >
-                {filOuvert === c.id ? 'Masquer les messages' : 'Messages avec le livreur et l’admin'}
+                {filOuvert === c.id ? 'Masquer les messages' : 'Messages…'}
               </button>
-              {filOuvert === c.id && (
-                <div style={{ marginTop: 8 }}>
-                  <FilMessages
-                    messages={messagesPourCommande(magasin.etat.messagesLivraison, c.id)}
-                    commandeId={c.id}
-                    auteurRole="boutiquier"
-                    auteurNom={c.boutiqueNom}
-                    onEnvoyer={(texte) => magasin.envoyerMessageLivraison(c.id, 'boutiquier', c.boutiqueNom, texte)}
-                    enLigne={magasin.enLigne}
-                  />
-                </div>
-              )}
+            )}
+          </div>
+          {['assignee', 'acceptee', 'en_route', 'livree', 'livree_partielle', 'echec_livraison'].includes(c.statut) && filOuvert === c.id && (
+            <div style={{ marginTop: 8 }}>
+              <FilMessages
+                messages={messagesPourCommande(magasin.etat.messagesLivraison, c.id)}
+                commandeId={c.id}
+                auteurRole="boutiquier"
+                auteurNom={c.boutiqueNom}
+                onEnvoyer={(texte) => magasin.envoyerMessageLivraison(c.id, 'boutiquier', c.boutiqueNom, texte)}
+                enLigne={magasin.enLigne}
+              />
             </div>
           )}
         </div>

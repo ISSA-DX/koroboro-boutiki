@@ -15,7 +15,7 @@
 //   la livraison sont à encaisser. Un écart (montant réel ≠ attendu) est
 //   enregistré avec un motif simple et signalé à l'admin (A11).
 //   v0.6.0 : LIVRAISON PARTIELLE — chaque produit est vérifié (Livré /
-//   Manquant / Abîmé) ; seuls les produits livrés sont encaissés et un
+//   Manquant / Endommagé) ; seuls les produits livrés sont encaissés et un
 //   signalement part automatiquement à l'admin pour le reste.
 // L03 Signalement de problème : motif + texte, visible par l'admin (A07/A13).
 //   v0.6.0 : motifs en grandes cartes à toucher (plus de menu déroulant).
@@ -159,7 +159,7 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
   // s'ouvre au tap (comme sur le terrain, une action à la fois).
   const [arretOuvert, setArretOuvert] = useState<string | null>(null);
   // Vérification des produits, par arrêt et par ligne (v0.6.0) : chaque
-  // ligne est marquée Livré / Manquant / Abîmé avant de pouvoir confirmer.
+  // ligne est marquée Livré / Manquant / Endommagé avant de pouvoir confirmer.
   const [etatsLignes, setEtatsLignes] = useState<Record<string, Record<number, EtatLigneLivraison>>>({});
   const [recu, setRecu] = useState<Record<string, boolean>>({});
   const [montantSaisi, setMontantSaisi] = useState<Record<string, string>>({});
@@ -296,9 +296,9 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
     if (partielle) {
       const motifAuto: MotifSignalement = nonLivrees.some((l) => l.etat === 'manquant')
         ? 'Produit manquant'
-        : 'Colis abîmé';
+        : 'Colis endommagé';
       const detailNonLivre = nonLivrees
-        .map((l) => `${l.quantite} × ${l.nom} (${l.etat === 'manquant' ? 'manquant' : 'abîmé'})`)
+        .map((l) => `${l.quantite} × ${l.nom} (${l.etat === 'manquant' ? 'manquant' : 'endommagé'})`)
         .join(', ');
       const messageAuto = `${detailNonLivre} — non livré(s) sur ${a.commandeId}.`;
       magasin.mettreAJour({
@@ -525,9 +525,10 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
         </p>
         {boutique && (
           <p>
-            <a className="btn btn-secondaire" href={lienAppel(boutique.telephone)}>
-              Appeler {boutique.telephone}
-            </a>
+            <a className="btn-lien" href={lienAppel(boutique.telephone)}>
+              <span className="icone-texte"><Icone nom="telephone" taille={18} /> {boutique.telephone}</span>
+            </a>{' '}
+            <span className="etiquette-exemple">EXEMPLE</span>
           </p>
         )}
         <div className="ligne">
@@ -600,17 +601,23 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
               Voir l’itinéraire sur la carte
             </button>
             {boutique && (
-              <a
-                className="btn btn-secondaire"
-                href={lienNavigationExterne(
-                  arretsCarte.find((x) => x.commandeId === a.commandeId)?.lat ?? CENTRE_CARTE_BAMAKO.lat,
-                  arretsCarte.find((x) => x.commandeId === a.commandeId)?.lng ?? CENTRE_CARTE_BAMAKO.lng,
-                )}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Ouvrir la navigation vers la boutique
-              </a>
+              <>
+                <a
+                  className="btn btn-secondaire btn-petit"
+                  style={{ width: 'auto' }}
+                  href={lienNavigationExterne(
+                    arretsCarte.find((x) => x.commandeId === a.commandeId)?.lat ?? CENTRE_CARTE_BAMAKO.lat,
+                    arretsCarte.find((x) => x.commandeId === a.commandeId)?.lng ?? CENTRE_CARTE_BAMAKO.lng,
+                  )}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <span className="icone-texte"><Icone nom="route" taille={18} /> Naviguer</span>
+                </a>
+                <a className="btn btn-secondaire btn-petit" style={{ width: 'auto' }} href={lienAppel(boutique.telephone)}>
+                  <span className="icone-texte"><Icone nom="telephone" taille={18} /> Appeler</span>
+                </a>
+              </>
             )}
           </div>
           {itineraireOuvert === a.commandeId && (
@@ -657,7 +664,7 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
                   }
                   onClick={() => marquerLigne(a.commandeId, idx, etat)}
                 >
-                  {etat === 'livre' ? (<><Icone nom="coche" taille={18} /> Livré</>) : etat === 'manquant' ? 'Manquant' : 'Abîmé'}
+                  {etat === 'livre' ? (<><Icone nom="coche" taille={18} /> Livré</>) : etat === 'manquant' ? 'Manquant' : 'Endommagé'}
                 </button>
               ))}
             </div>
@@ -671,7 +678,7 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
 
         {partielle && !livraison && (
           <div className="bandeau-info">
-            Livraison partielle : {nonLivrees.map((l) => `${l.quantite} × ${l.nom} (${l.etat === 'manquant' ? 'manquant' : 'abîmé'})`).join(', ')} — seuls les produits livrés sont encaissés (valeur livrée : {fcfa(valeurLivree)} sur {fcfa(montantAttendu)}). Un signalement partira automatiquement à l’admin.
+            Livraison partielle : {nonLivrees.map((l) => `${l.quantite} × ${l.nom} (${l.etat === 'manquant' ? 'manquant' : 'endommagé'})`).join(', ')} — seuls les produits livrés sont encaissés (valeur livrée : {fcfa(valeurLivree)} sur {fcfa(montantAttendu)}). Un signalement partira automatiquement à l’admin.
           </div>
         )}
 
@@ -683,7 +690,7 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
             </div>
           ) : (
             <div className="bandeau-info" style={{ marginTop: 12 }}>
-              Payé par {labelMoyen(commande.paiement)} (EXEMPLE) — <strong>rien à encaisser</strong>. Total de la commande : {fcfa(montantAttendu)}
+              Déjà payé par {labelMoyen(commande.paiement)} — rien à encaisser. Total de la commande : {fcfa(montantAttendu)}
               {partielle ? ` — valeur livrée : ${fcfa(valeurLivree)}.` : '.'}
             </div>
           )
@@ -696,7 +703,7 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
               ? `${fcfa(livraison.montantEncaisse ?? 0)} encaissés en espèces`
               : `Déjà payée par ${labelMoyen(livraison.moyen)} — rien encaissé`}
             {livraison.partielle && ` · Valeur livrée : ${fcfa(livraison.montantAttendu)}`}
-            {livraison.lignesNonLivrees.length > 0 && ` · Non livré(s) : ${livraison.lignesNonLivrees.map((l) => `${l.quantite} × ${l.nom} (${l.etat === 'manquant' ? 'manquant' : 'abîmé'})`).join(', ')} — signalé à l’admin`}
+            {livraison.lignesNonLivrees.length > 0 && ` · Non livré(s) : ${livraison.lignesNonLivrees.map((l) => `${l.quantite} × ${l.nom} (${l.etat === 'manquant' ? 'manquant' : 'endommagé'})`).join(', ')} — signalé à l’admin`}
             {livraison.ecart !== 0 && ` · Écart : ${fcfa(livraison.ecart)} (${livraison.motifEcart}) — signalé à l’admin`}
             {livraison.codeReception && ` · Code de réception : ${livraison.codeReception}`}
             {livraison.recuPar && ` · Reçu par ${livraison.recuPar}`}
@@ -787,9 +794,10 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
               <button
                 type="button"
                 className="btn btn-secondaire"
+                aria-label="Signaler un échec de livraison"
                 onClick={() => setEchecOuvert(echecOuvert === a.commandeId ? null : a.commandeId)}
               >
-                Signaler un échec de livraison
+                Échec
               </button>
             </div>
             {echecOuvert === a.commandeId && (
@@ -868,7 +876,7 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
               </div>
             )}
             {!toutVerifie && !etapeRecu && (
-              <p className="etiquette">Vérifiez chaque produit (Livré, Manquant ou Abîmé), puis touchez « Le boutiquier a reçu ».</p>
+              <p className="etiquette">Vérifiez chaque produit (Livré, Manquant ou Endommagé), puis touchez « Le boutiquier a reçu ».</p>
             )}
           </>
         )}
@@ -966,7 +974,7 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
                 </p>
                 <p>{c.lignes.map((l) => `${l.quantite} × ${l.nom}`).join(', ')}</p>
                 <div className="ligne">
-                  <span>{estEspeces(c.paiement) ? 'À encaisser (espèces)' : 'Payé par mobile money'}</span>
+                  <span>{estEspeces(c.paiement) ? 'À encaisser (espèces)' : 'Déjà payé par mobile money — rien à encaisser'}</span>
                   <strong>{fcfa(c.total)}</strong>
                 </div>
                 <p className="etiquette">Commande {c.id}</p>
@@ -1071,8 +1079,8 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
               pastille, livrés en gras sur leur propre ligne, au-dessus de la barre. */}
           <div className="ligne">
             <span>Progression</span>
-            <span className="pastille pastille-ambre">
-              Arrêt {prochainArret ? arretsTournee.indexOf(prochainArret) + 1 : arretsTournee.length} sur {arretsTournee.length}
+            <span className="pastille pastille-ok">
+              {nbLivres} / {arretsTournee.length} livrés
             </span>
           </div>
           <p style={{ margin: '4px 0 8px' }}>
@@ -1137,17 +1145,23 @@ export function TourneeLivreur({ magasin }: { magasin: Magasin }) {
                   <p className="etiquette">Statut : {libelleStatut(commande.statut)}{commande.livreur ? ` · Livreur : ${commande.livreur}` : ''}</p>
                 </>
               )}
-              <div className="ligne">
-                <span>{commande && estEspeces(commande.paiement) ? 'À encaisser (espèces)' : 'Payé par mobile money'}</span>
-                <strong>{fcfa(a.montant)}</strong>
-              </div>
+              {commande && estEspeces(commande.paiement) ? (
+                <div className="ligne">
+                  <span>À encaisser (espèces)</span>
+                  <strong>{fcfa(a.montant)}</strong>
+                </div>
+              ) : (
+                <p className="etiquette">
+                  Déjà payé par {commande ? labelMoyen(commande.paiement) : 'mobile money'} — rien à encaisser
+                </p>
+              )}
               {livraison && (
                 <p className="etiquette">
-                  {livraison.partielle && 'Livraison partielle — '}
+                  Livré {livraison.creeLe} · {fcfa(livraison.montantAttendu)} ·{' '}
                   {livraison.moyen === 'especes'
-                    ? `${fcfa(livraison.montantEncaisse ?? 0)} encaissés`
+                    ? `${fcfa(livraison.montantEncaisse ?? 0)} encaissés en espèces`
                     : `Déjà payée par ${labelMoyen(livraison.moyen)}`}
-                  {` · ${livraison.creeLe}`}
+                  {livraison.partielle && ' · Livraison partielle'}
                 </p>
               )}
               {signalement && !livraison && (
