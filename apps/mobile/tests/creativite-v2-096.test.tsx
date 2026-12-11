@@ -256,7 +256,7 @@ describe('créativité v2 : tiroir sous l’en-tête, en cascade', () => {
     expect(tiroir).toContain('z-index: 75');
     // À 360 px, le nom « Koroboro Boutiki » doit tenir sur une ligne :
     // sinon l'en-tête fait 74 px et le tiroir (64 px) la chevauche.
-    expect(CSS).toMatch(/@media \(max-width: 380px\) \{\s*\n\s*\.entete-ligne strong \{ font-size: 15px; \}/);
+    expect(CSS).toMatch(/@media \(max-width: 380px\) \{\s*\n\s*\.entete-ligne strong \{ font-size: 14px; \}/);
   });
 
   test('la × reste visible et cliquable quand le tiroir est ouvert', () => {

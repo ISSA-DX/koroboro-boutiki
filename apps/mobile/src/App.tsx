@@ -712,7 +712,7 @@ export default function App() {
       <header className={`entete-app${tiroirOuvert ? ' tiroir-ouvert' : ''}`}>
         <div className="entete-ligne">
           <button type="button" className="entete-accueil" onClick={allerAccueil} aria-label="Retour à l'accueil">
-            <img src="/images/logo-symbole.png" alt="" style={{ width: 32, height: 32, borderRadius: 8 }} />
+            <img src="/images/logo-symbole.png" alt="" />
             <strong>Koroboro Boutiki</strong>
           </button>
           <span className="role">{LIBELLE_ROLE[role]}</span>
@@ -825,7 +825,7 @@ export default function App() {
               })}
             </nav>
             <div className="tiroir-pied">
-              Koroboro Boutiki · v0.9.9
+              Koroboro Boutiki · v0.9.10
               <br />
               Démo hors ligne — paiements simulés
             </div>

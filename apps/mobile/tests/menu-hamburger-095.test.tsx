@@ -131,7 +131,7 @@ describe('menu hamburger 0.9.6 : axes par rôle', () => {
     const tiroir = ouvrirTiroir();
     expect(within(tiroir).getByText(titre)).toBeTruthy();
     expect(within(tiroir).getByText(sousTitre)).toBeTruthy();
-    expect(within(tiroir).getByText(/Koroboro Boutiki · v0\.9\.9/)).toBeTruthy();
+    expect(within(tiroir).getByText(/Koroboro Boutiki · v0\.9\.10/)).toBeTruthy();
     expect(within(tiroir).getByText(/Démo hors ligne — paiements simulés/)).toBeTruthy();
   });
 

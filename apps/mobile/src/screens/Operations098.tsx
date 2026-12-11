@@ -58,7 +58,7 @@ function PhotoJointe098({ photo, photoJointe, alt }: { photo?: string | null; ph
 }
 function Onglets098({ options, actif, onChoisir }: { options: string[]; actif: string; onChoisir: (o: string) => void }) {
   return (
-    <div className="puces" role="tablist" aria-label="Sections 0.9.9" style={{ flexWrap: 'wrap' }}>
+    <div className="puces" role="tablist" aria-label="Sections 0.9.10" style={{ flexWrap: 'wrap' }}>
       {options.map((o) => (
         <button key={o} type="button" role="tab" aria-selected={actif === o} className={`chip${actif === o ? ' actif' : ''}`} onClick={() => onChoisir(o)}>{o}</button>
       ))}
@@ -741,7 +741,7 @@ export function ResumeMoyens098() {
     ['Espèces', 'Toujours disponible', 'Payez le livreur à la livraison.', 'Le montant est confirmé sur place et apparaît dans votre historique.'],
   ];
   return (
-    <section aria-label="Statuts des moyens de paiement 0.9.9">
+    <section aria-label="Statuts des moyens de paiement 0.9.10">
       <h2>Mes moyens — statuts de vérification (EXEMPLE)</h2>
       <p className="etiquette">Comment vous payez — et comment on vous rembourse. Vos numéros sont toujours masqués, même pour vous : le numéro complet n’est jamais conservé. Ordre : Orange (par défaut) → Moov → Wave → Carte → Espèces. Préfixe Mali +223 verrouillé — saisissez les 8 chiffres restants. Le nom du titulaire doit correspondre exactement au nom de la boutique, sinon la vérification sera refusée.</p>
       {moyens.map(([nom, statut, compte, detail]) => (
@@ -905,8 +905,8 @@ export function EspecesLivreur098() {
   const caisse = caisseDepuisEncaissement(etat.encaissement0033Montant, etat.remiseCaisse === 'confirmee');
   const montantRemise = etat.remiseMontant ?? caisse.encaisse;
   return (
-    <section aria-label="Espèces et caisse 0.9.9">
-      <h2>Espèces &amp; caisse (0.9.9)</h2>
+    <section aria-label="Espèces et caisse 0.9.10">
+      <h2>Espèces &amp; caisse (0.9.10)</h2>
       <p className="etiquette">Tournée du sam. 19 déc. 2026 · LIVREUR · MOUSSA · EXEMPLE — la caisse, ce sont les espèces à remettre à l’admin, pas un revenu.</p>
       <Bandeau098 />
       <div className="carte carte-ambre">

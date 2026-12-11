@@ -87,6 +87,38 @@ describe('menu à droite 0.9.6 : règles CSS', () => {
     expect(hamburger).toContain('width: 44px');
     expect(hamburger).toContain('height: 44px');
   });
+
+  test('0.9.10 : composants de l’en-tête de même hauteur (44 px), alignés', () => {
+    // Retour d'Issa (0.9.8, téléphone) : logo 32 px, pastille ~24 px et
+    // hamburger 44 px étaient dépareillés. Tous les composants de
+    // l'en-tête font maintenant 44 px de haut, centrés sur la même ligne.
+    const ligne = blocCss('.entete-ligne {');
+    expect(ligne).toContain('align-items: center');
+    expect(ligne).toContain('height: 44px');
+    const accueil = blocCss('.entete-accueil {');
+    expect(accueil).toContain('height: 44px');
+    // Le bloc logo + titre ne doit plus être épinglé en haut : centré,
+    // comme la pastille et le hamburger (même centre vertical).
+    expect(blocCss('.entete-app .entete-accueil {')).toContain('align-self: center');
+    const logo = blocCss('.entete-ligne img {');
+    expect(logo).toContain('width: 44px');
+    expect(logo).toContain('height: 44px');
+    const titre = blocCss('.entete-ligne strong {');
+    expect(titre).toContain('height: 44px');
+    expect(titre).toContain('align-items: center');
+    const pastille = blocCss('.entete-ligne .role {');
+    expect(pastille).toContain('height: 44px');
+    expect(pastille).toContain('align-items: center');
+    const hamburger = blocCss('.btn-hamburger {');
+    expect(hamburger).toContain('width: 44px');
+    expect(hamburger).toContain('height: 44px');
+    // En-tête du tiroir : même hauteur uniforme.
+    const logoTiroir = blocCss('.tiroir-entete img {');
+    expect(logoTiroir).toContain('width: 44px');
+    expect(logoTiroir).toContain('height: 44px');
+    const identite = blocCss('.tiroir-identite {');
+    expect(identite).toContain('min-height: 44px');
+  });
 });
 
 describe('menu à droite 0.9.6 : en-tête', () => {
@@ -122,7 +154,7 @@ describe('menu à droite 0.9.6 : tiroir par rôle', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Ouvrir le menu' }));
       const tiroir = screen.getByRole('complementary', { name: 'Menu de navigation' });
       expect(tiroir.classList.contains('tiroir-menu')).toBe(true);
-      expect(within(tiroir).getByText(/Koroboro Boutiki · v0\.9\.9/)).toBeTruthy();
+      expect(within(tiroir).getByText(/Koroboro Boutiki · v0\.9\.10/)).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: 'Fermer le menu' }));
       expect(screen.queryByRole('complementary', { name: 'Menu de navigation' })).toBeNull();
     },

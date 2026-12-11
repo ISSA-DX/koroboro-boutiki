@@ -431,7 +431,10 @@ fieldset.champ-erreur { border-color: var(--rouge); box-shadow: 0 0 0 3px rgba(1
   top: 0;
 }
 .entete-app.tiroir-ouvert { z-index: 80; }
-.entete-app .entete-accueil { align-self: flex-start; }
+/* 0.9.10 — le bloc logo + titre était épinglé en haut (flex-start) alors
+   que pastille et hamburger étaient centrés : il paraissait plus haut.
+   Tout est maintenant centré sur la même ligne verticale. */
+.entete-app .entete-accueil { align-self: center; }
 .btn-deconnexion {
   /* D22 (v0.4.1) : gros bouton rouge, maintenant en bas de chaque page. */
   width: 100%;
@@ -844,7 +847,7 @@ label.radio input { width: 20px; height: 20px; margin: 0; flex: 0 0 auto; }
 .entete-accueil {
   background: none; border: none; padding: 0; margin: 0;
   color: inherit; font: inherit; text-align: left; cursor: pointer;
-  display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: center; gap: 6px; height: 44px;
 }
 .entete-accueil:active { opacity: 0.85; }
 .entete-accueil:focus-visible { outline: 3px solid var(--ambre); outline-offset: 2px; }
@@ -1501,33 +1504,47 @@ html.gros-caracteres .btn, .gros-caracteres .btn { font-size: 19px; }
 
 /* En-tête : une seule ligne, hamburger 44 px à gauche, pastille de rôle
    à droite (maquette 00). */
+/* 0.9.10 — retour d'Issa sur téléphone : tous les composants de
+   l'en-tête (logo, titre, pastille de rôle, bouton hamburger) ont la
+   MÊME hauteur (44 px) et sont centrés sur la même ligne. Avant : logo
+   32 px, pastille ~24 px, hamburger 44 px — tailles dépareillées. */
 .entete-ligne {
-  display: flex; align-items: center; gap: 8px;
-  padding-bottom: 10px;
+  display: flex; align-items: center; gap: 6px; height: 44px;
+  padding-bottom: 10px; box-sizing: content-box;
 }
-.entete-ligne img { width: 32px; height: 32px; border-radius: 8px; }
-.entete-ligne strong { font-size: 18px; font-weight: 800; letter-spacing: 0.01em; }
+.entete-ligne img { width: 44px; height: 44px; border-radius: 10px; flex-shrink: 0; }
+.entete-ligne strong {
+  font-size: 18px; font-weight: 800; letter-spacing: 0.01em;
+  display: inline-flex; align-items: center; height: 44px;
+  line-height: 1; white-space: nowrap;
+}
 /* Créativité v2 — à 360 px, « Koroboro Boutiki » tenait sur deux lignes
    (en-tête de 74 px) : le tiroir, qui démarre sous l'en-tête (64 px),
    chevauchait alors le bas de l'en-tête. À 380 px et moins, le nom passe
    à 15 px pour tenir sur une ligne et garder l'en-tête à 64 px, quel que
    soit le rôle (la pastille la plus longue est « BOUTIQUIER »). */
+/* 0.9.10 — le logo passe de 32 à 44 px : le titre rétrécit légèrement sur petit écran pour que « BOUTIQUIER »
+   (pastille la plus longue) ne chevauche jamais le titre à 360 px. */
+@media (max-width: 400px) {
+  .entete-ligne strong { font-size: 16px; }
+}
 @media (max-width: 380px) {
-  .entete-ligne strong { font-size: 15px; }
+  .entete-ligne strong { font-size: 14px; }
 }
 .entete-ligne .role {
   margin-left: auto; font-size: 11px; font-weight: 800; letter-spacing: 0.08em;
   text-transform: uppercase; color: #fbbf24;
-  border: 1px solid rgba(251, 191, 36, 0.55); border-radius: 999px; padding: 4px 8px;
-  white-space: nowrap;
+  border: 1px solid rgba(251, 191, 36, 0.55); border-radius: 999px; padding: 0 10px;
+  white-space: nowrap; display: inline-flex; align-items: center; height: 44px;
+  line-height: 1;
 }
 .btn-hamburger {
   width: 44px; height: 44px; min-height: 44px; border: none;
   background: transparent; color: #fff;
   display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 12px; flex-shrink: 0; margin-left: 8px; margin-right: -10px;
+  border-radius: 12px; flex-shrink: 0; margin-left: 4px; margin-right: -10px;
 }
-.btn-hamburger svg { width: 26px; height: 19px; }
+.btn-hamburger svg { width: 28px; height: 20px; }
 .btn-hamburger:active { background: rgba(255, 255, 255, 0.12); }
 .btn-hamburger:focus-visible { outline: 3px solid var(--ambre); outline-offset: 2px; }
 /* Créativité v2 — les trois barres se transforment en × : la barre du
@@ -1569,11 +1586,14 @@ html.gros-caracteres .btn, .gros-caracteres .btn { font-size: 19px; }
 .tiroir-bandeau svg { display: block; width: 100%; height: 12px; }
 .tiroir-entete {
   background: var(--vert-profond); color: #fff;
-  padding: 16px; display: flex; gap: 12px; align-items: flex-start;
+  padding: 16px; display: flex; gap: 12px; align-items: center;
   position: relative; flex-shrink: 0;
 }
-.tiroir-entete img { width: 40px; height: 40px; border-radius: 10px; flex-shrink: 0; }
-.tiroir-identite { flex: 1; min-width: 0; }
+.tiroir-entete img { width: 44px; height: 44px; border-radius: 10px; flex-shrink: 0; }
+.tiroir-identite {
+  flex: 1; min-width: 0; min-height: 44px;
+  display: flex; flex-direction: column; justify-content: center;
+}
 .tiroir-identite strong { display: block; font-size: 17px; line-height: 1.25; }
 .tiroir-identite span { display: block; font-size: 13px; color: #bbf7d0; margin-top: 2px; }
 /* Créativité v2 — le × de fermeture a disparu du tiroir : c'est le
