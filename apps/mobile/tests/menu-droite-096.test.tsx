@@ -122,7 +122,7 @@ describe('menu à droite 0.9.6 : tiroir par rôle', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Ouvrir le menu' }));
       const tiroir = screen.getByRole('complementary', { name: 'Menu de navigation' });
       expect(tiroir.classList.contains('tiroir-menu')).toBe(true);
-      expect(within(tiroir).getByText(/Koroboro Boutiki · v0\.9\.8/)).toBeTruthy();
+      expect(within(tiroir).getByText(/Koroboro Boutiki · v0\.9\.9/)).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: 'Fermer le menu' }));
       expect(screen.queryByRole('complementary', { name: 'Menu de navigation' })).toBeNull();
     },

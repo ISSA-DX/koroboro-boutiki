@@ -126,7 +126,7 @@ describe('connexion Mali 0.9.6 : règles CSS du décor', () => {
 });
 
 describe('connexion Mali 0.9.6 : écran d’entrée', () => {
-  test('champ de motifs, marches, silhouette et version 0.9.8', () => {
+  test('champ de motifs, marches, silhouette et version 0.9.9', () => {
     rendreEcran((m) => <EcranEntree magasin={m} onChoisir={vi.fn()} />);
     const champ = document.querySelector('.champ-motifs');
     expect(champ).toBeTruthy();
@@ -136,9 +136,27 @@ describe('connexion Mali 0.9.6 : écran d’entrée', () => {
     expect(document.querySelector('.marches-connexion')).toBeTruthy();
     expect(document.querySelector('.silhouette-djenne')).toBeTruthy();
     expect(document.querySelector('.silhouette-djenne')!.querySelectorAll('path')).toHaveLength(3);
-    expect(screen.getByText(/Version 0\.9\.8/)).toBeTruthy();
+    expect(screen.getByText(/Version 0\.9\.9/)).toBeTruthy();
     // Le décor est aria-hidden : il ne pollue pas les lecteurs d'écran.
     expect(champ!.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  test('0.9.9 : cartes Livreur/Animateur de même hauteur, boutons alignés', () => {
+    // Retour d'Issa (0.9.8, téléphone) : la carte Animateur, plus haute,
+    // décalait son bouton « Continuer comme Animateur » sous celui du
+    // Livreur. La carte doit grandir dans sa colonne (flex: 1) et les
+    // deux boutons partager la même hauteur forcée.
+    expect(blocCss('.roles-grille {')).toContain('align-items: stretch');
+    expect(blocCss('.roles-grille .role-carte {')).toContain('flex: 1 1 auto');
+    expect(blocCss('.roles-grille .btn-continuer {')).toContain('min-height: 72px');
+    expect(blocCss('.roles-grille-boutons {')).toContain('grid-template-rows: 1fr auto');
+    expect(blocCss('.roles-grille-boutons {')).toContain('grid-auto-flow: column');
+    expect(blocCss('.roles-grille-boutons .role-cell {')).toContain('display: contents');
+    rendreEcran((m) => <EcranEntree magasin={m} onChoisir={vi.fn()} />);
+    const boutons = document.querySelectorAll('.roles-grille .btn-continuer');
+    expect(boutons).toHaveLength(2);
+    expect(boutons[0].textContent).toContain('Continuer comme Livreur');
+    expect(boutons[1].textContent).toContain('Continuer comme Animateur');
   });
 
   test('accents géométriques sur les cartes principales, icônes par rôle', () => {
