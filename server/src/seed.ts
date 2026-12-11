@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 // Mêmes données que l'application mobile (apps/mobile/src/data/seed.ts) :
 // 16 références du cœur d'assortiment avec prix EXEMPLE datés (liste
-// LP-2026-49, valable du 05 au 12 déc. 2026), 3 boutiques fictives,
+// LP-2026-1213, valable du 13 au 19 déc. 2026), 3 boutiques fictives,
 // 1 commande graine KB-2026-0147, 1 tournée, 2 comptes de crédit fictifs,
 // 2 visites. AUCUNE donnée réelle.
 // Comptes de test (dev seulement, code 1234 pour tous) :
@@ -106,10 +106,10 @@ async function main() {
 
   const liste = await prisma.listePrix.create({
     data: {
-      id: 'LP-2026-49',
+      id: 'LP-2026-1213',
       label: 'Liste de prix de la semaine (EXEMPLE)',
-      valideDu: new Date('2026-12-05T00:00:00Z'),
-      valideAu: new Date('2026-12-12T23:59:59Z'),
+      valideDu: new Date('2026-12-13T00:00:00Z'),
+      valideAu: new Date('2026-12-19T23:59:59Z'),
       publiePar: 'Admin Exemple',
     },
   });
@@ -274,7 +274,7 @@ async function main() {
 
   const tournee = await prisma.tournee.create({
     data: {
-      jour: new Date('2026-12-12T08:00:00Z'),
+      jour: new Date('2026-12-19T08:00:00Z'),
       quartier: 'Kalaban Coura',
       livreur: 'Moussa Traoré',
       grossiste: 'Grossiste Exemple',
@@ -292,7 +292,7 @@ async function main() {
 
   const tourneeIbrahim = await prisma.tournee.create({
     data: {
-      jour: new Date('2026-12-12T08:00:00Z'),
+      jour: new Date('2026-12-19T08:00:00Z'),
       quartier: 'Sébénikoro',
       livreur: 'Ibrahim Diallo',
       grossiste: 'Grossiste Exemple',
@@ -303,7 +303,7 @@ async function main() {
   });
   const tourneeSeydou = await prisma.tournee.create({
     data: {
-      jour: new Date('2026-12-12T08:00:00Z'),
+      jour: new Date('2026-12-19T08:00:00Z'),
       quartier: 'Badalabougou',
       livreur: 'Seydou Keïta',
       grossiste: 'Grossiste Exemple',
