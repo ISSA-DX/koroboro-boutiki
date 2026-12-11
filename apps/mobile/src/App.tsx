@@ -825,7 +825,7 @@ export default function App() {
               })}
             </nav>
             <div className="tiroir-pied">
-              Koroboro Boutiki · v0.9.8
+              Koroboro Boutiki · v0.9.9
               <br />
               Démo hors ligne — paiements simulés
             </div>
