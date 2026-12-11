@@ -46,7 +46,7 @@ export const LIVREURS_INFO: LivreurInfo[] = [
   { nom: 'Ibrahim Diallo', quartiers: ['Sébénikoro', 'Kalaban Coura'], disponible: true, maxArrets: 8 },
   { nom: 'Seydou Keïta', quartiers: ['Badalabougou', 'Sébénikoro'], disponible: false, maxArrets: 8 },
 ];
-export const JOURS_LIVRAISON_EXEMPLE = ['Samedi 12 déc. 2026', 'Samedi 19 déc. 2026'];
+export const JOURS_LIVRAISON_EXEMPLE = ['Samedi 19 déc. 2026', 'Samedi 26 déc. 2026'];
 
 // --- Fournisseurs / grossistes (EXEMPLE — A12) -----------------------------
 // Le réseau n'a pas de stock propre : aucun entrepôt, aucun inventaire du
@@ -191,7 +191,7 @@ export const LITIGES_GRAINE: Litige[] = [
 
 export const LITIGE_TYPE_LABEL: Record<TypeLitige, string> = {
   manquant: 'Colis manquant',
-  abime: 'Colis abîmé',
+  abime: 'Colis endommagé',
 };
 
 export const LITIGE_STATUT_LABEL: Record<StatutLitige, string> = {
@@ -582,7 +582,7 @@ export const ALLOCATIONS_GRAINE: Allocation[] = [
       { produitId: 'P02', nom: 'Huile Dinor 20 L', quantite: 2 },
       { produitId: 'P09', nom: 'Sardines (carton 50 boîtes)', quantite: 3 },
     ],
-    jour: 'Samedi 12 déc. 2026',
+    jour: 'Samedi 19 déc. 2026',
     livreur: 'Moussa Traoré',
     grossiste: 'Grossiste Exemple',
     statut: 'prevue',
