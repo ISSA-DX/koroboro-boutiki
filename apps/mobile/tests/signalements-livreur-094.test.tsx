@@ -116,9 +116,9 @@ describe('0.9.4 — guide animateur (3 étapes)', () => {
   });
 });
 
-describe('0.9.6 — version affichée à la connexion', () => {
-  test('le pied de connexion affiche « Version 0.9.6 »', () => {
+describe('0.9.7 — version affichée à la connexion', () => {
+  test('le pied de connexion affiche « Version 0.9.7 »', () => {
     rendreEcran((m) => <EcranEntree magasin={m} onChoisir={vi.fn()} />);
-    expect(screen.getByText(/Version 0\.9\.6/)).toBeTruthy();
+    expect(screen.getByText(/Version 0\.9\.7/)).toBeTruthy();
   });
 });
