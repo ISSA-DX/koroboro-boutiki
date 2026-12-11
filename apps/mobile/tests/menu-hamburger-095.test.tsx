@@ -103,11 +103,11 @@ describe('menu hamburger 0.9.6 : hamburger présent, puces absentes', () => {
 
 describe('menu hamburger 0.9.6 : axes par rôle', () => {
   test.each([
-    ['boutiquier', ['Accueil', 'Catalogue', 'Cahier', 'Commandes', 'Ma boutique', 'Inventaire', 'Mon stock', 'Notifications', 'Moyens de paiement']],
+    ['boutiquier', ['Accueil', 'Catalogue', 'Cahier', 'Commandes', 'Ma boutique', 'Inventaire', 'Mon stock', 'Notifications', 'Moyens de paiement', 'Mes paiements', 'Proposer un produit', 'Rechercher par photo']],
     // 0.9.7 §6 : Finances est dans la barre basse, pas dans le tiroir.
-    ['admin', ['Tableau de bord', 'Commandes', 'Produits', 'Tournées', 'Boutiques', 'Fournisseurs', 'Promotions', 'Paiements', 'Comptes', 'Menu']],
-    ['livreur', ['Tournée', 'Carte de ma tournée', 'Commandes reçues', 'Caisse', 'Historique', 'File']],
-    ['animateur', ['Visites', 'Quartier', 'Diagnostics', 'Aide à la commande', 'File']],
+    ['admin', ['Tableau de bord', 'Commandes', 'Produits', 'Tournées', 'Boutiques', 'Fournisseurs', 'Promotions', 'Paiements', 'Opérations', 'Rechercher par photo', 'Comptes', 'Menu']],
+    ['livreur', ['Tournée', 'Carte de ma tournée', 'Commandes reçues', 'Caisse', 'Espèces & caisse', 'Historique', 'File']],
+    ['animateur', ['Visites', 'Quartier', 'Diagnostics', 'Aide à la commande', 'Alertes argent', 'File']],
   ] as const)('axes exacts du tiroir (%s)', (role, axes) => {
     connecterRole(role);
     render(<App />);
@@ -131,7 +131,7 @@ describe('menu hamburger 0.9.6 : axes par rôle', () => {
     const tiroir = ouvrirTiroir();
     expect(within(tiroir).getByText(titre)).toBeTruthy();
     expect(within(tiroir).getByText(sousTitre)).toBeTruthy();
-    expect(within(tiroir).getByText(/Koroboro Boutiki · v0\.9\.7/)).toBeTruthy();
+    expect(within(tiroir).getByText(/Koroboro Boutiki · v0\.9\.8/)).toBeTruthy();
     expect(within(tiroir).getByText(/Démo hors ligne — paiements simulés/)).toBeTruthy();
   });
 
@@ -148,7 +148,7 @@ describe('menu hamburger 0.9.6 : axes par rôle', () => {
     render(<App />);
     const tiroir = ouvrirTiroir();
     const lignes = within(tiroir).getAllByRole('button').filter((b) => b.classList.contains('tiroir-item'));
-    expect(lignes).toHaveLength(10)  // 0.9.7 §6 : Finances a quitté le tiroir admin (10 lignes);
+    expect(lignes).toHaveLength(12)  // 0.9.8 : + Opérations + Rechercher par photo (12 lignes);
     for (const ligne of lignes) {
       expect(ligne.querySelector('svg')).toBeTruthy();
       expect(ligne.textContent).not.toMatch(/[⌂▦✎☰⚑₣➤⋮↻✓◆●%]/);

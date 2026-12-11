@@ -303,14 +303,14 @@ describe('créativité v2 : tiroir sous l’en-tête, en cascade', () => {
     const lignes = within(tiroir)
       .getAllByRole('button')
       .filter((b) => b.classList.contains('tiroir-item'));
-    expect(lignes).toHaveLength(10)  // 0.9.7 §6 : Finances a quitté le tiroir admin (10 lignes);
+    expect(lignes).toHaveLength(12)  // 0.9.8 : + Opérations + Rechercher par photo (12 lignes);
     expect(lignes.map((b) => b.style.getPropertyValue('--i'))).toEqual([
-      '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+      '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11',
     ]);
     // L'ordre et les libellés ne changent pas (0.9.7 §6 : sans Finances).
     expect(lignes.map((b) => b.querySelector('.tiroir-libelle')?.textContent)).toEqual([
       'Tableau de bord', 'Commandes', 'Produits', 'Tournées', 'Boutiques',
-      'Fournisseurs', 'Promotions', 'Paiements', 'Comptes', 'Menu',
+      'Fournisseurs', 'Promotions', 'Paiements', 'Opérations', 'Rechercher par photo', 'Comptes', 'Menu',
     ]);
   });
 });
