@@ -1,3 +1,17 @@
+# Koroboro Boutiki
+
+**Supply-ordering app for neighbourhood grocery shops in Mali — React/TypeScript/Capacitor with an Express/Prisma backend.**
+
+Koroboro Boutiki helps small grocery shops order stock from one central supplier through a simple mobile experience designed for entry-level phones and unstable networks. It includes separate workflows for shop owners, administrators, delivery drivers and field staff.
+
+**My role:** product design and full-stack development, including role-based access, ordering workflows and Android releases.  
+**Stack:** React, TypeScript, Vite, Capacitor, Node.js, Express, Prisma.  
+**Status:** MVP, Android releases to v0.9.10. Payments are simulated; real merchant accounts are not connected yet.
+
+The detailed French project history and release notes are preserved below.
+
+---
+
 # Koroboro Boutiki — Application MVP (phase finale, 2026-12-05)
 
 Application d'approvisionnement des boutiques de quartier du Mali (« koroboro
